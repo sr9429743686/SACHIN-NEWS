@@ -39,8 +39,8 @@ jobs:
           WEB_GH_TOKEN: ${{ secrets.WEB_GH_TOKEN }}
           WEB_REPO: "sr9429743686/marketmunafa-web"
           WEB_BRANCH: "main"
-          SITE_BASE_URL: "https://marketmunafa-web.sr9429743686.workers.dev"
-          BLOG_BASE_URL: "https://marketmunafa-web.sr9429743686.workers.dev"
+          SITE_BASE_URL: "https://marketmunafa.com"
+          BLOG_BASE_URL: "https://marketmunafa.com"
           MAX_POSTS_PER_RUN: "4"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
