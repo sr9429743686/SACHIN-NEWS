@@ -2,6 +2,7 @@ import os
 import re
 import io
 import json
+import html
 import time
 import difflib
 import hashlib
@@ -16,24 +17,32 @@ from dateutil import parser as date_parser
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from google import genai
 from google.genai import types
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
+
+from web_publisher import fetch_existing_posts, publish_to_website
 
 # ================= CONFIGURATION =================
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
-# ફક્ત gemini-3.5-flash-lite (એક પણ 404 વોર્નિંગ નહીં આવે)
-SCREEN_MODELS = ["gemini-3.5-flash-lite"]
-WRITE_MODELS = ["gemini-3.5-flash-lite"]
+ACTIVE_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip('"\' ')
+SCREEN_MODELS = [ACTIVE_MODEL]
+WRITE_MODELS = [ACTIVE_MODEL]
 
 REQUIRED_TOTAL_SCORE = 200   # 100 (Hard Python Gate) + 100 (Editorial Audit) = 200/200 ફરજિયાત
 MAX_FIX_ROUNDS = 3
 MIN_MARKET_CAP_CR = 500.0    # ₹500 Cr થી નીચેના Micro-Cap / SME સ્ટોક્સ બ્લોક
 MIN_ENGLISH_WORDS = 500      # Google News & AdSense માટે પૂરતી લંબાઈ
-MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "10"))
+MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "5"))
 
-BLOG_BASE_URL = "https://marketmunafa.blogspot.com/"
-SITE_LOGO_URL = "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgXG-GojgyTIZWy4ftRRsgpLsDMxrAEKCRb_BnZsfVTKT0_T9IELdKQYKgACOQkhus69xfx_xg-iVyLvP2-RAki8voVBwja88Dfsg_tQRQR7JvgegMGFfEQfm73oO00WeTo1vPUHghTXmXd_by6k0C-m3Y_5JhoYEjUF8Y8V3KKTbGnUn53dUY-6AN32_A/s1254/1001173067.png"
+BLOG_BASE_URL = (
+    os.environ.get("SITE_BASE_URL")
+    or os.environ.get("BLOG_BASE_URL")
+    or "https://marketmunafa-web.sr9429743686.workers.dev"
+).strip('"\' ').rstrip("/")
+
+SITE_LOGO_URL = os.environ.get(
+    "SITE_LOGO_URL",
+    "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgXG-GojgyTIZWy4ftRRsgpLsDMxrAEKCRb_BnZsfVTKT0_T9IELdKQYKgACOQkhus69xfx_xg-iVyLvP2-RAki8voVBwja88Dfsg_tQRQR7JvgegMGFfEQfm73oO00WeTo1vPUHghTXmXd_by6k0C-m3Y_5JhoYEjUF8Y8V3KKTbGnUn53dUY-6AN32_A/s1254/1001173067.png",
+).strip('"\' ')
 
 # 100% સત્તાવાર (Official) NSE, BSE અને SEBI RSS ફીડ્સ (કુલ 16 ફીડ્સ)
 FEEDS = [
@@ -88,7 +97,7 @@ IMPORTANT_KEYWORDS = [
     "joint venture", "strategic partnership", "usfda", "fda approval", "patent",
     "delisting", "open offer", "sebi", "circular", "regulation", "guidelines",
     "credit rating upgrade", "downgrade", "insider", "promoter", "stake", "disposal",
-    "sensex", "annual report", "shareholding", "brsr", "sustainability", "esg"
+    "sensex", "annual report", "shareholding", "brsr", "sustainability", "esg", "ipo"
 ]
 
 IGNORE_KEYWORDS = [
@@ -229,6 +238,8 @@ def detect_event_type(title, summary, pdf_text="", source=""):
         return "BRSR_ESG"
     if "sensex" in src_low:
         return "MARKET_INDEX"
+    if re.search(r"\b(ipo|drhp|rhp|initial public offer)\b", text):
+        return "IPO"
     if any(k in text for k in ["financial result", "quarterly result", "audited financial", "unaudited financial", "statement of financial results", "q1", "q2", "q3", "q4"]):
         return "RESULT"
     if any(k in text for k in ["work order", "purchase order", "letter of award", "loa", "bagged order", "received order", "contract worth", "order worth", "l1 bidder", "award of contract", "order"]):
@@ -264,7 +275,7 @@ def is_duplicate_post(company_name, seo_title, recent_posts, history_titles, is_
     comp_clean = re.sub(r"[^a-z0-9\s]", " ", company_name.lower()).strip()
     stop = {"limited", "ltd", "india", "ind", "private", "pvt", "the", "of", "and", "corporation"}
     comp_words = [w for w in comp_clean.split() if w not in stop and len(w) > 2][:2]
-    all_titles = [p["title"] for p in recent_posts] + history_titles
+    all_titles = [p.get("title", "") for p in recent_posts] + history_titles
 
     new_norm = re.sub(r"[^a-z0-9\s]", "", seo_title.lower()).strip()
     today_tag = get_ist_now().strftime("%Y-%m-%d")
@@ -276,8 +287,8 @@ def is_duplicate_post(company_name, seo_title, recent_posts, history_titles, is_
 
     if not is_market_wide:
         for p in recent_posts:
-            p_date = str(p.get("published", ""))[:10]
-            p_title_low = p["title"].lower()
+            p_date = str(p.get("iso_date") or p.get("published") or "")[:10]
+            p_title_low = p.get("title", "").lower()
             if p_date == today_tag and comp_words and all(w in p_title_low for w in comp_words):
                 return True
     return False
@@ -420,34 +431,7 @@ def get_market_cap_info(company_query):
     MARKET_CAP_CACHE[cache_key] = result
     return result
 
-# ================= BLOGGER & OFFICIAL PDF HELPERS =================
-def get_blogger_service():
-    creds = Credentials(
-        token=None,
-        refresh_token=os.environ["REFRESH_TOKEN"],
-        token_uri="https://oauth2.googleapis.com/token",
-        client_id=os.environ["CLIENT_ID"],
-        client_secret=os.environ["CLIENT_SECRET"],
-    )
-    return build("blogger", "v3", credentials=creds)
-
-def get_recent_blogger_posts(service, limit=50):
-    try:
-        res = service.posts().list(blogId=os.environ["BLOG_ID"], maxResults=limit, fetchBodies=False).execute()
-        return [
-            {
-                "title": p.get("title", ""),
-                "url": p.get("url", ""),
-                "labels": p.get("labels", []),
-                "published": p.get("published", ""),
-            }
-            for p in res.get("items", [])
-            if p.get("title") and p.get("url")
-        ]
-    except Exception as e:
-        print(f"⚠️ Could not fetch recent Blogger posts: {e}")
-        return []
-
+# ================= INTERNAL LINKS & OFFICIAL PDF HELPERS =================
 def pick_related_internal_links(recent_posts, current_tags, max_links=3):
     if not recent_posts:
         return []
@@ -671,7 +655,7 @@ Return ONLY valid JSON:
   "company_name": "Official English Company Name (or 'SEBI' / 'NSE' / 'BSE Sensex' for market-wide updates)",
   "short_company_name": "Clean short display name for thumbnail, max 20 chars (e.g., 'Tata Motors', 'SEBI Update', 'BSE Sensex')",
   "cap_category": "Large Cap or Mid Cap or Small Cap or Market Wide or Micro Cap",
-  "event_type": "RESULT or ORDER or BUYBACK or INSIDER_TRADING or CORPORATE_ACTION or BOARD_MEETING or SHAREHOLDING or ANNUAL_REPORT or BRSR_ESG or M_AND_A or REGULATORY or MARKET_INDEX or IMPORTANT_UPDATE",
+  "event_type": "RESULT or ORDER or BUYBACK or INSIDER_TRADING or CORPORATE_ACTION or BOARD_MEETING or SHAREHOLDING or ANNUAL_REPORT or BRSR_ESG or M_AND_A or REGULATORY or MARKET_INDEX or IPO or IMPORTANT_UPDATE",
   "material_sentiment": "POSITIVE or NEGATIVE or NEUTRAL"
 }}
 """
@@ -811,19 +795,10 @@ def create_and_push_thumbnail(short_company_name, headline_short, sentiment, cap
     out_path = os.path.join(THUMBNAIL_DIR, f"thumb_{file_hash}.jpg")
     base.convert("RGB").save(out_path, "JPEG", quality=92, optimize=True)
 
-    try:
-        subprocess.run(["git", "config", "--local", "user.email", "action@github.com"], check=False)
-        subprocess.run(["git", "config", "--local", "user.name", "MarketMunafa Bot"], check=False)
-        subprocess.run(["git", "add", out_path], check=True)
-        subprocess.run(["git", "commit", "-m", f"Add thumbnail {file_hash}"], check=False)
-        subprocess.run(["git", "push"], check=True)
-        time.sleep(2)
-    except Exception as e:
-        print(f"⚠️ Git push warning for thumbnail: {e}")
-
     repo = (os.environ.get("GITHUB_REPO") or os.environ.get("GITHUB_REPOSITORY") or "").strip()
     branch = os.environ.get("GITHUB_BRANCH", "main").strip()
-    return f"https://raw.githubusercontent.com/{repo}/{branch}/{out_path}"
+    thumb_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{out_path}" if repo else ""
+    return thumb_url, out_path
 
 # ================= SEPARATE ORGANIC MULTILINGUAL PIPELINE =================
 def sanitize_non_default_headings(html_str):
@@ -1029,7 +1004,7 @@ Official PDF/Document Full Text:
 
     raise ValueError(f"Article strictly REJECTED: Failed to achieve {REQUIRED_TOTAL_SCORE}/200 zero-defect score after {MAX_FIX_ROUNDS} rounds.")
 
-# ================= CLEAN NEWSPAPER-STYLE BLOGGER HTML BUILDER =================
+# ================= CLEAN NEWSPAPER-STYLE HTML BUILDER =================
 def render_quick_story_box(points, heading, accent_color):
     items_html = "".join(
         f"<li style='margin-bottom:9px; padding-left:4px;'>{pt}</li>"
@@ -1049,7 +1024,7 @@ def render_impact_box(label, text, accent_color):
     </div>
     """
 
-def build_blogger_html(data, thumb_url, source_name, cap_category, mcap_cr, official_link, related_posts, uid_short):
+def build_article_html(data, thumb_url, source_name, cap_category, mcap_cr, official_link, related_posts, uid_short):
     sentiment = data.get("sentiment", "NEUTRAL").upper()
     if sentiment == "POSITIVE":
         accent_color, sent_text = "#0f766e", "Positive"
@@ -1062,6 +1037,7 @@ def build_blogger_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
     now_iso = now_ist.isoformat()
     ist_display = now_ist.strftime("%B %d, %Y, %I:%M %p IST")
     mcap_text = f"{cap_category} (₹{mcap_cr:,.0f} Cr)" if mcap_cr else cap_category
+    hero_img = thumb_url or SITE_LOGO_URL
 
     news_schema = json.dumps({
         "@context": "https://schema.org",
@@ -1070,13 +1046,14 @@ def build_blogger_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
         "description": data.get("meta_description", data["seo_title_en"]),
         "keywords": ", ".join(data.get("tags", [])),
         "articleSection": "Indian Stock Market",
-        "image": [thumb_url],
+        "image": [hero_img],
         "datePublished": now_iso,
         "dateModified": now_iso,
         "author": {"@type": "Organization", "name": "Market Munafa Editorial Desk", "url": BLOG_BASE_URL},
         "publisher": {
             "@type": "Organization",
             "name": "Market Munafa",
+            "url": BLOG_BASE_URL,
             "logo": {"@type": "ImageObject", "url": SITE_LOGO_URL}
         }
     }, ensure_ascii=False)
@@ -1098,18 +1075,25 @@ def build_blogger_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
         }, ensure_ascii=False)
         faq_schema_tag = f'<script type="application/ld+json">{faq_schema}</script>'
 
-    related_html = ""
-    if related_posts:
-        links_li = "".join(
-            f"<li style='margin-bottom:8px;'><a href='{rp['url']}' style='color:#1d4ed8; font-weight:600; text-decoration:none;'>{rp['title']}</a></li>"
-            for rp in related_posts
-        )
-        related_html = f"""
-        <div style="margin-top:26px; padding:16px 18px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
-          <div style="font-size:16.5px; font-weight:800; color:#0f172a; margin-bottom:10px;">Also Read on Market Munafa</div>
-          <ul style="margin:0; padding-left:20px; line-height:1.7;">{links_li}</ul>
-        </div>
-        """
+    links_li = ""
+    for rp in (related_posts or [])[:3]:
+        rp_url = rp.get("url", "")
+        if rp_url.startswith("/"):
+            rp_url = f"{BLOG_BASE_URL}{rp_url}"
+        links_li += f"<li style='margin-bottom:8px;'><a href='{html.escape(rp_url, quote=True)}' style='color:#1d4ed8; font-weight:600; text-decoration:none;'>{html.escape(rp.get('title', ''))}</a></li>"
+
+    related_html = f"""
+    <div style="margin-top:26px; padding:16px 18px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
+      <div style="font-size:16.5px; font-weight:800; color:#0f172a; margin-bottom:10px;">Also Read on Market Munafa</div>
+      <ul style="margin:0; padding-left:20px; line-height:1.7;">
+        {links_li}
+        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/?cat=STOCKS%20RESULT" style="color:#1d4ed8; font-weight:600; text-decoration:none;">Latest Quarterly Stocks Results &amp; Corporate Filings</a></li>
+        <li><a href="{BLOG_BASE_URL}/tools.html" style="color:#0f766e; font-weight:700; text-decoration:none;">Free Stock Average, Pivot Point, Brokerage &amp; SIP Calculators</a></li>
+      </ul>
+    </div>
+    """
+
+    esc_title = html.escape(data["seo_title_en"], quote=True)
 
     return f"""
 <script type="application/ld+json">{news_schema}</script>
@@ -1125,13 +1109,13 @@ def build_blogger_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
   </style>
 
   <figure style="text-align:center; margin:0 0 16px 0;">
-    <img src="{thumb_url}" alt="{data['seo_title_en']}" title="{data['seo_title_en']}" width="1280" height="720" style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 4px 16px rgba(15,23,42,0.10);" />
+    <img src="{hero_img}" alt="{esc_title}" title="{esc_title}" width="1280" height="720" style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 4px 16px rgba(15,23,42,0.10);" />
   </figure>
 
   <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:center; align-items:center; font-size:13.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; margin-bottom:14px;">
-    <span><strong>Source:</strong> {source_name}</span>
+    <span><strong>Source:</strong> {html.escape(source_name)}</span>
     <span>•</span>
-    <span><strong>Category:</strong> {mcap_text}</span>
+    <span><strong>Category:</strong> {html.escape(mcap_text)}</span>
     <span>•</span>
     <span><strong>Outlook:</strong> <span style="color:{accent_color}; font-weight:700;">{sent_text}</span></span>
   </div>
@@ -1168,7 +1152,7 @@ def build_blogger_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
 
   <hr style="margin:24px 0; border:0; border-top:1px solid #e2e8f0;" />
   <div style="background:#f8fafc; padding:14px 16px; border-radius:8px; border:1px solid #e2e8f0; font-size:13px; color:#475569; line-height:1.65;">
-    <strong>Official Reference:</strong> <a href="{official_link}" target="_blank" rel="nofollow noopener">{source_name} Document</a><br/>
+    <strong>Official Reference:</strong> <a href="{html.escape(official_link, quote=True)}" target="_blank" rel="nofollow noopener">{html.escape(source_name)} Document</a><br/>
     <strong>Disclaimer:</strong> આ અહેવાલ સત્તાવાર એક્સચેન્જ ફાઈલિંગ (NSE/BSE/SEBI) પર આધારિત માત્ર માહિતી અને શૈક્ષણિક હેતુ માટે છે. આ કોઈ રોકાણની સલાહ નથી; કોઈ પણ નિર્ણય લેતા પહેલા SEBI રજિસ્ટર્ડ નાણાકીય સલાહકારની સલાહ લો.
   </div>
 </article>
@@ -1195,8 +1179,7 @@ def main():
     history_keys = set(history["keys"])
     history_titles = list(history["titles"])
 
-    blogger_service = get_blogger_service()
-    recent_posts = get_recent_blogger_posts(blogger_service, limit=50)
+    recent_posts = fetch_existing_posts(limit=50)
     published_count = 0
 
     all_today_candidates = []
@@ -1307,13 +1290,13 @@ def main():
             )
 
             if is_duplicate_post(article_data["company_name"], article_data["seo_title_en"], recent_posts, history_titles, is_market_wide=is_market_wide):
-                print(f"   ⏭️ Skipped duplicate already on Blogger: {article_data['company_name']}")
+                print(f"   ⏭️ Skipped duplicate already on website: {article_data['company_name']}")
                 history_keys.update([uid, final_comp_key])
                 history["keys"].extend([uid, final_comp_key])
                 save_history(history)
                 continue
 
-            thumb_url = create_and_push_thumbnail(
+            thumb_url, local_thumb_path = create_and_push_thumbnail(
                 article_data.get("short_company_name", short_company_name),
                 article_data["thumb_headline"],
                 article_data["sentiment"],
@@ -1322,47 +1305,44 @@ def main():
                 uid[:10],
             )
 
-            raw_labels = list(article_data.get("tags", [])) + [cap_category, "MARKET NEWS"]
+            # નવી વેબસાઈટની કેટેગરી (STOCKS RESULT, MARKET NEWS, IPO) સૌથી પહેલા રાખો
+            site_labels = []
             if event_type == "RESULT":
-                raw_labels.append("STOCK RESULT")
-            elif event_type == "ORDER":
-                raw_labels.append("SHARE ORDER")
-            elif event_type == "BUYBACK":
-                raw_labels.append("BUYBACK")
-            elif event_type == "INSIDER_TRADING":
-                raw_labels.append("INSIDER TRADING")
-            elif source == "SEBI Update":
-                raw_labels.append("SEBI UPDATE")
+                site_labels.append("STOCKS RESULT")
+            elif event_type == "IPO":
+                site_labels.append("IPO")
+            site_labels.append("MARKET NEWS")
+            if cap_category and cap_category not in site_labels:
+                site_labels.append(cap_category)
 
             clean_labels = []
-            total_len = 0
-            for lbl in raw_labels:
+            for lbl in site_labels:
                 c = re.sub(r"[^A-Za-z0-9\s\-&]", "", str(lbl)).strip()[:28]
-                if c and c not in clean_labels and (total_len + len(c) + 1) <= 185:
+                if c and c not in clean_labels:
                     clean_labels.append(c)
-                    total_len += len(c) + 1
 
             related_posts = pick_related_internal_links(recent_posts, clean_labels, max_links=3)
-            post_html = build_blogger_html(
+            post_html = build_article_html(
                 article_data, thumb_url, source, cap_category,
                 screener_info.get("mcap_cr"), link, related_posts, uid[:8]
             )
 
-            body = {
-                "kind": "blogger#post",
-                "title": article_data["seo_title_en"],
-                "content": post_html,
-                "labels": clean_labels[:10],
-            }
-            post = blogger_service.posts().insert(blogId=os.environ["BLOG_ID"], body=body, isDraft=False).execute()
-            post_url = post.get("url", "")
-            print(f"   ✅ Published (200/200 Verified): {post_url}")
+            meta_desc = article_data.get("meta_description") or article_data.get("impact_en") or article_data["seo_title_en"]
+            post_url = publish_to_website(
+                title=article_data["seo_title_en"],
+                article_html=post_html,
+                labels=clean_labels[:3],
+                meta_desc=meta_desc,
+                thumb_url=thumb_url,
+                local_thumb_path=local_thumb_path,
+            )
+            print(f"   ✅ Published on New Website (200/200 Verified): {post_url}")
 
             recent_posts.insert(0, {
                 "title": article_data["seo_title_en"],
                 "url": post_url,
-                "labels": clean_labels[:10],
-                "published": get_ist_now().isoformat(),
+                "labels": clean_labels[:3],
+                "iso_date": get_ist_now().isoformat(),
             })
             history_keys.update([uid, prelim_key, final_comp_key])
             history_titles.append(article_data["seo_title_en"])
@@ -1375,7 +1355,7 @@ def main():
         except Exception as e:
             print(f"   ❌ NOT PUBLISHED '{title}': {e}")
 
-    print(f"\n🎉 Done. Total 200/200 verified official posts published in this run: {published_count}")
+    print(f"\n🎉 Done. Total 200/200 verified official posts published on website: {published_count}")
 
 if __name__ == "__main__":
     main()
