@@ -1,46 +1,67 @@
-name: Sachin NSE BSE SEBI News Bot
+name: MarketMunafa Official NSE BSE SEBI News Bot
 
 on:
   schedule:
-    # દર 15 મિનિટે ઓટોમેટિક રન થશે
-    - cron: '*/15 * * * *'
+    # ભારતીય સમય મુજબ સવારે 9:30, બપોરે 12:30, બપોરે 3:30 અને સાંજે 7:30 IST
+    - cron: "0 4,7,10,14 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: marketmunafa-official-news-bot
+  cancel-in-progress: false
+
 jobs:
-  run-news-bot:
+  run-official-news-bot:
     runs-on: ubuntu-latest
+    timeout-minutes: 55
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
 
       - name: Install Dependencies
         run: |
-          pip install --upgrade pip
-          pip install -r requirements.txt
+          python -m pip install --upgrade pip
+          pip install requests feedparser numpy pypdf python-dateutil Pillow google-genai
 
-      - name: Run SACHIN_NEWS.PY
+      - name: Run Official NSE BSE SEBI Filing Bot
         env:
-          REFRESH_TOKEN: ${{ secrets.REFRESH_TOKEN }}
-          CLIENT_ID: ${{ secrets.CLIENT_ID }}
-          CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
+          WEB_GH_TOKEN: ${{ secrets.WEB_GH_TOKEN }}
+          WEB_REPO: "sr9429743686/marketmunafa-web"
+          WEB_BRANCH: "main"
+          SITE_BASE_URL: "https://marketmunafa-web.sr9429743686.workers.dev"
+          BLOG_BASE_URL: "https://marketmunafa-web.sr9429743686.workers.dev"
+          MAX_POSTS_PER_RUN: "4"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
-          BLOG_ID: ${{ secrets.BLOG_ID }}
+          GEMINI_MODEL: "gemini-3.5-flash-lite"
           GITHUB_REPO: ${{ github.repository }}
-        run: python SACHIN_NEWS.PY
-
-      - name: Save History & Thumbnails
+          GITHUB_BRANCH: "main"
         run: |
-          git config --local user.email "action@github.com"
+          PY_FILE=$(find . -maxdepth 1 -name "*.py" ! -name "web_publisher.py" | head -n 1)
+          echo "Running $PY_FILE"
+          python "$PY_FILE"
+
+      - name: Save Posted History
+        if: always()
+        run: |
           git config --local user.name "MarketMunafa Bot"
-          git add posted_history.json thumbnails/ || true
-          git diff --staged --quiet || git commit -m "Auto update news history & HD thumbnails"
-          git push || true
+          git config --local user.email "action@github.com"
+          git add posted_history.json 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "Update official filings posted history"
+            git pull --rebase origin main || true
+            git push origin main
+          fi
