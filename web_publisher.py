@@ -1,588 +1,499 @@
+import base64
+import datetime
+import json
 import os
 import re
-import html
-import json
-import base64
-import hashlib
-import urllib.parse
-from datetime import datetime, timedelta, timezone
+from urllib.parse import urljoin
+from xml.sax.saxutils import escape as xml_escape
 import requests
 
-IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
-WEB_GH_TOKEN = (os.environ.get("WEB_GH_TOKEN") or "").strip('"\' ')
-WEB_REPO = (os.environ.get("WEB_REPO") or "sr9429743686/marketmunafa-web").strip('"\' ')
-WEB_BRANCH = (os.environ.get("WEB_BRANCH") or "main").strip('"\' ')
-SITE_BASE_URL = (
-    os.environ.get("SITE_BASE_URL")
-    or "https://marketmunafa-web.sr9429743686.workers.dev"
-).strip('"\' ').rstrip("/")
-
-SITE_LOGO_URL = (
-    "https://blogger.googleusercontent.com/img/b/R29vZ2xl/"
-    "AVvXsEgXG-GojgyTIZWy4ftRRsgpLsDMxrAEKCRb_BnZsfVTKT0_T9IELdKQYKgACOQkhus69xfx_xg-iVyLvP2-"
-    "RAki8voVBwja88Dfsg_tQRQR7JvgegMGFfEQfm73oO00WeTo1vPUHghTXmXd_by6k0C-m3Y_5JhoYEjUF8Y8V3KKTbGnUn53dUY-6AN32_A"
-    "/s1254/1001173067.png"
-)
-
-STATIC_SITEMAP_URLS = [
-    ("/", "1.0"),
-    ("/tools.html", "0.9"),
-    ("/about.html", "0.6"),
-    ("/privacy.html", "0.5"),
-    ("/disclaimer.html", "0.5"),
-]
+IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 
 
-def _gh_headers():
-    if not WEB_GH_TOKEN:
-        raise RuntimeError("GitHub Secret 'WEB_GH_TOKEN' સેટ નથી!")
-    return {
-        "Authorization": f"Bearer {WEB_GH_TOKEN}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
+class WebPublisher:
+    def __init__(
+        self,
+        gh_token: str | None = None,
+        repo: str | None = None,
+        branch: str | None = None,
+        site_base_url: str | None = None,
+    ):
+        self.gh_token = (
+            gh_token
+            or os.getenv("WEB_GH_TOKEN")
+            or os.getenv("GITHUB_TOKEN")
+            or ""
+        ).strip()
+        self.repo = (
+            repo
+            or os.getenv("WEB_REPO")
+            or "sr9429743686/marketmunafa-web"
+        ).strip()
+        self.branch = (
+            branch
+            or os.getenv("WEB_BRANCH")
+            or "main"
+        ).strip()
+        self.site_base_url = (
+            site_base_url
+            or os.getenv("SITE_BASE_URL")
+            or os.getenv("BLOG_BASE_URL")
+            or "https://marketmunafa.com"
+        ).strip().rstrip("/")
 
+        self.api_base = f"https://api.github.com/repos/{self.repo}/contents"
+        self.headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        if self.gh_token:
+            self.headers["Authorization"] = f"Bearer {self.gh_token}"
 
-def fetch_existing_posts(limit=40):
-    """marketmunafa-web રેપોમાંથી posts/index.json લાવે છે (કોઈ Blogger API વગર)."""
-    url = f"https://api.github.com/repos/{WEB_REPO}/contents/posts/index.json?ref={WEB_BRANCH}"
-    try:
-        res = requests.get(url, headers=_gh_headers(), timeout=20)
-        if res.status_code == 200:
-            raw = base64.b64decode(res.json().get("content", "")).decode("utf-8")
+    def is_configured(self) -> bool:
+        return bool(self.gh_token and self.repo)
+
+    @staticmethod
+    def slugify(text: str, max_len: int = 68) -> str:
+        text = (text or "").lower().strip()
+        text = re.sub(r"[^a-z0-9\s-]", "", text)
+        text = re.sub(r"[\s_-]+", "-", text).strip("-")
+        if not text:
+            text = "market-update"
+        return text[:max_len].strip("-")
+
+    def _get_file_info(self, path: str) -> dict | None:
+        url = f"{self.api_base}/{path.lstrip('/')}"
+        resp = requests.get(
+            url,
+            headers=self.headers,
+            params={"ref": self.branch},
+            timeout=25,
+        )
+        if resp.status_code == 404:
+            return None
+        resp.raise_for_status()
+        return resp.json()
+
+    def _put_file(self, path: str, content_bytes: bytes, message: str) -> dict:
+        if not self.is_configured():
+            raise RuntimeError("WEB_GH_TOKEN or WEB_REPO is missing for WebPublisher.")
+
+        clean_path = path.lstrip("/")
+        existing = self._get_file_info(clean_path)
+        payload = {
+            "message": message,
+            "content": base64.b64encode(content_bytes).decode("ascii"),
+            "branch": self.branch,
+        }
+        if existing and "sha" in existing:
+            payload["sha"] = existing["sha"]
+
+        url = f"{self.api_base}/{clean_path}"
+        resp = requests.put(url, headers=self.headers, json=payload, timeout=30)
+        resp.raise_for_status()
+        return resp.json()
+
+    def _read_text_file(self, path: str, default: str = "") -> str:
+        info = self._get_file_info(path)
+        if not info or "content" not in info:
+            return default
+        raw = base64.b64decode(info["content"])
+        return raw.decode("utf-8", errors="replace")
+
+    def fetch_existing_posts(self, limit: int = 50) -> list[dict]:
+        try:
+            raw = self._read_text_file("posts.json", default="[]")
             data = json.loads(raw)
             if isinstance(data, list):
-                return data[:limit] if limit else data
-    except Exception as exc:
-        print(f"⚠️ posts/index.json વાંચવામાં ચેતવણી: {exc}")
-    return []
+                return data[:limit]
+        except Exception as e:
+            print(f"⚠️ Could not load posts.json: {e}")
+        return []
 
+    def upload_thumbnail(self, image_bytes: bytes, slug: str, ext: str = "jpg") -> str:
+        ext = ext.lstrip(".").lower() or "jpg"
+        now = datetime.datetime.now(IST_TZ)
+        rel_path = f"assets/thumbs/{now.year}/{now.month:02d}/{slug}.{ext}"
+        self._put_file(
+            rel_path,
+            image_bytes,
+            f"Add thumbnail for {slug}",
+        )
+        return urljoin(self.site_base_url + "/", rel_path)
 
-def _slugify(title):
-    s = re.sub(r"[^a-zA-Z0-9\s-]", "", str(title or "")).lower().strip()
-    s = re.sub(r"[\s_-]+", "-", s).strip("-")
-    if not s:
-        s = hashlib.md5(str(title).encode("utf-8")).hexdigest()[:10]
-    return s[:72].rstrip("-")
+    def build_post_html(
+        self,
+        title: str,
+        body_html: str,
+        labels: list[str] | None = None,
+        description: str = "",
+        thumb_url: str = "",
+        canonical_url: str = "",
+        published_iso: str = "",
+    ) -> str:
+        safe_title = title.replace('"', "&quot;")
+        safe_desc = (description or re.sub(r"<[^>]+>", " ", body_html)).strip()
+        safe_desc = re.sub(r"\s+", " ", safe_desc)[:158].replace('"', "&quot;")
+        pub_date = published_iso or datetime.datetime.now(IST_TZ).isoformat()
+        pub_display = pub_date[:10]
+        primary_cat = (labels[0] if labels else "MARKET NEWS")
 
+        og_image_tags = ""
+        if thumb_url:
+            og_image_tags = (
+                f'\n  <meta property="og:image" content="{thumb_url}" />'
+                f'\n  <meta property="og:image:width" content="1280" />'
+                f'\n  <meta property="og:image:height" content="720" />'
+                f'\n  <meta name="twitter:card" content="summary_large_image" />'
+                f'\n  <meta name="twitter:image" content="{thumb_url}" />'
+            )
 
-def _rewrite_legacy_links(article_html):
-    """જૂની /search/label/ લિંક્સને નવી વેબસાઈટની /?cat= લિંકમાં ફેરવે છે."""
-    out = re.sub(
-        r"https?://marketmunafa\.blogspot\.com/search/label/([^\"'\s<>]+)",
-        r"/?cat=\1",
-        article_html,
-    )
-    out = re.sub(r"https?://marketmunafa\.blogspot\.com", SITE_BASE_URL, out)
-    out = re.sub(r"/search/label/([^\"'\s<>]+)", r"/?cat=\1", out)
-    return out
+        # જો body_html માં પહેલેથી <img ન હોય તો જ અહીં થમ્બનેલ બતાવો
+        thumb_block = ""
+        if thumb_url and "<img" not in body_html.lower():
+            thumb_block = (
+                f'\n      <img src="{thumb_url}" alt="{safe_title}" width="1280" height="720" '
+                f'style="width:100%;height:auto;border-radius:10px;margin:14px 0;" />'
+            )
 
-
-ARTICLE_PAGE_TEMPLATE = r"""<!DOCTYPE html>
-<html lang="gu">
+        return f"""<!DOCTYPE html>
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="robots" content="max-image-preview:large" />
-  <title>__PAGE_TITLE__ | Market Munafa</title>
-  <meta name="description" content="__META_DESC__" />
-  <link rel="canonical" href="__CANONICAL_URL__" />
-
-  <meta property="og:type" content="article" />
+  <title>{safe_title} | Market Munafa</title>
+  <meta name="description" content="{safe_desc}" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+  <link rel="canonical" href="{canonical_url}" />
   <meta property="og:site_name" content="Market Munafa" />
-  <meta property="og:title" content="__PAGE_TITLE__" />
-  <meta property="og:description" content="__META_DESC__" />
-  <meta property="og:url" content="__CANONICAL_URL__" />
-  <meta property="og:image" content="__OG_IMAGE__" />
-  <meta name="twitter:card" content="summary_large_image" />
-
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Gujarati:wght@400;600;700&display=swap" rel="stylesheet" />
-
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="{safe_title}" />
+  <meta property="og:description" content="{safe_desc}" />
+  <meta property="og:url" content="{canonical_url}" />
+  <meta property="article:published_time" content="{pub_date}" />
+  <meta property="article:modified_time" content="{pub_date}" />{og_image_tags}
+  <meta name="twitter:title" content="{safe_title}" />
+  <meta name="twitter:description" content="{safe_desc}" />
   <style>
-    :root {
-      --navy-dark: #060f1e; --navy-main: #0b1b34; --brand-blue: #1d4ed8;
-      --brand-emerald: #059669; --brand-gold: #f59e0b; --wa-green: #16a34a;
-      --bg-page: #f0f4f8; --bg-surface: #ffffff; --bg-subtle: #f8fafc;
-      --text-heading: #0f172a; --text-body: #1e293b; --text-muted: #64748b;
-      --border-color: #e2e8f0; --card-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
-    }
-    body.dark-mode {
-      --bg-page: #0a101d; --bg-surface: #121b2e; --bg-subtle: #19243b;
-      --text-heading: #f8fafc; --text-body: #cbd5e1; --text-muted: #94a3b8;
-      --border-color: #25324b; --card-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: 'Inter', 'Noto Sans Gujarati', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: var(--bg-page); color: var(--text-body);
-      line-height: 1.75; font-size: 16px; padding-bottom: 64px;
-      transition: background-color 0.25s ease, color 0.25s ease;
-    }
-    a { color: var(--brand-blue); text-decoration: none; }
-    body.dark-mode a { color: #60a5fa; }
-    img { max-width: 100%; height: auto; }
-
-    #read-progress {
-      position: fixed; top: 0; left: 0; width: 0%; height: 3px;
-      background: linear-gradient(90deg, #2563eb, #10b981, #f59e0b); z-index: 9999;
-    }
-    .site-header {
-      background: linear-gradient(135deg, var(--navy-dark) 0%, var(--navy-main) 100%);
-      border-bottom: 3px solid var(--brand-gold); padding: 12px 16px;
-      position: sticky; top: 0; z-index: 100;
-    }
-    .header-inner {
-      max-width: 960px; margin: 0 auto; display: flex; justify-content: space-between;
-      align-items: center; gap: 10px; flex-wrap: wrap;
-    }
-    .brand-link { display: flex; align-items: center; gap: 10px; color: #ffffff !important; font-size: 20px; font-weight: 800; }
-    .brand-link img { width: 40px; height: 40px; border-radius: 10px; border: 2px solid #facc15; object-fit: cover; }
-    .hdr-btns { display: flex; align-items: center; gap: 8px; }
-    .hdr-btn {
-      background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22);
-      color: #ffffff !important; padding: 7px 13px; border-radius: 8px;
-      font-size: 13px; font-weight: 700; cursor: pointer;
-    }
-    .hdr-btn.gold { background: #facc15; color: #0f172a !important; border-color: #facc15; }
-
-    .wrap { max-width: 920px; margin: 20px auto 34px; padding: 0 12px; }
-    .article-card {
-      background: var(--bg-surface); border: 1px solid var(--border-color);
-      border-radius: 14px; padding: 24px 20px; box-shadow: var(--card-shadow);
-    }
-    .breadcrumbs { font-size: 12.5px; color: var(--text-muted); margin-bottom: 12px; }
-    .badges-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-    .pill-badge {
-      background: rgba(37, 99, 235, 0.12); color: var(--brand-blue);
-      font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 5px;
-      text-transform: uppercase;
-    }
-    body.dark-mode .pill-badge { background: rgba(96, 165, 250, 0.16); color: #93c5fd; }
-    .article-headline { font-size: 26px; font-weight: 800; color: var(--text-heading); line-height: 1.32; margin-bottom: 14px; }
-    .meta-strip {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      padding: 10px 14px; background: var(--bg-subtle); border: 1px solid var(--border-color);
-      border-radius: 8px; margin-bottom: 18px; font-size: 13.5px; color: var(--text-muted); gap: 8px;
-    }
-    .ctrl-group { display: flex; align-items: center; gap: 7px; }
-    .ctrl-pill {
-      background: var(--bg-surface); border: 1px solid var(--border-color);
-      color: var(--text-heading); padding: 4px 10px; border-radius: 6px;
-      font-size: 12.5px; font-weight: 700; cursor: pointer;
-    }
-    .toc-box {
-      background: var(--bg-subtle); border: 1px solid var(--border-color);
-      border-left: 4px solid var(--brand-emerald); border-radius: 8px;
-      padding: 14px 16px; margin-bottom: 20px; display: none;
-    }
-    .toc-heading { font-weight: 800; font-size: 15px; margin-bottom: 8px; color: var(--text-heading); }
-    .toc-box ul { margin-left: 18px; font-size: 14px; }
-    .toc-box li { margin-bottom: 6px; }
-
-    .reader-surface {
-      background: #ffffff; color: #1e293b; border-radius: 10px;
-      padding: 10px 6px; overflow-wrap: break-word;
-    }
-    body.dark-mode .reader-surface { padding: 16px 14px; border: 1px solid #334155; }
-    .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 14px 0; }
-
-    .wa-channel-card {
-      background: linear-gradient(135deg, #064e3b 0%, #065f46 100%); color: #ffffff;
-      border-radius: 12px; padding: 18px; margin: 24px 0 16px;
-      display: flex; justify-content: space-between; align-items: center;
-      gap: 14px; flex-wrap: wrap; border: 1px solid #10b981;
-    }
-    .wa-join-btn {
-      background: #25d366; color: #052e16 !important; font-weight: 800;
-      font-size: 14px; padding: 10px 18px; border-radius: 8px; white-space: nowrap;
-    }
-    .share-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-color); }
-    .btn-wa { background: var(--wa-green); color: #ffffff !important; padding: 9px 16px; border-radius: 7px; font-size: 13.5px; font-weight: 700; }
-    .btn-copy { background: var(--bg-subtle); color: var(--text-heading); border: 1px solid var(--border-color); padding: 9px 16px; border-radius: 7px; font-size: 13.5px; font-weight: 700; cursor: pointer; }
-
-    .related-wrap { margin-top: 26px; display: none; }
-    .related-wrap h3 { font-size: 18px; font-weight: 800; color: var(--text-heading); margin-bottom: 12px; }
-    .related-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-    .rel-card { background: var(--bg-subtle); border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; }
-    .rel-card img { width: 100%; height: 115px; object-fit: cover; }
-    .rel-card-title { padding: 10px; font-size: 13.5px; font-weight: 700; line-height: 1.38; }
-    .rel-card-title a { color: var(--text-heading); }
-
-    .site-footer {
-      background: var(--navy-dark); color: #94a3b8; border-top: 4px solid var(--brand-gold);
-      padding: 26px 16px; text-align: center; font-size: 13px; margin-top: 30px;
-    }
-    .site-footer a { color: #e2e8f0; margin: 0 10px; font-weight: 600; }
-
-    .sticky-wa-bar {
-      position: fixed; bottom: 0; left: 0; right: 0;
-      background: linear-gradient(90deg, #06152d 0%, #064e3b 100%);
-      color: #ffffff; border-top: 2px solid #25d366; padding: 9px 14px; z-index: 998;
-    }
-    .sticky-wa-inner { max-width: 960px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-    .sticky-wa-cta { background: #25d366; color: #052e16 !important; font-weight: 800; font-size: 12.5px; padding: 7px 14px; border-radius: 6px; white-space: nowrap; }
-    .sticky-wa-close { background: rgba(255,255,255,0.16); border: none; color: #fff; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; }
-
-    @media (max-width: 720px) {
-      .wrap { padding: 0; margin-top: 10px; }
-      .article-card { border-radius: 0; border-left: none; border-right: none; padding: 16px 10px; }
-      .article-headline { font-size: 21px; }
-      .related-grid { grid-template-columns: 1fr; }
-    }
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{ font-family: 'Noto Sans Gujarati', 'Noto Sans Devanagari', 'Segoe UI', Roboto, Arial, sans-serif; background: #f1f5f9; color: #0f172a; line-height: 1.75; }}
+    header {{ background: #0f172a; color: #fff; padding: 14px 20px; text-align: center; }}
+    header a.brand {{ color: #facc15; text-decoration: none; font-weight: 800; font-size: 21px; }}
+    nav {{ margin-top: 8px; display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; font-size: 14px; }}
+    nav a {{ color: #cbd5e1; text-decoration: none; font-weight: 600; }}
+    nav a:hover {{ color: #fff; }}
+    .wrap {{ max-width: 880px; margin: 22px auto; padding: 0 14px; }}
+    .post-shell {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; box-shadow: 0 2px 10px rgba(15,23,42,0.05); }}
+    .badge {{ display: inline-block; background: #e0f2fe; color: #0369a1; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 20px; margin-bottom: 10px; }}
+    h1 {{ font-size: 25px; line-height: 1.35; margin-bottom: 10px; color: #0f172a; }}
+    .meta {{ font-size: 13px; color: #64748b; margin-bottom: 16px; }}
+    footer {{ text-align: center; padding: 24px 14px; color: #64748b; font-size: 13px; }}
+    footer a {{ color: #1d4ed8; text-decoration: none; margin: 0 8px; }}
+    @media (max-width: 560px) {{
+      .post-shell {{ padding: 16px; }}
+      h1 {{ font-size: 21px; }}
+    }}
   </style>
 </head>
 <body>
-  <div id="read-progress"></div>
-
-  <header class="site-header">
-    <div class="header-inner">
-      <a class="brand-link" href="/">
-        <img alt="Market Munafa" src="__SITE_LOGO__" />
-        <span>Market Munafa</span>
-      </a>
-      <div class="hdr-btns">
-        <a class="hdr-btn" href="/">← Home</a>
-        <a class="hdr-btn gold" href="/tools.html">Free Tools</a>
-        <button class="hdr-btn" id="dark-mode-btn" type="button">Dark Mode</button>
-      </div>
-    </div>
+  <header>
+    <a class="brand" href="{self.site_base_url}/">MARKET MUNAFA</a>
+    <nav>
+      <a href="{self.site_base_url}/">Home</a>
+      <a href="{self.site_base_url}/tools.html">Free Tools</a>
+      <a href="{self.site_base_url}/about.html">About</a>
+      <a href="{self.site_base_url}/contact.html">Contact</a>
+      <a href="{self.site_base_url}/disclaimer.html">Disclaimer</a>
+    </nav>
   </header>
 
   <main class="wrap">
-    <article class="article-card">
-      <div class="breadcrumbs">
-        <a href="/">Home</a> &#187; <a href="/?cat=__PRIMARY_LABEL_ENC__">__PRIMARY_LABEL__</a> &#187; <span>Article</span>
+    <div class="post-shell">
+      <span class="badge">{primary_cat}</span>
+      <h1>{title}</h1>
+      <div class="meta">Published: {pub_display} | By <a href="{self.site_base_url}/about.html" style="color:#1d4ed8;text-decoration:none;font-weight:600;">Market Munafa Editorial Desk</a></div>{thumb_block}
+      <div class="content">
+        {body_html}
       </div>
-
-      <div class="badges-row">__BADGES_HTML__</div>
-
-      <h1 class="article-headline">__PAGE_TITLE__</h1>
-
-      <div class="meta-strip">
-        <div>By <strong>Market Munafa</strong> &nbsp;&#8226;&nbsp; <time datetime="__ISO_DATE__">__DISPLAY_DATE__</time></div>
-        <div class="ctrl-group">
-          <span class="ctrl-pill" id="read-time">3 min read</span>
-          <button class="ctrl-pill" onclick="changeFontSize(-1)" type="button">A-</button>
-          <button class="ctrl-pill" onclick="changeFontSize(1)" type="button">A+</button>
-        </div>
-      </div>
-
-      <div class="toc-box" id="auto-toc">
-        <div class="toc-heading">Quick Summary</div>
-        <ul id="toc-list"></ul>
-      </div>
-
-      <div class="reader-surface" id="article-content">
-        __ARTICLE_BODY__
-      </div>
-
-      <div class="wa-channel-card">
-        <div>
-          <div style="font-size:16.5px; font-weight:800; margin-bottom:4px;">Join Market Munafa Official WhatsApp Channel</div>
-          <div style="font-size:13.5px; color:#d1fae5;">Get instant stock market updates, quarterly results, debt-free picks &amp; IPO alerts on WhatsApp.</div>
-        </div>
-        <a class="wa-join-btn" href="https://whatsapp.com/channel/0029VbDO2ieL2ATpYUYuPN2T" rel="noopener" target="_blank">Join WhatsApp Channel</a>
-      </div>
-
-      <div class="share-row">
-        <a class="btn-wa" href="https://api.whatsapp.com/send?text=__SHARE_TEXT__" rel="noopener" target="_blank">Share on WhatsApp</a>
-        <button class="btn-copy" id="copy-link-btn" type="button">Copy Article Link</button>
-      </div>
-
-      <div class="related-wrap" id="related-posts-box">
-        <h3>Related Market News</h3>
-        <div class="related-grid" id="related-posts-grid"></div>
-      </div>
-    </article>
+    </div>
   </main>
 
-  <footer class="site-footer">
-    <div>
-      <a href="/">Home</a>
-      <a href="/tools.html">Free Tools</a>
-      <a href="/about.html">About Us</a>
-      <a href="/privacy.html">Privacy Policy</a>
-      <a href="/disclaimer.html">Disclaimer</a>
-    </div>
-    <p style="margin-top:10px; font-size:12px;">&copy; 2026 Market Munafa. Educational Purpose Only | Not SEBI Registered.</p>
+  <footer>
+    <p>&copy; 2026 Market Munafa | Independent Indian Equity News &amp; Financial Data</p>
+    <p style="margin-top:6px;">
+      <a href="{self.site_base_url}/about.html">About Us</a> |
+      <a href="{self.site_base_url}/contact.html">Contact</a> |
+      <a href="{self.site_base_url}/privacy.html">Privacy Policy</a> |
+      <a href="{self.site_base_url}/disclaimer.html">Disclaimer</a>
+    </p>
   </footer>
-
-  <div class="sticky-wa-bar" id="sticky-wa-bar">
-    <div class="sticky-wa-inner">
-      <span style="font-size:13px; font-weight:600;">Join Market Munafa WhatsApp Channel for Daily Stock &amp; IPO Alerts</span>
-      <div style="display:flex; align-items:center; gap:8px;">
-        <a class="sticky-wa-cta" href="https://whatsapp.com/channel/0029VbDO2ieL2ATpYUYuPN2T" rel="noopener" target="_blank">Join Now</a>
-        <button aria-label="Close" class="sticky-wa-close" id="close-wa-bar" type="button">&#215;</button>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    var currentFontSize = 16;
-    function changeFontSize(delta) {
-      var el = document.getElementById("article-content");
-      if (!el) return;
-      currentFontSize = Math.min(21, Math.max(13, currentFontSize + delta));
-      el.style.fontSize = currentFontSize + "px";
-    }
-
-    (function() {
-      var darkBtn = document.getElementById("dark-mode-btn");
-      if (localStorage.getItem("mm_dark") === "1") { document.body.classList.add("dark-mode"); darkBtn.textContent = "Light Mode"; }
-      darkBtn.addEventListener("click", function() {
-        document.body.classList.toggle("dark-mode");
-        var d = document.body.classList.contains("dark-mode");
-        localStorage.setItem("mm_dark", d ? "1" : "0");
-        darkBtn.textContent = d ? "Light Mode" : "Dark Mode";
-      });
-
-      var closeWa = document.getElementById("close-wa-bar");
-      var waBar = document.getElementById("sticky-wa-bar");
-      if (closeWa && waBar) {
-        closeWa.addEventListener("click", function() { waBar.style.display = "none"; document.body.style.paddingBottom = "0px"; });
-      }
-
-      var copyBtn = document.getElementById("copy-link-btn");
-      if (copyBtn) {
-        copyBtn.addEventListener("click", function() {
-          navigator.clipboard.writeText(window.location.href);
-          copyBtn.textContent = "Link Copied!";
-          setTimeout(function() { copyBtn.textContent = "Copy Article Link"; }, 2000);
-        });
-      }
-
-      window.addEventListener("scroll", function() {
-        var s = document.body.scrollTop || document.documentElement.scrollTop;
-        var h = document.documentElement.scrollHeight - document.documentElement.clientHeight;
-        var bar = document.getElementById("read-progress");
-        if (bar) bar.style.width = (h > 0 ? (s / h) * 100 : 0) + "%";
-      });
-
-      function isVisible(el) {
-        if (!el) return false;
-        var st = window.getComputedStyle(el);
-        return st.display !== "none" && st.visibility !== "hidden" && el.getClientRects().length > 0;
-      }
-
-      function rebuildTocAndTime() {
-        var panes = document.querySelectorAll(".mm-lang-pane, div[data-lang]");
-        var scope = document.getElementById("article-content");
-        for (var i = 0; i < panes.length; i++) {
-          if (isVisible(panes[i])) { scope = panes[i]; break; }
-        }
-        if (scope) {
-          var words = (scope.textContent || "").trim().split(/\s+/).filter(Boolean).length;
-          var mins = Math.min(12, Math.max(1, Math.ceil(words / 200)));
-          var rt = document.getElementById("read-time");
-          if (rt) rt.textContent = mins + " min read";
-        }
-        var tocBox = document.getElementById("auto-toc");
-        var listEl = document.getElementById("toc-list");
-        if (!tocBox || !listEl || !scope) return;
-        var heads = Array.prototype.slice.call(scope.querySelectorAll("h2")).filter(function(h) {
-          return (h.textContent || "").trim() && isVisible(h);
-        });
-        if (!heads.length) { tocBox.style.display = "none"; return; }
-        listEl.innerHTML = "";
-        heads.forEach(function(h, idx) {
-          var id = "mm-sec-" + idx;
-          h.id = id;
-          h.style.scrollMarginTop = "80px";
-          var li = document.createElement("li");
-          var a = document.createElement("a");
-          a.href = "#" + id;
-          a.textContent = h.textContent.trim();
-          a.addEventListener("click", function(e) { e.preventDefault(); h.scrollIntoView({ behavior: "smooth" }); });
-          li.appendChild(a);
-          listEl.appendChild(li);
-        });
-        tocBox.style.display = "block";
-      }
-
-      document.addEventListener("click", function(e) {
-        if (e.target && e.target.closest(".mm-lbtn, button")) setTimeout(rebuildTocAndTime, 80);
-      });
-      document.addEventListener("DOMContentLoaded", function() {
-        setTimeout(rebuildTocAndTime, 150);
-        fetch("/posts/index.json?v=" + Date.now())
-          .then(function(r) { return r.ok ? r.json() : []; })
-          .then(function(posts) {
-            var cur = window.location.pathname;
-            var rel = posts.filter(function(p) { return p.url !== cur; }).slice(0, 3);
-            if (!rel.length) return;
-            var grid = document.getElementById("related-posts-grid");
-            grid.innerHTML = rel.map(function(p) {
-              var img = p.thumb ? '<a href="' + p.url + '"><img loading="lazy" src="' + p.thumb + '" alt="' + p.title.replace(/"/g, "") + '" /></a>' : '';
-              return '<div class="rel-card">' + img + '<div class="rel-card-title"><a href="' + p.url + '">' + p.title + '</a></div></div>';
-            }).join("");
-            document.getElementById("related-posts-box").style.display = "block";
-          })
-          .catch(function() {});
-      });
-    })();
-  </script>
 </body>
 </html>
 """
 
+    def update_posts_json(self, post_entry: dict, max_items: int = 150) -> None:
+        raw = self._read_text_file("posts.json", default="[]")
+        try:
+            items = json.loads(raw)
+            if not isinstance(items, list):
+                items = []
+        except Exception:
+            items = []
 
-def _build_sitemap_xml(posts_list, today_iso):
-    urls = []
-    for path, prio in STATIC_SITEMAP_URLS:
-        urls.append(
-            f"  <url>\n    <loc>{SITE_BASE_URL}{path}</loc>\n    <lastmod>{today_iso}</lastmod>\n    <priority>{prio}</priority>\n  </url>"
+        items = [x for x in items if x.get("url") != post_entry.get("url")]
+        items.insert(0, post_entry)
+        items = items[:max_items]
+
+        self._put_file(
+            "posts.json",
+            json.dumps(items, ensure_ascii=False, indent=2).encode("utf-8"),
+            f"Update posts.json: {post_entry.get('slug', 'post')}",
         )
-    for p in posts_list[:450]:
-        u = p.get("url", "")
-        if not u:
-            continue
-        full_u = u if u.startswith("http") else f"{SITE_BASE_URL}{u}"
-        lm = str(p.get("iso_date") or today_iso)[:10]
-        urls.append(
-            f"  <url>\n    <loc>{html.escape(full_u)}</loc>\n    <lastmod>{html.escape(lm)}</lastmod>\n    <priority>0.8</priority>\n  </url>"
+
+    def update_sitemap(self, new_url: str, lastmod: str | None = None) -> None:
+        today = lastmod or datetime.datetime.now(IST_TZ).strftime("%Y-%m-%d")
+        xml_text = self._read_text_file("sitemap.xml", default="")
+
+        xml_text = re.sub(
+            r"https?://[a-zA-Z0-9.-]*workers\.dev",
+            self.site_base_url,
+            xml_text,
         )
-    return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + "\n".join(urls) + "\n</urlset>\n"
 
+        if not new_url.startswith(self.site_base_url):
+            new_url = urljoin(self.site_base_url + "/", new_url.lstrip("/"))
 
-def _commit_multiple_files(files_map, commit_message):
-    """બધી ફાઈલો (HTML + Thumbnail + index.json + sitemap.xml) એક જ Atomic Commit માં પુશ કરે છે."""
-    headers = _gh_headers()
-    base_api = f"https://api.github.com/repos/{WEB_REPO}"
-
-    ref_res = requests.get(f"{base_api}/git/ref/heads/{WEB_BRANCH}", headers=headers, timeout=20)
-    ref_res.raise_for_status()
-    base_commit_sha = ref_res.json()["object"]["sha"]
-
-    commit_res = requests.get(f"{base_api}/git/commits/{base_commit_sha}", headers=headers, timeout=20)
-    commit_res.raise_for_status()
-    base_tree_sha = commit_res.json()["tree"]["sha"]
-
-    tree_entries = []
-    for repo_path, (content, encoding) in files_map.items():
-        blob_res = requests.post(
-            f"{base_api}/git/blobs",
-            headers=headers,
-            json={"content": content, "encoding": encoding},
-            timeout=30,
+        loc_pattern = re.compile(
+            r"<url>\s*<loc>" + re.escape(new_url) + r"</loc>.*?</url>",
+            re.DOTALL,
         )
-        blob_res.raise_for_status()
-        tree_entries.append({
-            "path": repo_path,
-            "mode": "100644",
-            "type": "blob",
-            "sha": blob_res.json()["sha"],
+        entry_xml = (
+            f"  <url>\n"
+            f"    <loc>{xml_escape(new_url)}</loc>\n"
+            f"    <lastmod>{today}</lastmod>\n"
+            f"    <priority>0.8</priority>\n"
+            f"  </url>"
+        )
+
+        if not xml_text.strip() or "</urlset>" not in xml_text:
+            base_urls = [
+                f"{self.site_base_url}/",
+                f"{self.site_base_url}/tools.html",
+                f"{self.site_base_url}/about.html",
+                f"{self.site_base_url}/contact.html",
+                f"{self.site_base_url}/privacy.html",
+                f"{self.site_base_url}/disclaimer.html",
+            ]
+            blocks = []
+            for u in base_urls:
+                prio = "1.0" if u.endswith("/") else "0.7"
+                blocks.append(
+                    f"  <url>\n    <loc>{xml_escape(u)}</loc>\n    <lastmod>{today}</lastmod>\n    <priority>{prio}</priority>\n  </url>"
+                )
+            if new_url not in base_urls:
+                blocks.append(entry_xml)
+            xml_text = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                + "\n".join(blocks)
+                + "\n</urlset>\n"
+            )
+        elif loc_pattern.search(xml_text):
+            xml_text = loc_pattern.sub(entry_xml, xml_text)
+        else:
+            xml_text = xml_text.replace("</urlset>", entry_xml + "\n</urlset>")
+
+        self._put_file(
+            "sitemap.xml",
+            xml_text.encode("utf-8"),
+            f"Update sitemap.xml with {new_url}",
+        )
+
+    def update_news_sitemap(
+        self,
+        new_url: str,
+        title: str,
+        pub_dt: datetime.datetime | None = None,
+        language: str = "en",
+    ) -> None:
+        """ગૂગલ ન્યૂઝ માટે છેલ્લા 48 કલાકની પોસ્ટ્સનો અલગ news-sitemap.xml અપડેટ કરે છે."""
+        now_ist = pub_dt or datetime.datetime.now(IST_TZ)
+        cutoff = now_ist - datetime.timedelta(hours=48)
+        pub_iso = now_ist.isoformat(timespec="seconds")
+
+        existing_xml = self._read_text_file("news-sitemap.xml", default="")
+        entries = []
+
+        url_blocks = re.findall(r"<url>(.*?)</url>", existing_xml, flags=re.DOTALL)
+        for blk in url_blocks:
+            loc_m = re.search(r"<loc>(.*?)</loc>", blk, flags=re.DOTALL)
+            dt_m = re.search(r"<news:publication_date>(.*?)</news:publication_date>", blk, flags=re.DOTALL)
+            ttl_m = re.search(r"<news:title>(.*?)</news:title>", blk, flags=re.DOTALL)
+            lang_m = re.search(r"<news:language>(.*?)</news:language>", blk, flags=re.DOTALL)
+            if not (loc_m and dt_m and ttl_m):
+                continue
+            loc_val = loc_m.group(1).strip()
+            dt_val = dt_m.group(1).strip()
+            if loc_val == new_url:
+                continue
+            try:
+                parsed_dt = datetime.datetime.fromisoformat(dt_val)
+                if parsed_dt.tzinfo is None:
+                    parsed_dt = parsed_dt.replace(tzinfo=IST_TZ)
+                if parsed_dt >= cutoff:
+                    entries.append({
+                        "loc": loc_val,
+                        "date": dt_val,
+                        "title": ttl_m.group(1).strip(),
+                        "lang": (lang_m.group(1).strip() if lang_m else "en"),
+                    })
+            except Exception:
+                continue
+
+        entries.insert(0, {
+            "loc": xml_escape(new_url),
+            "date": pub_iso,
+            "title": xml_escape(title.strip()),
+            "lang": language,
         })
+        entries = entries[:500]
 
-    tree_res = requests.post(
-        f"{base_api}/git/trees",
-        headers=headers,
-        json={"base_tree": base_tree_sha, "tree": tree_entries},
-        timeout=30,
+        blocks = []
+        for e in entries:
+            blocks.append(
+                f"  <url>\n"
+                f"    <loc>{e['loc']}</loc>\n"
+                f"    <news:news>\n"
+                f"      <news:publication>\n"
+                f"        <news:name>Market Munafa</news:name>\n"
+                f"        <news:language>{e['lang']}</news:language>\n"
+                f"      </news:publication>\n"
+                f"      <news:publication_date>{e['date']}</news:publication_date>\n"
+                f"      <news:title>{e['title']}</news:title>\n"
+                f"    </news:news>\n"
+                f"  </url>"
+            )
+
+        news_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n'
+            '        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n'
+            + "\n".join(blocks)
+            + "\n</urlset>\n"
+        )
+        self._put_file(
+            "news-sitemap.xml",
+            news_xml.encode("utf-8"),
+            f"Update Google News sitemap: {title[:55]}",
+        )
+
+    def publish_post(
+        self,
+        title: str,
+        body_html: str,
+        labels: list[str] | None = None,
+        description: str = "",
+        thumb_url: str = "",
+        local_thumb_path: str | None = None,
+        thumb_bytes: bytes | None = None,
+        thumb_ext: str = "jpg",
+        custom_slug: str | None = None,
+    ) -> dict:
+        now = datetime.datetime.now(IST_TZ)
+        slug = custom_slug or f"{self.slugify(title)}-{now.strftime('%H%M%S')}"
+        post_path = f"posts/{now.year}/{now.month:02d}/{slug}.html"
+        post_url = urljoin(self.site_base_url + "/", post_path)
+
+        final_thumb_url = thumb_url or ""
+        img_data = thumb_bytes
+        ext = thumb_ext
+        if not img_data and local_thumb_path and os.path.exists(local_thumb_path):
+            with open(local_thumb_path, "rb") as f:
+                img_data = f.read()
+            ext = os.path.splitext(local_thumb_path)[1].lstrip(".") or "jpg"
+
+        if img_data:
+            uploaded_thumb = self.upload_thumbnail(img_data, slug, ext=ext)
+            # article_html માં raw.githubusercontent કે placeholder લિંક હોય તો marketmunafa.com CDN લિંકથી બદલો
+            if final_thumb_url and final_thumb_url in body_html:
+                body_html = body_html.replace(final_thumb_url, uploaded_thumb)
+            body_html = body_html.replace("__MM_THUMB_URL__", uploaded_thumb)
+            final_thumb_url = uploaded_thumb
+        elif "__MM_THUMB_URL__" in body_html:
+            body_html = body_html.replace("__MM_THUMB_URL__", f"{self.site_base_url}/assets/logo.png")
+
+        iso_str = now.isoformat(timespec="seconds")
+        page_html = self.build_post_html(
+            title=title,
+            body_html=body_html,
+            labels=labels,
+            description=description,
+            thumb_url=final_thumb_url,
+            canonical_url=post_url,
+            published_iso=iso_str,
+        )
+
+        self._put_file(
+            post_path,
+            page_html.encode("utf-8"),
+            f"Publish post: {title[:60]}",
+        )
+
+        self.update_posts_json(
+            {
+                "title": title,
+                "slug": slug,
+                "url": post_url,
+                "labels": labels or ["MARKET NEWS"],
+                "category": (labels[0] if labels else "MARKET NEWS"),
+                "description": description[:160],
+                "thumbnail": final_thumb_url,
+                "date": now.strftime("%Y-%m-%d"),
+                "iso_date": iso_str,
+            }
+        )
+
+        self.update_sitemap(post_url, lastmod=now.strftime("%Y-%m-%d"))
+        self.update_news_sitemap(post_url, title=title, pub_dt=now, language="en")
+
+        return {
+            "ok": True,
+            "url": post_url,
+            "path": post_path,
+            "thumbnail": final_thumb_url,
+        }
+
+
+# ================= BACKWARD-COMPATIBLE HELPER FUNCTIONS =================
+_DEFAULT_PUBLISHER = None
+
+
+def _get_publisher() -> WebPublisher:
+    global _DEFAULT_PUBLISHER
+    if _DEFAULT_PUBLISHER is None:
+        _DEFAULT_PUBLISHER = WebPublisher()
+    return _DEFAULT_PUBLISHER
+
+
+def fetch_existing_posts(limit: int = 50) -> list[dict]:
+    return _get_publisher().fetch_existing_posts(limit=limit)
+
+
+def publish_to_website(
+    title: str,
+    article_html: str,
+    labels: list[str] | None = None,
+    meta_desc: str = "",
+    thumb_url: str = "",
+    local_thumb_path: str | None = None,
+) -> str:
+    res = _get_publisher().publish_post(
+        title=title,
+        body_html=article_html,
+        labels=labels,
+        description=meta_desc,
+        thumb_url=thumb_url,
+        local_thumb_path=local_thumb_path,
     )
-    tree_res.raise_for_status()
-    new_tree_sha = tree_res.json()["sha"]
-
-    new_commit_res = requests.post(
-        f"{base_api}/git/commits",
-        headers=headers,
-        json={
-            "message": commit_message,
-            "tree": new_tree_sha,
-            "parents": [base_commit_sha],
-        },
-        timeout=30,
-    )
-    new_commit_res.raise_for_status()
-    new_commit_sha = new_commit_res.json()["sha"]
-
-    upd_res = requests.patch(
-        f"{base_api}/git/refs/heads/{WEB_BRANCH}",
-        headers=headers,
-        json={"sha": new_commit_sha},
-        timeout=20,
-    )
-    upd_res.raise_for_status()
-    return new_commit_sha
-
-
-def publish_to_website(title, article_html, labels, meta_desc, thumb_url="", local_thumb_path=""):
-    """
-    નવી વેબસાઈટ (marketmunafa-web) પર સીધો આર્ટિકલ, થમ્બનેલ, posts/index.json અને sitemap.xml પબ્લિશ કરે છે.
-    """
-    ist_now = datetime.now(IST_TZ)
-    date_prefix = ist_now.strftime("%Y-%m-%d")
-    iso_date = ist_now.strftime("%Y-%m-%dT%H:%M:%S+05:30")
-    display_date = ist_now.strftime("%d %b %Y")
-
-    slug = f"{date_prefix}-{_slugify(title)}"
-    rel_post_url = f"/posts/{slug}.html"
-    full_post_url = f"{SITE_BASE_URL}{rel_post_url}"
-
-    files_to_commit = {}
-
-    # 1) થમ્બનેલ સીધું marketmunafa-web માં અપલોડ કરો (ફાસ્ટ Cloudflare CDN માટે)
-    final_thumb_rel = thumb_url or ""
-    final_og_img = thumb_url or SITE_LOGO_URL
-    if local_thumb_path and os.path.exists(local_thumb_path):
-        fname = os.path.basename(local_thumb_path)
-        with open(local_thumb_path, "rb") as f:
-            b64_img = base64.b64encode(f.read()).decode("ascii")
-        files_to_commit[f"thumbnails/{fname}"] = (b64_img, "base64")
-        final_thumb_rel = f"/thumbnails/{fname}"
-        final_og_img = f"{SITE_BASE_URL}{final_thumb_rel}"
-        if thumb_url:
-            article_html = article_html.replace(thumb_url, final_og_img)
-
-    # 2) જૂની Blogger લિંક્સને નવી સાઈટ મુજબ અપડેટ કરો
-    clean_body = _rewrite_legacy_links(article_html)
-    clean_labels = [str(lb).strip() for lb in (labels or []) if str(lb).strip()][:3] or ["MARKET NEWS"]
-    primary_label = clean_labels[0]
-    badges_html = "".join(
-        f'<a class="pill-badge" href="/?cat={urllib.parse.quote(lb)}">{html.escape(lb)}</a>'
-        for lb in clean_labels
-    )
-
-    clean_meta = re.sub(r"\s+", " ", html.unescape(meta_desc or "")).strip()[:155]
-    share_text = urllib.parse.quote(f"{title} - {full_post_url}")
-
-    page_html = (
-        ARTICLE_PAGE_TEMPLATE
-        .replace("__PAGE_TITLE__", html.escape(title))
-        .replace("__META_DESC__", html.escape(clean_meta, quote=True))
-        .replace("__CANONICAL_URL__", html.escape(full_post_url, quote=True))
-        .replace("__OG_IMAGE__", html.escape(final_og_img, quote=True))
-        .replace("__SITE_LOGO__", html.escape(SITE_LOGO_URL, quote=True))
-        .replace("__PRIMARY_LABEL__", html.escape(primary_label))
-        .replace("__PRIMARY_LABEL_ENC__", urllib.parse.quote(primary_label))
-        .replace("__BADGES_HTML__", badges_html)
-        .replace("__ISO_DATE__", iso_date)
-        .replace("__DISPLAY_DATE__", display_date)
-        .replace("__ARTICLE_BODY__", clean_body)
-        .replace("__SHARE_TEXT__", share_text)
-    )
-    files_to_commit[f"posts/{slug}.html"] = (page_html, "utf-8")
-
-    # 3) posts/index.json અપડેટ કરો
-    existing_posts = fetch_existing_posts(limit=0)
-    new_entry = {
-        "title": title,
-        "url": rel_post_url,
-        "thumb": final_thumb_rel,
-        "labels": clean_labels,
-        "excerpt": clean_meta,
-        "date": display_date,
-        "iso_date": iso_date,
-    }
-    updated_posts = [new_entry] + [p for p in existing_posts if p.get("url") != rel_post_url]
-    updated_posts = updated_posts[:500]
-    files_to_commit["posts/index.json"] = (json.dumps(updated_posts, ensure_ascii=False, indent=2), "utf-8")
-
-    # 4) sitemap.xml ઓટો-અપડેટ કરો
-    sitemap_xml = _build_sitemap_xml(updated_posts, date_prefix)
-    files_to_commit["sitemap.xml"] = (sitemap_xml, "utf-8")
-
-    _commit_multiple_files(files_to_commit, f"Publish post: {title[:65]}")
-    return full_post_url
+    return res["url"]
