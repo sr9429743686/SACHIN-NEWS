@@ -8,6 +8,7 @@ import difflib
 import hashlib
 import subprocess
 import urllib.parse
+from collections import deque
 import requests
 import feedparser
 import numpy as np
@@ -27,26 +28,31 @@ ACTIVE_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip('"\
 SCREEN_MODELS = [ACTIVE_MODEL]
 WRITE_MODELS = [ACTIVE_MODEL]
 
+GEMINI_MAX_PER_MINUTE = int(os.environ.get("GEMINI_MAX_PER_MINUTE", "14"))
+GEMINI_MAX_PER_DAY = int(os.environ.get("GEMINI_MAX_PER_DAY", "499"))
+GEMINI_STATE_FILE = ".gemini_quota_state.json"
+
 REQUIRED_TOTAL_SCORE = 200   # 100 (Hard Python Gate) + 100 (Editorial Audit) = 200/200 ફરજિયાત
 MAX_FIX_ROUNDS = 3
 MIN_MARKET_CAP_CR = 500.0    # ₹500 Cr થી નીચેના Micro-Cap / SME સ્ટોક્સ બ્લોક
 MIN_ENGLISH_WORDS = 500      # Google News & AdSense માટે પૂરતી લંબાઈ
-MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "5"))
+MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "4"))
 
 BLOG_BASE_URL = (
     os.environ.get("SITE_BASE_URL")
     or os.environ.get("BLOG_BASE_URL")
-    or "https://marketmunafa-web.sr9429743686.workers.dev"
+    or "https://marketmunafa.com"
 ).strip('"\' ').rstrip("/")
 
 SITE_LOGO_URL = os.environ.get(
     "SITE_LOGO_URL",
-    "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgXG-GojgyTIZWy4ftRRsgpLsDMxrAEKCRb_BnZsfVTKT0_T9IELdKQYKgACOQkhus69xfx_xg-iVyLvP2-RAki8voVBwja88Dfsg_tQRQR7JvgegMGFfEQfm73oO00WeTo1vPUHghTXmXd_by6k0C-m3Y_5JhoYEjUF8Y8V3KKTbGnUn53dUY-6AN32_A/s1254/1001173067.png",
+    f"{BLOG_BASE_URL}/assets/logo.png",
 ).strip('"\' ')
+
+AUTHOR_NAME = os.environ.get("AUTHOR_NAME", "Sachin Patel").strip('"\' ')
 
 # 100% સત્તાવાર (Official) NSE, BSE અને SEBI RSS ફીડ્સ (કુલ 16 ફીડ્સ)
 FEEDS = [
-    # --- NSE Official Feeds ---
     {"name": "NSE Announcement", "urls": ["https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml"]},
     {"name": "NSE Corporate Action", "urls": ["https://nsearchives.nseindia.com/content/RSS/Corporate_action.xml"]},
     {"name": "NSE Daily Buyback", "urls": ["https://nsearchives.nseindia.com/content/RSS/Daily_Buyback.xml"]},
@@ -55,8 +61,6 @@ FEEDS = [
     {"name": "NSE Annual Reports", "urls": ["https://nsearchives.nseindia.com/content/RSS/Annual_Reports.xml"]},
     {"name": "NSE BRSR", "urls": ["https://nsearchives.nseindia.com/content/RSS/brsr.xml"]},
     {"name": "NSE Circular", "urls": ["https://nsearchives.nseindia.com/content/RSS/Circulars.xml"]},
-
-    # --- BSE Official Feeds ---
     {"name": "BSE Announcement", "urls": ["https://www.bseindia.com/data/xml/announcements.aspx"]},
     {"name": "BSE Corporate Action", "urls": ["https://www.bseindia.com/data/XML/CorpActionFeed.aspx"]},
     {"name": "BSE Insider Trading", "urls": ["https://www.bseindia.com/Data/XML/InsiderTradingFeed.aspx"]},
@@ -64,15 +68,11 @@ FEEDS = [
     {"name": "BSE Annual Reports", "urls": ["https://www.bseindia.com/Data/XML/AnnualReportFeed.aspx"]},
     {"name": "BSE Notice", "urls": ["https://www.bseindia.com/data/xml/notices.xml"]},
     {"name": "BSE Sensex Update", "urls": ["https://www.bseindia.com/data/xml/sensexrss.xml"]},
-
-    # --- SEBI Official Feed ---
     {"name": "SEBI Update", "urls": ["https://www.sebi.gov.in/sebirss.xml"]},
 ]
 
-# માર્કેટ-વાઇડ ફીડ્સ (આના માટે સિંગલ કંપનીનું Screener માર્કેટ કેપ ચેક નહીં થાય)
 MARKET_WIDE_SOURCES = {"SEBI Update", "NSE Circular", "BSE Sensex Update"}
 
-# ખાસ ડેડિકેટેડ ફીડ્સ (જેમના ફાઈલિંગ સીધા મટિરિયાલિટી ગેટ પર જશે)
 DEDICATED_PASS_SOURCES = {
     "NSE Daily Buyback",
     "BSE Insider Trading",
@@ -85,6 +85,23 @@ DEDICATED_PASS_SOURCES = {
     "NSE Annual Reports",
     "BSE Annual Reports",
     "NSE BRSR",
+}
+
+EVENT_DISPLAY_MAP = {
+    "RESULT": ("Quarterly Result", "QUARTERLY RESULT"),
+    "ORDER": ("Order / Contract Filing", "ORDER FILING"),
+    "BUYBACK": ("Buyback Disclosure", "BUYBACK UPDATE"),
+    "INSIDER_TRADING": ("Insider Disclosure", "INSIDER FILING"),
+    "CORPORATE_ACTION": ("Corporate Action", "CORPORATE ACTION"),
+    "BOARD_MEETING": ("Board Meeting Update", "BOARD MEETING"),
+    "SHAREHOLDING": ("Shareholding Pattern", "SHAREHOLDING"),
+    "ANNUAL_REPORT": ("Annual Report Filing", "ANNUAL REPORT"),
+    "BRSR_ESG": ("ESG / BRSR Filing", "BRSR FILING"),
+    "M_AND_A": ("M&A / Restructuring", "M&A FILING"),
+    "REGULATORY": ("Regulatory Circular", "REGULATORY UPDATE"),
+    "MARKET_INDEX": ("Market Index Update", "MARKET UPDATE"),
+    "IPO": ("IPO Filing", "IPO UPDATE"),
+    "IMPORTANT_UPDATE": ("Exchange Filing", "EXCHANGE FILING"),
 }
 
 IMPORTANT_KEYWORDS = [
@@ -147,6 +164,77 @@ HEADERS = {
 }
 
 MARKET_CAP_CACHE = {}
+
+# ================= GEMINI RATE LIMITER (14/MIN, 499/DAY) =================
+class GeminiRateLimiter:
+    def __init__(self, max_per_minute=14, max_per_day=499, state_file=".gemini_quota_state.json"):
+        self.max_per_minute = max_per_minute
+        self.max_per_day = max_per_day
+        self.state_file = state_file
+        self.minute_timestamps = deque()
+        self.state = self._load_state()
+
+    def _today_str(self):
+        return datetime.now(IST_TZ).strftime("%Y-%m-%d")
+
+    def _load_state(self):
+        today = self._today_str()
+        if os.path.exists(self.state_file):
+            try:
+                with open(self.state_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if data.get("date") == today:
+                    return {"date": today, "count": int(data.get("count", 0))}
+            except Exception:
+                pass
+        return {"date": today, "count": 0}
+
+    def _save_state(self):
+        try:
+            with open(self.state_file, "w", encoding="utf-8") as f:
+                json.dump(self.state, f)
+        except Exception:
+            pass
+
+    def remaining_today(self):
+        if self.state.get("date") != self._today_str():
+            self.state = {"date": self._today_str(), "count": 0}
+            self._save_state()
+        return max(0, self.max_per_day - int(self.state.get("count", 0)))
+
+    def can_call(self):
+        return self.remaining_today() > 0
+
+    def wait_and_record(self):
+        if not self.can_call():
+            return False
+
+        now = time.monotonic()
+        while self.minute_timestamps and (now - self.minute_timestamps[0]) >= 60.0:
+            self.minute_timestamps.popleft()
+
+        if len(self.minute_timestamps) >= self.max_per_minute:
+            sleep_for = 60.0 - (now - self.minute_timestamps[0]) + 0.3
+            if sleep_for > 0:
+                print(f"   ⏳ Gemini rate limit ({self.max_per_minute}/min) reached. Sleeping {sleep_for:.1f}s...")
+                time.sleep(sleep_for)
+
+        self.minute_timestamps.append(time.monotonic())
+        self.state["count"] = int(self.state.get("count", 0)) + 1
+        self._save_state()
+        return True
+
+
+GEMINI_LIMITER = GeminiRateLimiter(
+    max_per_minute=GEMINI_MAX_PER_MINUTE,
+    max_per_day=GEMINI_MAX_PER_DAY,
+    state_file=GEMINI_STATE_FILE,
+)
+
+
+class DailyGeminiQuotaExhausted(RuntimeError):
+    pass
+
 
 # ================= CORE UTILITIES =================
 def get_ist_now():
@@ -257,7 +345,6 @@ def is_important_news(title, summary, source=""):
     if any(bad in text for bad in IGNORE_KEYWORDS):
         return False
 
-    # બોર્ડ મીટિંગ ફીડમાં ફક્ત મોટા એજન્ડા (રિઝલ્ટ, ડિવિડન્ડ, બોનસ, સ્પ્લિટ, બાયબેક, ફંડ રેઈઝ, મર્જર) જ લો
     if source in ("NSE Board Meetings", "BSE Board Meetings"):
         high_agenda = [
             "result", "dividend", "bonus", "split", "sub-division", "buyback",
@@ -265,7 +352,6 @@ def is_important_news(title, summary, source=""):
         ]
         return any(k in text for k in high_agenda)
 
-    # ડેડિકેટેડ સત્તાવાર ફીડ્સને સીધા મટિરિયાલિટી ગેટ પર જવા દો
     if source in DEDICATED_PASS_SOURCES:
         return True
 
@@ -287,7 +373,7 @@ def is_duplicate_post(company_name, seo_title, recent_posts, history_titles, is_
 
     if not is_market_wide:
         for p in recent_posts:
-            p_date = str(p.get("iso_date") or p.get("published") or "")[:10]
+            p_date = str(p.get("iso_date") or p.get("published") or p.get("date") or "")[:10]
             p_title_low = p.get("title", "").lower()
             if p_date == today_tag and comp_words and all(w in p_title_low for w in comp_words):
                 return True
@@ -305,7 +391,6 @@ def get_official_referer(url):
     return None
 
 def resolve_official_ip_doh(hostname):
-    """ફક્ત સત્તાવાર ડોમેનનું IP શોધવા માટે Google/Cloudflare DNS-over-HTTPS વાપરે છે."""
     doh_endpoints = [
         f"https://dns.google/resolve?name={hostname}&type=A",
         f"https://cloudflare-dns.com/dns-query?name={hostname}&type=A",
@@ -322,7 +407,6 @@ def resolve_official_ip_doh(hostname):
     return None
 
 def fetch_official_url_bytes(url, referer=None):
-    """માત્ર સત્તાવાર URL પરથી જ ડેટા લાવે છે; DNS ફેઈલ થાય તો સત્તાવાર IP પર સીધું HTTPS કનેક્શન કરે છે."""
     req_headers = dict(HEADERS)
     ref = referer or get_official_referer(url)
     if ref:
@@ -369,7 +453,7 @@ def fetch_official_feed(feed_info):
     print(f"ℹ️ {name} સત્તાવાર ફીડ હાલ ખાલી/અનુપલબ્ધ છે — સ્કિપ કર્યું.")
     return None
 
-# ================= MARKET CAP FILTER (LARGE / MID / SMALL CAP ONLY) =================
+# ================= SCREENER FUNDAMENTAL SNAPSHOT (VALUE-ADD FOR ADSENSE/SEO) =================
 def classify_market_cap(mcap_cr):
     if mcap_cr is None:
         return "UNKNOWN"
@@ -381,6 +465,19 @@ def classify_market_cap(mcap_cr):
         return "Small Cap"
     return "Micro Cap"
 
+def _extract_screener_num(html_text, label_regex):
+    m = re.search(
+        label_regex + r".*?<span\s+class=[\"']number[\"'][^>]*>\s*([-0-9,\.]+)\s*</span>",
+        html_text,
+        flags=re.I | re.S,
+    )
+    if not m:
+        return None
+    try:
+        return float(m.group(1).replace(",", ""))
+    except Exception:
+        return None
+
 def get_market_cap_info(company_query):
     clean_q = re.sub(r"\b(limited|ltd|india|private|pvt)\b", "", company_query, flags=re.I)
     clean_q = " ".join(re.sub(r"[^A-Za-z0-9\s&]", " ", clean_q).split()).strip()
@@ -391,7 +488,18 @@ def get_market_cap_info(company_query):
     if cache_key in MARKET_CAP_CACHE:
         return MARKET_CAP_CACHE[cache_key]
 
-    result = {"found": False, "mcap_cr": None, "category": "UNKNOWN", "screener_name": ""}
+    result = {
+        "found": False,
+        "mcap_cr": None,
+        "cmp": None,
+        "pe": None,
+        "roe": None,
+        "roce": None,
+        "high_52w": None,
+        "low_52w": None,
+        "category": "UNKNOWN",
+        "screener_name": "",
+    }
     try:
         search_queries = [clean_q]
         words = clean_q.split()
@@ -412,21 +520,28 @@ def get_market_cap_info(company_query):
             page_url = f"https://www.screener.in{comp_item['url']}"
             pr = requests.get(page_url, headers=HEADERS, timeout=12)
             if pr.status_code == 200:
-                m = re.search(
-                    r"Market\s*Cap.*?<span\s+class=[\"']number[\"'][^>]*>\s*([0-9,\.]+)\s*</span>",
-                    pr.text,
-                    flags=re.I | re.S,
-                )
-                if m:
-                    mcap_val = float(m.group(1).replace(",", ""))
+                txt = pr.text
+                mcap_val = _extract_screener_num(txt, r"Market\s*Cap")
+                if mcap_val is not None:
+                    hl_match = re.search(
+                        r"High\s*/\s*Low.*?<span\s+class=[\"']number[\"'][^>]*>\s*([0-9,\.]+)\s*</span>\s*/\s*<span\s+class=[\"']number[\"'][^>]*>\s*([0-9,\.]+)\s*</span>",
+                        txt,
+                        flags=re.I | re.S,
+                    )
                     result = {
                         "found": True,
                         "mcap_cr": mcap_val,
+                        "cmp": _extract_screener_num(txt, r"Current\s*Price"),
+                        "pe": _extract_screener_num(txt, r"Stock\s*P/E"),
+                        "roe": _extract_screener_num(txt, r"\bROE\b"),
+                        "roce": _extract_screener_num(txt, r"\bROCE\b"),
+                        "high_52w": float(hl_match.group(1).replace(",", "")) if hl_match else None,
+                        "low_52w": float(hl_match.group(2).replace(",", "")) if hl_match else None,
                         "category": classify_market_cap(mcap_val),
                         "screener_name": comp_item.get("name", clean_q),
                     }
     except Exception as e:
-        print(f"⚠️ Market cap lookup skipped for '{clean_q}': {e}")
+        print(f"⚠️ Screener lookup skipped for '{clean_q}': {e}")
 
     MARKET_CAP_CACHE[cache_key] = result
     return result
@@ -445,7 +560,6 @@ def pick_related_internal_links(recent_posts, current_tags, max_links=3):
     return [p for _, p in scored[:max_links]]
 
 def extract_pdf_text(link, depth=0):
-    """સીધા સત્તાવાર NSE/BSE/SEBI સર્વર પરથી જ PDF અથવા સત્તાવાર ડોક્યુમેન્ટ વાંચે છે."""
     if not link:
         return ""
     referer = get_official_referer(link)
@@ -475,13 +589,18 @@ def extract_pdf_text(link, depth=0):
         pass
     return ""
 
-# ================= GEMINI CALLER =================
+# ================= GEMINI CALLER (14/MIN & 499/DAY ENFORCED) =================
 def clean_json_response(raw_text):
     txt = (raw_text or "").strip()
     txt = re.sub(r"^```json\s*|\s*```$", "", txt, flags=re.I).strip()
     return txt
 
 def call_gemini_json(prompt, temperature=0.25, models=None):
+    if not GEMINI_LIMITER.wait_and_record():
+        raise DailyGeminiQuotaExhausted(
+            f"Daily Gemini limit ({GEMINI_MAX_PER_DAY}/day) reached for {GEMINI_LIMITER._today_str()}."
+        )
+
     raw_keys = [
         os.environ.get("GEMINI_API_KEY_1", ""),
         os.environ.get("GEMINI_API_KEY_2", ""),
@@ -553,7 +672,7 @@ def run_hard_python_gate(bundle, source_text):
 
     gu_imp_c, gu_imp_r = script_stats(bundle.get("impact_gu", ""), r"\u0A80-\u0AFF")
     if gu_imp_c < 18 or gu_imp_r < 0.30:
-        failures.append(f"impact_gu is NOT in Gujarati script (gu_chars={gu_imp_c}, ratio={gu_imp_r:.2f}). Write strictly in natural Gujarati.")
+        failures.append(f"impact_gu is NOT in Gujarati script (gu_chars={gu_imp_c}, ratio={gu_imp_r:.2f}).")
 
     qs_gu = bundle.get("quick_story_gu", [])
     if len(qs_gu) < 4:
@@ -561,7 +680,7 @@ def run_hard_python_gate(bundle, source_text):
     for idx, pt in enumerate(qs_gu, 1):
         c, r = script_stats(pt, r"\u0A80-\u0AFF")
         if c < 14 or r < 0.25:
-            failures.append(f"quick_story_gu bullet #{idx} leaked into English. Rewrite strictly in natural Gujarati (only company name & 0-9 digits in English).")
+            failures.append(f"quick_story_gu bullet #{idx} leaked into English.")
 
     gu_body_c, gu_body_r = script_stats(bundle.get("gujarati_html", ""), r"\u0A80-\u0AFF")
     if gu_body_c < 1100 or gu_body_r < 0.48:
@@ -577,7 +696,7 @@ def run_hard_python_gate(bundle, source_text):
     for idx, pt in enumerate(qs_hi, 1):
         c, r = script_stats(pt, r"\u0900-\u097F")
         if c < 14 or r < 0.25:
-            failures.append(f"quick_story_hi bullet #{idx} leaked into English. Rewrite strictly in natural Hindi.")
+            failures.append(f"quick_story_hi bullet #{idx} leaked into English.")
 
     hi_body_c, hi_body_r = script_stats(bundle.get("hindi_html", ""), r"\u0900-\u097F")
     if hi_body_c < 1100 or hi_body_r < 0.48:
@@ -602,11 +721,11 @@ def run_hard_python_gate(bundle, source_text):
     ]).lower()
     found_cliches = [p for p in BANNED_AI_PHRASES if p in combined_low]
     if found_cliches:
-        failures.append(f"Robotic AI phrases detected: {found_cliches}. Rewrite naturally like a human business journalist.")
+        failures.append(f"Robotic AI phrases detected: {found_cliches}.")
 
     overlaps = find_copyright_overlaps(source_text, en_html, ngram_size=8)
     if overlaps:
-        failures.append(f"Copyright overlap (8+ words matched source): {overlaps[:4]}. Rewrite those sentences completely in fresh words.")
+        failures.append(f"Copyright overlap (8+ words matched source): {overlaps[:4]}.")
 
     short_comp = str(bundle.get("short_company_name", "")).strip()
     if not short_comp or len(short_comp) > 26:
@@ -653,16 +772,15 @@ Return ONLY valid JSON:
   "is_eligible": true or false,
   "reject_reason": "Clear short reason if false, else empty",
   "company_name": "Official English Company Name (or 'SEBI' / 'NSE' / 'BSE Sensex' for market-wide updates)",
-  "short_company_name": "Clean short display name for thumbnail, max 20 chars (e.g., 'Tata Motors', 'SEBI Update', 'BSE Sensex')",
+  "short_company_name": "Clean short display name for thumbnail, max 20 chars",
   "cap_category": "Large Cap or Mid Cap or Small Cap or Market Wide or Micro Cap",
-  "event_type": "RESULT or ORDER or BUYBACK or INSIDER_TRADING or CORPORATE_ACTION or BOARD_MEETING or SHAREHOLDING or ANNUAL_REPORT or BRSR_ESG or M_AND_A or REGULATORY or MARKET_INDEX or IPO or IMPORTANT_UPDATE",
-  "material_sentiment": "POSITIVE or NEGATIVE or NEUTRAL"
+  "event_type": "RESULT or ORDER or BUYBACK or INSIDER_TRADING or CORPORATE_ACTION or BOARD_MEETING or SHAREHOLDING or ANNUAL_REPORT or BRSR_ESG or M_AND_A or REGULATORY or MARKET_INDEX or IPO or IMPORTANT_UPDATE"
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.1, models=SCREEN_MODELS)
     return json.loads(raw)
 
-# ================= CLEAN EDITORIAL THUMBNAIL ENGINE (ZERO TEXT OVERFLOW) =================
+# ================= CLEAN EDITORIAL THUMBNAIL ENGINE (SEBI-NEUTRAL BADGES) =================
 def remove_white_bg(img):
     img = img.convert("RGBA")
     data = np.array(img)
@@ -715,17 +833,15 @@ def fit_single_or_two_line_title(draw, text, max_width, start_size=50, min_size=
     fnt = load_font(min_size)
     return fnt, wrap_lines_to_pixel_width(draw, text, fnt, max_width)[:max_lines]
 
-def create_and_push_thumbnail(short_company_name, headline_short, sentiment, cap_category, source_name, file_hash):
+def create_local_thumbnail(short_company_name, headline_short, event_type, cap_category, source_name, file_hash):
     W, H = 1280, 720
     base = Image.new("RGBA", (W, H), (245, 247, 250, 255))
     draw = ImageDraw.Draw(base)
 
-    if sentiment == "POSITIVE":
-        accent, glow, badge_text = (15, 118, 110, 255), (20, 184, 166, 60), "MARKET POSITIVE"
-    elif sentiment == "NEGATIVE":
-        accent, glow, badge_text = (185, 28, 28, 255), (239, 68, 68, 55), "KEY ALERT"
-    else:
-        accent, glow, badge_text = (29, 78, 216, 255), (59, 130, 246, 55), "STOCK UPDATE"
+    _, badge_text = EVENT_DISPLAY_MAP.get(event_type, ("Exchange Filing", "EXCHANGE FILING"))
+    accent, glow = (15, 118, 110, 255), (20, 184, 166, 55)
+    if event_type in ("REGULATORY", "INSIDER_TRADING"):
+        accent, glow = (29, 78, 216, 255), (59, 130, 246, 55)
 
     draw.ellipse([700, 60, 1250, 610], fill=glow)
 
@@ -793,18 +909,14 @@ def create_and_push_thumbnail(short_company_name, headline_short, sentiment, cap
         base.paste(author, (pos_x, pos_y), author)
 
     out_path = os.path.join(THUMBNAIL_DIR, f"thumb_{file_hash}.jpg")
-    base.convert("RGB").save(out_path, "JPEG", quality=92, optimize=True)
-
-    repo = (os.environ.get("GITHUB_REPO") or os.environ.get("GITHUB_REPOSITORY") or "").strip()
-    branch = os.environ.get("GITHUB_BRANCH", "main").strip()
-    thumb_url = f"https://raw.githubusercontent.com/{repo}/{branch}/{out_path}" if repo else ""
-    return thumb_url, out_path
+    base.convert("RGB").save(out_path, "JPEG", quality=90, optimize=True)
+    return out_path
 
 # ================= SEPARATE ORGANIC MULTILINGUAL PIPELINE =================
 def sanitize_non_default_headings(html_str):
     return re.sub(
         r"<h2[^>]*>(.*?)</h2>",
-        r'<div style="font-size:20px; font-weight:800; color:#0f172a; margin:22px 0 10px; border-left:4px solid #1d4ed8; padding-left:10px;">\1</div>',
+        r'<div style="font-size:20px; font-weight:800; color:#0f172a; margin:22px 0 10px; border-left:4px solid #0f766e; padding-left:10px;">\1</div>',
         html_str,
         flags=re.IGNORECASE | re.DOTALL,
     )
@@ -836,7 +948,7 @@ MANDATORY FILING DETAILS:
 - Include a clean HTML <table> summarizing key parameters (Entity/Company, Category, Key Financial/Corporate Action/Regulatory Metric, Effective/Record/Meeting Date, Key Terms) strictly from the official filing/document.
 """
 
-def step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, event_type, sentiment):
+def step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, event_type):
     event_rules = get_event_specific_instructions(event_type)
     prompt = f"""
 You are a senior Mumbai equity markets journalist (writing in the crisp, calm, authoritative style of Mint or Business Standard) for 'Market Munafa'.
@@ -845,28 +957,27 @@ Write a 100% ORIGINAL, copyright-free, completely natural human-sounding financi
 {filing_context}
 {event_rules}
 
-ORGANIC JOURNALISM & GOOGLE #1 SEO RULES:
-1. SOUND 100% HUMAN & ORGANIC: Write like a real business reporter—direct sentences, specific facts, clear context, zero hype, zero fluff, zero dramatic exclamation marks.
+ORGANIC JOURNALISM, SEBI SAFETY & GOOGLE NEWS SEO RULES:
+1. SOUND 100% HUMAN & ORGANIC: Direct sentences, specific facts, clear context, zero hype, zero fluff, zero clickbait, zero buy/sell/hold advice.
 2. STRICTLY BANNED AI PHRASES: Never use 'delve', 'tapestry', 'in conclusion', 'game-changer', 'testament', 'ever-evolving', 'rollercoaster', 'pivotal moment', 'underscores', 'landscape', 'it is worth noting', 'all eyes are on', 'only time will tell'.
 3. WORD COUNT FOR GOOGLE NEWS & ADSENSE: Write 600 to 780 words of genuine substance in `english_html`.
-4. ZERO COPYRIGHT OVERLAP: Never copy sentences verbatim from the PDF or RSS summary. Express facts in completely fresh reporting prose.
+4. ZERO COPYRIGHT OVERLAP: Never copy sentences verbatim from the PDF or RSS summary.
 5. STRUCTURE OF `english_html`:
-   - 2 tight opening lead paragraphs (who, what, exact rupee/percentage numbers, why it matters).
+   - 2 tight opening lead paragraphs (who, what, exact rupee/percentage numbers, filing date).
    - Clean HTML `<table>` of verified filing details.
-   - 3 clear `<h2>` sections: (1) Breakdown of the Announcement, (2) Business & Sector Context, (3) Key Points for Shareholders/Investors (balanced, neutral — NO buy/sell advice).
+   - 3 clear `<h2>` sections: (1) Breakdown of the Exchange Filing, (2) Business & Sector Context, (3) Key Factors to Track (strictly neutral, factual — NO investment recommendation or conclusion).
    - 3 natural reader FAQs inside the article + matching `faqs_schema` array.
 6. CLEAN HTML ONLY (`<h2>`, `<h3>`, `<p>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<ul>`, `<li>`, `<strong>`). Zero markdown (`**` or `##`).
 
 Return ONLY valid JSON:
 {{
-  "seo_title_en": "Natural keyword-first Google News headline with key number (56-74 chars)",
+  "seo_title_en": "Factual keyword-first Google News headline with company name and key number (56-74 chars)",
   "meta_description": "Crisp 145-155 char English meta summary",
   "company_name": "{company_name}",
   "short_company_name": "{short_company_name}",
-  "thumb_headline": "Short crisp 4-6 word English headline for thumbnail",
-  "sentiment": "{sentiment}",
+  "thumb_headline": "Short crisp 4-6 word factual English headline for thumbnail",
   "tags": ["Stock Market", "{cap_category}", "{short_company_name}", "NSE", "BSE"],
-  "impact_en": "1 calm, concrete sentence explaining the real investor takeaway.",
+  "impact_en": "1 calm, factual sentence summarizing the key disclosure without giving investment advice.",
   "quick_story_en": ["Fact-rich crisp bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
   "faqs_schema": [
     {{"q": "Natural search question 1?", "a": "Direct 2-sentence factual answer."}},
@@ -881,21 +992,21 @@ Return ONLY valid JSON:
 
 def step2_write_native_language(en_data, target_lang_name, lang_code, company_name, short_company_name):
     style_ref = (
-        "Divya Bhaskar Business / Gujarat Samachar Business (natural everyday Gujarati used by Gujarati investors today, never textbook or Sanskritized)"
+        "Divya Bhaskar Business / Gujarat Samachar Business (natural everyday Gujarati used by Gujarati readers today, never textbook or Sanskritized)"
         if lang_code == "gu"
-        else "Mint Hindi / Economic Times Hindi (natural fluent Hindi used by Indian market readers today, never awkward translated phrases like 'विकास ऑर्डर')"
+        else "Mint Hindi / Economic Times Hindi (natural fluent Hindi used by Indian market readers today)"
     )
     prompt = f"""
-You are a veteran native {target_lang_name} stock market journalist writing in the warm, crisp, natural newspaper style of {style_ref}.
+You are a veteran native {target_lang_name} financial journalist writing in the crisp, neutral newspaper style of {style_ref}.
 Rewrite the verified English stock report below into 100% authentic, fluent, human-sounding {target_lang_name}.
 
-CRITICAL SCRIPT & ACCURACY RULES (NON-NEGOTIABLE):
-1. WRITE EVERY SINGLE SENTENCE IN {target_lang_name} SCRIPT: `impact_{lang_code}`, EVERY bullet in `quick_story_{lang_code}`, and ALL paragraphs, headings, table labels, and FAQs in `{target_lang_name.lower()}_html` MUST be written in natural {target_lang_name} script — NEVER leave full sentences in English!
+CRITICAL SCRIPT & ACCURACY RULES:
+1. WRITE EVERY SINGLE SENTENCE IN {target_lang_name} SCRIPT: `impact_{lang_code}`, EVERY bullet in `quick_story_{lang_code}`, and ALL paragraphs, headings, table labels, and FAQs in `{target_lang_name.lower()}_html` MUST be written in natural {target_lang_name} script.
 2. PRESERVE ENGLISH DIGITS & COMPANY/SHARE NAMES ONLY:
-   - Keep ALL numbers strictly in English Arabic digits (`0-9`, e.g., `₹450 Crore`, `14.5%`, `Q2 FY27`).
-   - Keep ALL company names, stock names, and standard market acronyms strictly in English Latin letters (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `PAT`, `EBITDA`, `EPS`, `IPO`, `LOA`, `BRSR`).
-3. KEEP 100% OF FACTS, NUMBERS & HTML TABLE: Include the complete verified HTML `<table>` and all 3 `<h2>` sections + 3 FAQs (600-780 words). Do not shorten, summarize, or invent any number.
-4. CLEAN HTML ONLY: Use `<h2>`, `<h3>`, `<p>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<ul>`, `<li>`, `<strong>`. Zero markdown (`**` or `##`).
+   - Keep ALL numbers strictly in English digits (`0-9`, e.g., `₹450 Crore`, `14.5%`, `Q2 FY27`).
+   - Keep ALL company names, stock names, and standard market acronyms in English Latin letters (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `PAT`, `EBITDA`, `EPS`, `IPO`, `LOA`, `BRSR`).
+3. KEEP 100% OF FACTS, NUMBERS & HTML TABLE: Include the complete verified HTML `<table>`, all 3 `<h2>` sections, and 3 FAQs (600-780 words). Strictly neutral — NO buy/sell advice or investment conclusion.
+4. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
 
 VERIFIED ENGLISH REPORT TO ADAPT NATIVELY:
 {json.dumps({
@@ -906,7 +1017,7 @@ VERIFIED ENGLISH REPORT TO ADAPT NATIVELY:
 
 Return ONLY valid JSON with these exact 3 keys:
 {{
-  "impact_{lang_code}": "1 crisp natural {target_lang_name} sentence on investor impact (with English stock name & 0-9 digits)",
+  "impact_{lang_code}": "1 crisp neutral {target_lang_name} sentence summarizing the disclosure",
   "quick_story_{lang_code}": ["Natural {target_lang_name} bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
   "{target_lang_name.lower()}_html": "Complete 600-780 word organic {target_lang_name} HTML article with full data table, H2 sections, and 3 FAQs."
 }}
@@ -917,26 +1028,26 @@ Return ONLY valid JSON with these exact 3 keys:
 def step3_editorial_audit_and_fix(bundle, filing_context, python_failures):
     failure_block = (
         "CRITICAL HARD ERRORS DETECTED BY AUTOMATED CODE GATE (MUST FIX ALL 100%):\n- " + "\n- ".join(python_failures)
-        if python_failures else "Automated Python Gate passed 100/100! Now do a final strict factual, grammar, and human-readability audit."
+        if python_failures else "Automated Python Gate passed 100/100! Now do a final strict factual, grammar, SEBI-neutrality, and readability audit."
     )
 
     prompt = f"""
 You are the Strict Chief Editor & Fact-Checker of 'Market Munafa'.
-Your job is to inspect this complete trilingual article JSON against the Official Exchange Filing and FIX EVERY SINGLE ERROR.
+Inspect this complete trilingual article JSON against the Official Exchange Filing and FIX EVERY SINGLE ERROR.
 
 {filing_context}
 
 {failure_block}
 
 STRICT 100-POINT EDITORIAL AUDIT CHECKLIST:
-1. FACTUAL PERFECTION: Cross-check every single ₹ figure, percentage, YoY/QoQ growth, client name, execution period, and Standalone/Consolidated basis against the official PDF. Zero hallucination, zero wrong math.
-2. LANGUAGE PURITY & ORGANIC HUMAN FLOW:
-   - `impact_gu`, ALL 4 bullets of `quick_story_gu`, and `gujarati_html` MUST be 100% fluent contemporary Gujarati script (only company/share names and 0-9 digits in English).
-   - `impact_hi`, ALL 4 bullets of `quick_story_hi`, and `hindi_html` MUST be 100% fluent contemporary Hindi Devanagari script (only company/share names and 0-9 digits in English).
-   - `english_html` must read like a calm, natural Mumbai business journalist (zero AI clichés, zero hype).
+1. FACTUAL PERFECTION: Cross-check every ₹ figure, percentage, YoY/QoQ growth, client name, execution period, and Standalone/Consolidated basis against the official PDF. Zero hallucination.
+2. LANGUAGE PURITY & ORGANIC FLOW:
+   - `impact_gu`, ALL 4 bullets of `quick_story_gu`, and `gujarati_html` MUST be 100% fluent contemporary Gujarati script.
+   - `impact_hi`, ALL 4 bullets of `quick_story_hi`, and `hindi_html` MUST be 100% fluent contemporary Hindi Devanagari script.
+   - `english_html` must read like a calm Mumbai business reporter (zero AI clichés).
 3. ZERO COPYRIGHT OVERLAP: Rewrite any sentence echoing the PDF/summary verbatim.
-4. GOOGLE NEWS & ADSENSE COMPLIANCE: Neutral E-E-A-T analysis, zero buy/sell tips, clean HTML tables in all 3 languages, zero markdown (`**`, `##`).
-5. HONEST SCORING: Only give `"editor_score": 100` if EVERY single check above is genuinely flawless AFTER your fixes. Otherwise give the honest lower score and list remaining `"issues_found"`.
+4. SEBI & ADSENSE COMPLIANCE: Strictly neutral reporting, ZERO buy/sell/hold advice or price targets, clean HTML tables in all 3 languages, zero markdown.
+5. HONEST SCORING: Give `"editor_score": 100` ONLY if every check is flawless after your fixes.
 
 Return ONLY valid JSON containing ALL keys of the input bundle PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
 
@@ -946,7 +1057,7 @@ CURRENT ARTICLE BUNDLE:
     raw = call_gemini_json(prompt, temperature=0.1, models=WRITE_MODELS)
     return enforce_english_digits(json.loads(raw))
 
-def generate_and_verify_200_percent(source, title, summary, pdf_text, company_name, short_company_name, cap_category, mcap_cr, event_type, sentiment):
+def generate_and_verify_200_percent(source, title, summary, pdf_text, company_name, short_company_name, cap_category, mcap_cr, event_type):
     mcap_note = f"₹{mcap_cr:,.0f} Crore ({cap_category})" if mcap_cr else cap_category
     today_str = get_ist_now().strftime("%B %d, %Y")
     filing_context = f"""
@@ -962,7 +1073,7 @@ Official PDF/Document Full Text:
 """
 
     print("   ✍️ Step 1/3: Writing organic English editorial report...")
-    en_data = step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, event_type, sentiment)
+    en_data = step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, event_type)
     time.sleep(1.5)
 
     print("   ✍️ Step 2/3: Writing native Gujarati editorial report...")
@@ -995,8 +1106,9 @@ Official PDF/Document Full Text:
 
         if total_score >= REQUIRED_TOTAL_SCORE and post_py_score == 100 and editor_score == 100 and not post_py_failures:
             print("   ✅ PASSED 200/200 ZERO-ERROR ORGANIC QUALITY GATE!")
+            # English ડિફોલ્ટ છે એટલે english_html માં <h2> રહેશે, અને Gujarati/Hindi ના <h2> સેનિટાઈઝ થશે
+            audited["gujarati_html"] = sanitize_non_default_headings(audited["gujarati_html"])
             audited["hindi_html"] = sanitize_non_default_headings(audited["hindi_html"])
-            audited["english_html"] = sanitize_non_default_headings(audited["english_html"])
             return audited
 
         bundle = {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
@@ -1024,20 +1136,49 @@ def render_impact_box(label, text, accent_color):
     </div>
     """
 
-def build_article_html(data, thumb_url, source_name, cap_category, mcap_cr, official_link, related_posts, uid_short):
-    sentiment = data.get("sentiment", "NEUTRAL").upper()
-    if sentiment == "POSITIVE":
-        accent_color, sent_text = "#0f766e", "Positive"
-    elif sentiment == "NEGATIVE":
-        accent_color, sent_text = "#b91c1c", "Cautious / Negative"
-    else:
-        accent_color, sent_text = "#1d4ed8", "Neutral / Informational"
+def render_screener_snapshot(screener_info):
+    if not screener_info or not screener_info.get("found"):
+        return ""
+    rows = []
+    if screener_info.get("mcap_cr") is not None:
+        rows.append(("Market Cap", f"₹{screener_info['mcap_cr']:,.0f} Cr ({screener_info.get('category', '')})"))
+    if screener_info.get("cmp") is not None:
+        rows.append(("Current Price (Ref)", f"₹{screener_info['cmp']:,.2f}"))
+    if screener_info.get("high_52w") is not None and screener_info.get("low_52w") is not None:
+        rows.append(("52-Week High / Low", f"₹{screener_info['high_52w']:,.2f} / ₹{screener_info['low_52w']:,.2f}"))
+    if screener_info.get("pe") is not None:
+        rows.append(("Stock P/E", f"{screener_info['pe']:.1f}"))
+    if screener_info.get("roe") is not None:
+        rows.append(("ROE", f"{screener_info['roe']:.1f}%"))
+    if screener_info.get("roce") is not None:
+        rows.append(("ROCE", f"{screener_info['roce']:.1f}%"))
+
+    if len(rows) < 2:
+        return ""
+
+    tr_html = "".join(f"<tr><td><strong>{k}</strong></td><td>{v}</td></tr>" for k, v in rows)
+    return f"""
+    <div style="margin:20px 0 22px 0;">
+      <div style="font-size:15.5px; font-weight:800; color:#0f172a; margin-bottom:8px;">Company Key Financial Snapshot (Public Data Reference)</div>
+      <table>
+        <thead><tr><th>Metric</th><th>Latest Available Figure</th></tr></thead>
+        <tbody>{tr_html}</tbody>
+      </table>
+    </div>
+    """
+
+def build_article_html(data, source_name, cap_category, screener_info, event_type, official_link, related_posts, uid_short):
+    accent_color = "#0f766e"
+    event_label, _ = EVENT_DISPLAY_MAP.get(event_type, ("Exchange Filing", "EXCHANGE FILING"))
+    mcap_cr = screener_info.get("mcap_cr") if screener_info else None
 
     now_ist = get_ist_now()
-    now_iso = now_ist.isoformat()
+    now_iso = now_ist.isoformat(timespec="seconds")
     ist_display = now_ist.strftime("%B %d, %Y, %I:%M %p IST")
     mcap_text = f"{cap_category} (₹{mcap_cr:,.0f} Cr)" if mcap_cr else cap_category
-    hero_img = thumb_url or SITE_LOGO_URL
+
+    # __MM_THUMB_URL__ ને web_publisher.py દ્વારા સીધું https://marketmunafa.com/assets/thumbs/... થી બદલી દેવાશે
+    hero_placeholder = "__MM_THUMB_URL__"
 
     news_schema = json.dumps({
         "@context": "https://schema.org",
@@ -1046,10 +1187,16 @@ def build_article_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
         "description": data.get("meta_description", data["seo_title_en"]),
         "keywords": ", ".join(data.get("tags", [])),
         "articleSection": "Indian Stock Market",
-        "image": [hero_img],
+        "inLanguage": "en-IN",
+        "image": [hero_placeholder],
         "datePublished": now_iso,
         "dateModified": now_iso,
-        "author": {"@type": "Organization", "name": "Market Munafa Editorial Desk", "url": BLOG_BASE_URL},
+        "author": {
+            "@type": "Person",
+            "name": AUTHOR_NAME,
+            "url": f"{BLOG_BASE_URL}/about.html",
+            "jobTitle": "Founder & Financial Editor, Market Munafa"
+        },
         "publisher": {
             "@type": "Organization",
             "name": "Market Munafa",
@@ -1087,12 +1234,13 @@ def build_article_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
       <div style="font-size:16.5px; font-weight:800; color:#0f172a; margin-bottom:10px;">Also Read on Market Munafa</div>
       <ul style="margin:0; padding-left:20px; line-height:1.7;">
         {links_li}
-        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/?cat=STOCKS%20RESULT" style="color:#1d4ed8; font-weight:600; text-decoration:none;">Latest Quarterly Stocks Results &amp; Corporate Filings</a></li>
-        <li><a href="{BLOG_BASE_URL}/tools.html" style="color:#0f766e; font-weight:700; text-decoration:none;">Free Stock Average, Pivot Point, Brokerage &amp; SIP Calculators</a></li>
+        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/tools.html#research" style="color:#0f766e; font-weight:700; text-decoration:none;">Free Stock Research Tool &amp; Fundamental Data Check</a></li>
+        <li><a href="{BLOG_BASE_URL}/tools.html" style="color:#1d4ed8; font-weight:600; text-decoration:none;">Stock Average, Pivot Point, SIP &amp; Profit/Loss Calculators</a></li>
       </ul>
     </div>
     """
 
+    snapshot_html = render_screener_snapshot(screener_info)
     esc_title = html.escape(data["seo_title_en"], quote=True)
 
     return f"""
@@ -1101,7 +1249,7 @@ def build_article_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
 
 <article id="mm-post-{uid_short}" style="font-family: 'Noto Sans Gujarati', 'Noto Sans Devanagari', 'Segoe UI', Roboto, Arial, sans-serif; line-height: 1.85; color: #1e293b;">
   <style>
-    #mm-post-{uid_short} table {{ width:100%; border-collapse:collapse; margin:18px 0 22px 0; font-size:14.5px; }}
+    #mm-post-{uid_short} table {{ width:100%; border-collapse:collapse; margin:16px 0 22px 0; font-size:14.5px; }}
     #mm-post-{uid_short} th {{ background:#0f172a; color:#ffffff; padding:10px 12px; border:1px solid #cbd5e1; text-align:left; font-weight:600; }}
     #mm-post-{uid_short} td {{ padding:10px 12px; border:1px solid #cbd5e1; background:#ffffff; }}
     #mm-post-{uid_short} tr:nth-child(even) td {{ background:#f8fafc; }}
@@ -1109,7 +1257,7 @@ def build_article_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
   </style>
 
   <figure style="text-align:center; margin:0 0 16px 0;">
-    <img src="{hero_img}" alt="{esc_title}" title="{esc_title}" width="1280" height="720" style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 4px 16px rgba(15,23,42,0.10);" />
+    <img src="{hero_placeholder}" alt="{esc_title}" title="{esc_title}" width="1280" height="720" loading="eager" style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 4px 16px rgba(15,23,42,0.10);" />
   </figure>
 
   <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:center; align-items:center; font-size:13.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; margin-bottom:14px;">
@@ -1117,49 +1265,51 @@ def build_article_html(data, thumb_url, source_name, cap_category, mcap_cr, offi
     <span>•</span>
     <span><strong>Category:</strong> {html.escape(mcap_text)}</span>
     <span>•</span>
-    <span><strong>Outlook:</strong> <span style="color:{accent_color}; font-weight:700;">{sent_text}</span></span>
+    <span><strong>Filing Type:</strong> <span style="color:{accent_color}; font-weight:700;">{html.escape(event_label)}</span></span>
   </div>
 
   <p style="font-size:13px; color:#64748b; text-align:center; margin:0 0 16px 0;">
-    Updated: {ist_display} &nbsp;|&nbsp; Market Munafa Equity Research Desk
+    Updated: {ist_display} &nbsp;|&nbsp; By {html.escape(AUTHOR_NAME)} (Market Munafa Desk)
   </p>
 
+  <!-- ડિફોલ્ટ English (ટાઈટલ અને Google SEO સાથે 100% મેળ); એક ક્લિકમાં ગુજરાતી અને हिन्दी -->
   <div class="mm-langbar" style="display:flex; gap:10px; justify-content:center; margin-bottom:22px; flex-wrap:wrap;">
-    <button type="button" class="mm-lbtn" onclick="switchLang_{uid_short}('gu')" id="btn-{uid_short}-gu" style="padding:9px 22px; border:1px solid #0f172a; border-radius:6px; background:#0f172a; color:#fff; font-weight:700; cursor:pointer;">ગુજરાતી</button>
+    <button type="button" class="mm-lbtn" onclick="switchLang_{uid_short}('en')" id="btn-{uid_short}-en" style="padding:9px 22px; border:1px solid #0f172a; border-radius:6px; background:#0f172a; color:#fff; font-weight:700; cursor:pointer;">English</button>
+    <button type="button" class="mm-lbtn" onclick="switchLang_{uid_short}('gu')" id="btn-{uid_short}-gu" style="padding:9px 22px; border:1px solid #cbd5e1; border-radius:6px; background:#ffffff; color:#0f172a; font-weight:700; cursor:pointer;">ગુજરાતી</button>
     <button type="button" class="mm-lbtn" onclick="switchLang_{uid_short}('hi')" id="btn-{uid_short}-hi" style="padding:9px 22px; border:1px solid #cbd5e1; border-radius:6px; background:#ffffff; color:#0f172a; font-weight:700; cursor:pointer;">हिन्दी</button>
-    <button type="button" class="mm-lbtn" onclick="switchLang_{uid_short}('en')" id="btn-{uid_short}-en" style="padding:9px 22px; border:1px solid #cbd5e1; border-radius:6px; background:#ffffff; color:#0f172a; font-weight:700; cursor:pointer;">English</button>
   </div>
 
-  <div id="lang-{uid_short}-gu" class="mm-lang-pane" data-lang="gu" style="display:block;">
-    {render_impact_box("રોકાણકારો માટે મુખ્ય અસર", data.get("impact_gu", ""), accent_color)}
+  <div id="lang-{uid_short}-en" class="mm-lang-pane" data-lang="en" style="display:block;">
+    {render_impact_box("Key Filing Summary", data.get("impact_en", ""), accent_color)}
+    {render_quick_story_box(data.get("quick_story_en", []), "Key Highlights at a Glance", accent_color)}
+    {data['english_html']}
+  </div>
+
+  <div id="lang-{uid_short}-gu" class="mm-lang-pane" data-lang="gu" style="display:none;">
+    {render_impact_box("ફાઈલિંગનો મુખ્ય સારાંશ", data.get("impact_gu", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_gu", []), "એક નજરમાં મુખ્ય બાબતો", accent_color)}
     {data['gujarati_html']}
   </div>
 
   <div id="lang-{uid_short}-hi" class="mm-lang-pane" data-lang="hi" style="display:none;">
-    {render_impact_box("निवेशकों के लिए मुख्य असर", data.get("impact_hi", ""), accent_color)}
+    {render_impact_box("फाइलिंग का मुख्य सारांश", data.get("impact_hi", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_hi", []), "एक नज़र में मुख्य बातें", accent_color)}
     {data['hindi_html']}
   </div>
 
-  <div id="lang-{uid_short}-en" class="mm-lang-pane" data-lang="en" style="display:none;">
-    {render_impact_box("Key Takeaway for Investors", data.get("impact_en", ""), accent_color)}
-    {render_quick_story_box(data.get("quick_story_en", []), "Key Highlights at a Glance", accent_color)}
-    {data['english_html']}
-  </div>
-
+  {snapshot_html}
   {related_html}
 
   <hr style="margin:24px 0; border:0; border-top:1px solid #e2e8f0;" />
   <div style="background:#f8fafc; padding:14px 16px; border-radius:8px; border:1px solid #e2e8f0; font-size:13px; color:#475569; line-height:1.65;">
-    <strong>Official Reference:</strong> <a href="{html.escape(official_link, quote=True)}" target="_blank" rel="nofollow noopener">{html.escape(source_name)} Document</a><br/>
-    <strong>Disclaimer:</strong> આ અહેવાલ સત્તાવાર એક્સચેન્જ ફાઈલિંગ (NSE/BSE/SEBI) પર આધારિત માત્ર માહિતી અને શૈક્ષણિક હેતુ માટે છે. આ કોઈ રોકાણની સલાહ નથી; કોઈ પણ નિર્ણય લેતા પહેલા SEBI રજિસ્ટર્ડ નાણાકીય સલાહકારની સલાહ લો.
+    <strong>Official Reference:</strong> <a href="{html.escape(official_link, quote=True)}" target="_blank" rel="nofollow noopener">{html.escape(source_name)} Filing Document</a><br/>
+    <strong>Disclaimer:</strong> This report is based on official exchange disclosures (NSE/BSE/SEBI) and public financial data for informational and educational purposes only. It is not SEBI-registered investment advice; consult a SEBI-registered advisor before making any investment decision.
   </div>
 </article>
 
 <script>
 function switchLang_{uid_short}(lang) {{
-  ['gu', 'hi', 'en'].forEach(function(l) {{
+  ['en', 'gu', 'hi'].forEach(function(l) {{
     var pane = document.getElementById('lang-{uid_short}-' + l);
     var btn = document.getElementById('btn-{uid_short}-' + l);
     if (pane) pane.style.display = (l === lang) ? 'block' : 'none';
@@ -1181,6 +1331,8 @@ def main():
 
     recent_posts = fetch_existing_posts(limit=50)
     published_count = 0
+
+    print(f"⏱️ Gemini Quota Remaining Today: {GEMINI_LIMITER.remaining_today()}/{GEMINI_MAX_PER_DAY} (Cap: {GEMINI_MAX_PER_MINUTE}/min)")
 
     all_today_candidates = []
     for feed_info in FEEDS:
@@ -1218,6 +1370,10 @@ def main():
     for item in all_today_candidates:
         if published_count >= MAX_POSTS_PER_RUN:
             print(f"ℹ️ Reached per-run limit ({MAX_POSTS_PER_RUN}).")
+            break
+
+        if not GEMINI_LIMITER.can_call():
+            print(f"🛑 Daily Gemini limit ({GEMINI_MAX_PER_DAY}/day) reached. Stopping run cleanly.")
             break
 
         title, link, summary, source, uid = item["title"], item["link"], item["summary"], item["source"], item["uid"]
@@ -1274,7 +1430,6 @@ def main():
                 continue
 
             event_type = screen.get("event_type") or detect_event_type(title, summary, pdf_text, source=source)
-            sentiment = screen.get("material_sentiment", "NEUTRAL").upper()
             final_comp_key = normalize_company_day_key(title[:45] if is_market_wide else company_name, event_type)
             if final_comp_key in history_keys:
                 print(f"   ⏭️ Already posted today ({final_comp_key}).")
@@ -1286,7 +1441,7 @@ def main():
             article_data = generate_and_verify_200_percent(
                 source, title, summary, pdf_text,
                 company_name, short_company_name, cap_category,
-                screener_info.get("mcap_cr"), event_type, sentiment
+                screener_info.get("mcap_cr"), event_type
             )
 
             if is_duplicate_post(article_data["company_name"], article_data["seo_title_en"], recent_posts, history_titles, is_market_wide=is_market_wide):
@@ -1296,16 +1451,15 @@ def main():
                 save_history(history)
                 continue
 
-            thumb_url, local_thumb_path = create_and_push_thumbnail(
+            local_thumb_path = create_local_thumbnail(
                 article_data.get("short_company_name", short_company_name),
                 article_data["thumb_headline"],
-                article_data["sentiment"],
+                event_type,
                 cap_category,
                 source,
                 uid[:10],
             )
 
-            # નવી વેબસાઈટની કેટેગરી (STOCKS RESULT, MARKET NEWS, IPO) સૌથી પહેલા રાખો
             site_labels = []
             if event_type == "RESULT":
                 site_labels.append("STOCKS RESULT")
@@ -1323,8 +1477,8 @@ def main():
 
             related_posts = pick_related_internal_links(recent_posts, clean_labels, max_links=3)
             post_html = build_article_html(
-                article_data, thumb_url, source, cap_category,
-                screener_info.get("mcap_cr"), link, related_posts, uid[:8]
+                article_data, source, cap_category,
+                screener_info, event_type, link, related_posts, uid[:8]
             )
 
             meta_desc = article_data.get("meta_description") or article_data.get("impact_en") or article_data["seo_title_en"]
@@ -1333,10 +1487,10 @@ def main():
                 article_html=post_html,
                 labels=clean_labels[:3],
                 meta_desc=meta_desc,
-                thumb_url=thumb_url,
+                thumb_url="",
                 local_thumb_path=local_thumb_path,
             )
-            print(f"   ✅ Published on New Website (200/200 Verified): {post_url}")
+            print(f"   ✅ Published on marketmunafa.com (200/200 Verified): {post_url}")
 
             recent_posts.insert(0, {
                 "title": article_data["seo_title_en"],
@@ -1352,6 +1506,9 @@ def main():
             published_count += 1
             time.sleep(5)
 
+        except DailyGeminiQuotaExhausted as qe:
+            print(f"🛑 {qe}")
+            break
         except Exception as e:
             print(f"   ❌ NOT PUBLISHED '{title}': {e}")
 
