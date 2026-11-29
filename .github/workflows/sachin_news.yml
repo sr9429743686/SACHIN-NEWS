@@ -50,7 +50,7 @@ jobs:
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_BRANCH: "main"
         run: |
-          PY_FILE=$(find . -maxdepth 1 -name "*.py" ! -name "web_publisher.py" | head -n 1)
+          PY_FILE=$(find . -maxdepth 1 -iname "sachin_news.py" | head -n 1)
           echo "Running $PY_FILE"
           python "$PY_FILE"
 
