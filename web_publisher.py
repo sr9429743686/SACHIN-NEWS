@@ -9,6 +9,8 @@ import requests
 
 
 IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+PRIMARY_INDEX_PATH = "posts/index.json"
+BACKUP_INDEX_PATH = "posts.json"
 
 
 class WebPublisher:
@@ -101,14 +103,22 @@ class WebPublisher:
         raw = base64.b64decode(info["content"])
         return raw.decode("utf-8", errors="replace")
 
+    def _read_json_list(self, path: str) -> list[dict]:
+        raw = self._read_text_file(path, default="[]")
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
     def fetch_existing_posts(self, limit: int = 50) -> list[dict]:
         try:
-            raw = self._read_text_file("posts.json", default="[]")
-            data = json.loads(raw)
-            if isinstance(data, list):
-                return data[:limit]
+            items = self._read_json_list(PRIMARY_INDEX_PATH)
+            if not items:
+                items = self._read_json_list(BACKUP_INDEX_PATH)
+            return items[:limit]
         except Exception as e:
-            print(f"⚠️ Could not load posts.json: {e}")
+            print(f"⚠️ Could not load posts index: {e}")
         return []
 
     def upload_thumbnail(self, image_bytes: bytes, slug: str, ext: str = "jpg") -> str:
@@ -149,7 +159,6 @@ class WebPublisher:
                 f'\n  <meta name="twitter:image" content="{thumb_url}" />'
             )
 
-        # જો body_html માં પહેલેથી <img ન હોય તો જ અહીં થમ્બનેલ બતાવો
         thumb_block = ""
         if thumb_url and "<img" not in body_html.lower():
             thumb_block = (
@@ -232,23 +241,42 @@ class WebPublisher:
 </html>
 """
 
-    def update_posts_json(self, post_entry: dict, max_items: int = 150) -> None:
-        raw = self._read_text_file("posts.json", default="[]")
-        try:
-            items = json.loads(raw)
-            if not isinstance(items, list):
-                items = []
-        except Exception:
-            items = []
+    def update_posts_index(self, post_entry: dict, max_items: int = 200) -> None:
+        """index.html જે /posts/index.json વાંચે છે તે અને posts.json બંને એકસાથે અપડેટ કરે છે."""
+        primary_items = self._read_json_list(PRIMARY_INDEX_PATH)
+        backup_items = self._read_json_list(BACKUP_INDEX_PATH)
 
-        items = [x for x in items if x.get("url") != post_entry.get("url")]
-        items.insert(0, post_entry)
-        items = items[:max_items]
+        merged = []
+        seen_urls = set()
+        for raw_item in [post_entry] + primary_items + backup_items:
+            if not isinstance(raw_item, dict):
+                continue
+            u = (raw_item.get("url") or "").strip()
+            if not u or u in seen_urls:
+                continue
+            seen_urls.add(u)
+
+            thumb_val = raw_item.get("thumb") or raw_item.get("thumbnail") or ""
+            desc_val = raw_item.get("excerpt") or raw_item.get("description") or ""
+            normalized = dict(raw_item)
+            normalized["thumb"] = thumb_val
+            normalized["thumbnail"] = thumb_val
+            normalized["excerpt"] = desc_val
+            normalized["description"] = desc_val
+            merged.append(normalized)
+
+        merged = merged[:max_items]
+        encoded = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
 
         self._put_file(
-            "posts.json",
-            json.dumps(items, ensure_ascii=False, indent=2).encode("utf-8"),
-            f"Update posts.json: {post_entry.get('slug', 'post')}",
+            PRIMARY_INDEX_PATH,
+            encoded,
+            f"Update {PRIMARY_INDEX_PATH}: {post_entry.get('slug', 'post')}",
+        )
+        self._put_file(
+            BACKUP_INDEX_PATH,
+            encoded,
+            f"Sync {BACKUP_INDEX_PATH}: {post_entry.get('slug', 'post')}",
         )
 
     def update_sitemap(self, new_url: str, lastmod: str | None = None) -> None:
@@ -317,7 +345,6 @@ class WebPublisher:
         pub_dt: datetime.datetime | None = None,
         language: str = "en",
     ) -> None:
-        """ગૂગલ ન્યૂઝ માટે છેલ્લા 48 કલાકની પોસ્ટ્સનો અલગ news-sitemap.xml અપડેટ કરે છે."""
         now_ist = pub_dt or datetime.datetime.now(IST_TZ)
         cutoff = now_ist - datetime.timedelta(hours=48)
         pub_iso = now_ist.isoformat(timespec="seconds")
@@ -415,7 +442,6 @@ class WebPublisher:
 
         if img_data:
             uploaded_thumb = self.upload_thumbnail(img_data, slug, ext=ext)
-            # article_html માં raw.githubusercontent કે placeholder લિંક હોય તો marketmunafa.com CDN લિંકથી બદલો
             if final_thumb_url and final_thumb_url in body_html:
                 body_html = body_html.replace(final_thumb_url, uploaded_thumb)
             body_html = body_html.replace("__MM_THUMB_URL__", uploaded_thumb)
@@ -440,16 +466,18 @@ class WebPublisher:
             f"Publish post: {title[:60]}",
         )
 
-        self.update_posts_json(
+        self.update_posts_index(
             {
                 "title": title,
                 "slug": slug,
                 "url": post_url,
                 "labels": labels or ["MARKET NEWS"],
                 "category": (labels[0] if labels else "MARKET NEWS"),
+                "excerpt": description[:160],
                 "description": description[:160],
+                "thumb": final_thumb_url,
                 "thumbnail": final_thumb_url,
-                "date": now.strftime("%Y-%m-%d"),
+                "date": now.strftime("%d %b %Y"),
                 "iso_date": iso_str,
             }
         )
@@ -465,7 +493,6 @@ class WebPublisher:
         }
 
 
-# ================= BACKWARD-COMPATIBLE HELPER FUNCTIONS =================
 _DEFAULT_PUBLISHER = None
 
 
