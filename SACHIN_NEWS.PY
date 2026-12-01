@@ -142,7 +142,11 @@ BANNED_AI_PHRASES = [
     "ever-evolving", "rollercoaster", "pivotal moment", "underscores the importance",
     "double-edged sword", "landscape of", "in today's fast-paced", "it is worth noting",
     "all eyes are on", "only time will tell", "विकास ऑर्डर", "यह ध्यान देने योग्य है",
-    "निष्कर्ष के तौर पर", "અંતમાં કહીએ તો", "એ નોંધવું મહત્વપૂર્ણ છે"
+    "निष्कर्ष के तौर पर", "અંતમાં કહીએ તો", "એ નોંધવું મહત્વપૂર્ણ છે",
+    # RSS / Bot / AI-leakage શબ્દો પર કાયમી પ્રતિબંધ
+    "rss", "rss સારાંશ", "શરૂઆતી rss", "પ્રાથમિક નોટિફિકેશન",
+    "प्राथमिक नोटिफिकेशन", "आरएसएस", "initial rss", "rss summary",
+    "વધુ વિગતવાર ખુલાસાઓની રાહ", "awaiting further details", "not mentioned in rss"
 ]
 
 # કાયદાકીય અને સ્ટાન્ડર્ડ શબ્દો જેને કોપીરાઈટ ન ગણવા
@@ -598,7 +602,7 @@ def call_gemini_json(prompt, temperature=0.25, models=None):
     raise RuntimeError(f"All Gemini keys failed: {last_err}")
 
 def ocr_scanned_pdf_with_gemini(pdf_bytes):
-    """સ્કેન કરેલી PDF (જેમ કે Welspun Corp) માંથી Gemini દ્વારા સીધા આંકડા અને વિગતો વાંચે છે."""
+    """સ્કેન કરેલી PDF માંથી Gemini દ્વારા સીધા આંકડા અને વિગતો વાંચે છે."""
     if not pdf_bytes or len(pdf_bytes) > 6 * 1024 * 1024:
         return ""
     if not GEMINI_LIMITER.wait_and_record():
@@ -651,7 +655,6 @@ def extract_pdf_text(link, depth=0):
             full_txt = "\n".join(extracted).strip()
             if len(full_txt) >= 150:
                 return full_txt[:14000]
-            # જો સ્કેન કરેલી PDF હોય તો Gemini OCR થી વાંચશે
             return ocr_scanned_pdf_with_gemini(content)
 
         if "sebi.gov.in" in link.lower() and depth < 1:
@@ -754,7 +757,7 @@ def run_hard_python_gate(bundle, source_text):
     ]).lower()
     found_cliches = [p for p in BANNED_AI_PHRASES if p in combined_low]
     if found_cliches:
-        failures.append(f"Robotic AI phrases detected: {found_cliches}.")
+        failures.append(f"Robotic/RSS phrases detected: {found_cliches}. Remove them and use '-' for undisclosed table cells.")
 
     overlaps = find_copyright_overlaps(source_text, en_html, ngram_size=12)
     if overlaps:
@@ -953,70 +956,75 @@ def wrap_tables_for_mobile(html_str):
     )
 
 def get_event_specific_instructions(event_type):
-    base_table_rule = "CRITICAL MOBILE TABLE RULE: ALWAYS use a clean 2-COLUMN vertical HTML <table> (`Parameter` | `Verified Detail`). NEVER create 4 or 5-column wide tables that break on mobile screens!"
+    base_table_rule = (
+        "CRITICAL TABLE RULE: ALWAYS use a clean 2-COLUMN vertical HTML <table> (`Parameter` | `Details`). "
+        "NEVER write 'Not disclosed in RSS', 'Not mentioned in initial notification', or 'Awaiting details'. "
+        "If any detail is genuinely not disclosed by the company in the filing, simply put `-` (a single dash) in that cell!"
+    )
     if event_type == "RESULT":
         return f"""
 {base_table_rule}
 MANDATORY RESULT DETAILS:
-- Include exact verified numbers from the PDF: Revenue (₹ Cr/Lakh) + YoY% & QoQ%, Net Profit/PAT + YoY% & QoQ%, EBITDA & Margin%, EPS (₹), Dividend, and Consolidated/Standalone basis.
+- Include exact verified numbers: Revenue (₹ Cr/Lakh) + YoY% & QoQ%, Net Profit/PAT + YoY% & QoQ%, EBITDA & Margin%, EPS (₹), Dividend, and Consolidated/Standalone basis. Use `-` if any metric is not disclosed.
 """
     if event_type == "ORDER":
         return f"""
 {base_table_rule}
 MANDATORY ORDER / CONTRACT DETAILS:
-- Include exact Regulation 30 points from the PDF: Exact Order Value (₹ Cr/Lakh/USD/SAR), Client / Awarding Authority, Domestic or International, Scope of Work, Execution Timeline, and Related-Party Disclosure.
+- Include exact points: Order Value (₹ Cr/Lakh/USD/SAR), Client / Awarding Authority, Domestic or International, Scope of Work, Execution Timeline, and Related-Party Disclosure. Use `-` if any field is not disclosed.
 """
     if event_type == "INSIDER_TRADING":
         return f"""
 {base_table_rule}
 MANDATORY INSIDER TRADING DETAILS:
-- Include: Name & Category of Person, Transaction Type, Number of Shares, Transaction Value (₹ Cr/Lakh), Mode, and Pre vs Post Shareholding %.
+- Include: Name & Category of Person, Transaction Type, Number of Shares, Transaction Value (₹ Cr/Lakh), Mode, and Pre vs Post Shareholding %. Use `-` if not disclosed.
 """
     if event_type == "BUYBACK":
         return f"""
 {base_table_rule}
 MANDATORY BUYBACK DETAILS:
-- Include: Buyback Route, Shares Bought Back, Buyback Price (₹), Total Outlay (₹ Cr), and Completion %.
+- Include: Buyback Route, Shares Bought Back, Buyback Price (₹), Total Outlay (₹ Cr), and Completion %. Use `-` if not disclosed.
 """
     return f"""
 {base_table_rule}
 MANDATORY FILING DETAILS:
-- Include key parameters (Company/Entity, Category, Key Metric/Order/Action, Effective/Record Date, Key Terms) strictly from the official PDF.
+- Include key parameters (Company/Entity, Category, Key Metric/Order/Action, Effective/Record Date, Key Terms). Use `-` if any field is not disclosed.
 """
 
 def step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, event_type):
     event_rules = get_event_specific_instructions(event_type)
     prompt = f"""
-You are a senior Mumbai equity markets journalist (Mint / Business Standard style) for 'Market Munafa'.
-Write a 100% ORIGINAL, copyright-free, human-sounding financial news article in Indian English based ONLY on the verified official filing below.
+You are a veteran Mumbai stock market reporter writing breaking news for Moneycontrol / Mint.
+Write a 100% HUMAN, natural, copyright-free Indian English news report based ONLY on the official exchange filing below.
 
 {filing_context}
 {event_rules}
 
-RULES:
-1. SOUND 100% HUMAN & ORGANIC: Direct sentences, exact numbers from PDF, zero hype, zero buy/sell/hold advice.
-2. STRICTLY BANNED AI PHRASES: Never use 'delve', 'tapestry', 'in conclusion', 'game-changer', 'testament', 'ever-evolving', 'rollercoaster', 'pivotal moment', 'underscores', 'landscape', 'it is worth noting', 'all eyes are on', 'only time will tell'.
-3. WORD COUNT: Write 600 to 780 words of genuine substance in `english_html`.
-4. ZERO COPYRIGHT OVERLAP: Paraphrase every sentence completely in your own words; never copy 10+ word phrases verbatim from the PDF.
-5. STRUCTURE: 2 tight lead paragraphs + 2-column HTML `<table>` + 3 `<h2>` sections + 3 reader FAQs.
-6. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
+HUMAN JOURNALISM & GOOGLE NEWS #1 RANKING RULES:
+1. THINK & WRITE LIKE A REAL HUMAN REPORTER: Start directly with the biggest news hook in sentence 1 (Company name + exact ₹ value / key action + why it matters). Zero robotic intros, zero hype, zero buy/sell/hold advice.
+2. NEVER MENTION 'RSS', 'RSS summary', 'PDF', 'initial notification', or 'automated feed'. Write as if you read the exchange filing directly on NSE/BSE.
+3. MISSING DATA = `-`: In the 2-column HTML table, if any detail is not disclosed in the filing, put ONLY `-` (a single dash). Never write excuses like 'Not disclosed in initial summary'.
+4. UNIQUE, STORY-SPECIFIC `<h2>` HEADINGS: NEVER use generic template headings like 'Breakdown of the Exchange Filing' or 'Business and Sector Context'! Write 3 fresh, keyword-rich, story-specific `<h2>` headings tailored to {short_company_name} and this exact news.
+5. WORD COUNT: Write 600 to 780 words of genuine substance in `english_html`.
+6. ZERO COPYRIGHT OVERLAP: Paraphrase every sentence in your own crisp journalistic words.
+7. CLEAN HTML ONLY (`<h2>`, `<h3>`, `<p>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<ul>`, `<li>`, `<strong>`). Zero markdown (`**` or `##`).
 
 Return ONLY valid JSON:
 {{
-  "seo_title_en": "Factual keyword-first Google News headline with company name and key number (56-74 chars)",
+  "seo_title_en": "High-CTR Google News headline with company name and key ₹ figure/action (56-74 chars)",
   "meta_description": "Crisp 145-155 char English meta summary",
   "company_name": "{company_name}",
   "short_company_name": "{short_company_name}",
   "thumb_headline": "Short crisp 4-6 word factual English headline for thumbnail",
   "tags": ["Stock Market", "{cap_category}", "{short_company_name}", "NSE", "BSE"],
-  "impact_en": "1 calm, factual sentence summarizing the key disclosure without giving investment advice.",
+  "impact_en": "1 calm, factual sentence summarizing the key disclosure.",
   "quick_story_en": ["Fact-rich crisp bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
   "faqs_schema": [
-    {{"q": "Natural search question 1?", "a": "Direct 2-sentence factual answer."}},
-    {{"q": "Natural search question 2?", "a": "Direct 2-sentence factual answer."}},
-    {{"q": "Natural search question 3?", "a": "Direct 2-sentence factual answer."}}
+    {{"q": "Natural Google search question 1?", "a": "Direct 2-sentence factual answer."}},
+    {{"q": "Natural Google search question 2?", "a": "Direct 2-sentence factual answer."}},
+    {{"q": "Natural Google search question 3?", "a": "Direct 2-sentence factual answer."}}
   ],
-  "english_html": "Complete 600-780 word organic Indian English HTML article."
+  "english_html": "Complete 600-780 word human-written Indian English HTML article."
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.35, models=WRITE_MODELS)
@@ -1024,21 +1032,22 @@ Return ONLY valid JSON:
 
 def step2_write_native_language(en_data, target_lang_name, lang_code, company_name, short_company_name):
     style_ref = (
-        "Divya Bhaskar Business / Gujarat Samachar Business (natural everyday Gujarati, never textbook)"
+        "Divya Bhaskar Business / Gujarat Samachar Business (natural everyday Gujarati used by Gujarati investors today)"
         if lang_code == "gu"
-        else "Mint Hindi / Economic Times Hindi (natural fluent Hindi)"
+        else "Mint Hindi / Economic Times Hindi (natural fluent Hindi used by Indian market readers today)"
     )
     prompt = f"""
-You are a veteran native {target_lang_name} financial journalist writing in the crisp, neutral newspaper style of {style_ref}.
+You are a veteran native {target_lang_name} financial journalist writing in the crisp, human newspaper style of {style_ref}.
 Rewrite the verified English stock report below into 100% authentic, fluent, human-sounding {target_lang_name}.
 
-CRITICAL SCRIPT & ACCURACY RULES:
-1. WRITE EVERY SENTENCE, EVERY `<h2>` HEADING, AND EVERY TABLE HEADER (`<th>` & Parameter labels) IN {target_lang_name} SCRIPT. Do NOT leave headings like 'Business and Sector Context' or 'Regulatory Parameter' in English!
-2. PRESERVE ENGLISH DIGITS & COMPANY/SHARE NAMES ONLY:
+CRITICAL HUMAN & SCRIPT RULES:
+1. WRITE EVERY SENTENCE, EVERY UNIQUE `<h2>` HEADING, AND EVERY TABLE HEADER (`<th>` & Parameter labels) IN NATURAL {target_lang_name} SCRIPT.
+2. MISSING DATA = `-`: If any cell in the 2-column table has `-` or is undisclosed, keep it strictly as `-` (a single dash). NEVER write 'RSS સારાંશમાં નથી' or 'પ્રાથમિક નોટિફિકેશનમાં નથી'.
+3. PRESERVE ENGLISH DIGITS & COMPANY/SHARE NAMES ONLY:
    - Keep ALL numbers in English digits (`0-9`, e.g., `₹1,140 Crore`, `14.5%`).
    - Keep company names and standard acronyms in English (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `PAT`, `EBITDA`, `EPS`, `IPO`).
-3. KEEP 100% OF FACTS, NUMBERS & 2-COLUMN HTML TABLE (600-780 words). Strictly neutral — NO buy/sell advice.
-4. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
+4. KEEP 100% OF FACTS, NUMBERS & 2-COLUMN HTML TABLE (600-780 words). Strictly neutral — NO buy/sell advice.
+5. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
 
 VERIFIED ENGLISH REPORT:
 {json.dumps({
@@ -1051,7 +1060,7 @@ Return ONLY valid JSON with these exact 3 keys:
 {{
   "impact_{lang_code}": "1 crisp neutral {target_lang_name} sentence",
   "quick_story_{lang_code}": ["Natural {target_lang_name} bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
-  "{target_lang_name.lower()}_html": "Complete 600-780 word organic {target_lang_name} HTML article with 2-column table, {target_lang_name} H2 headings, and 3 FAQs."
+  "{target_lang_name.lower()}_html": "Complete 600-780 word human-written {target_lang_name} HTML article with 2-column table, story-specific {target_lang_name} H2 headings, and 3 FAQs."
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.3, models=WRITE_MODELS)
@@ -1072,9 +1081,9 @@ Inspect this complete trilingual article JSON against the Official Exchange Fili
 {failure_block}
 
 STRICT 100-POINT EDITORIAL AUDIT CHECKLIST:
-1. FACTUAL PERFECTION: Cross-check every ₹ figure, percentage, client name, and timeline against the official PDF. Zero hallucination.
-2. LANGUAGE PURITY: Gujarati and Hindi sections (including H2 headings and table headers) MUST be fluent native script. Keep English digits (0-9) and company names intact.
-3. ZERO COPYRIGHT OVERLAP: Rewrite any flagged phrase completely in fresh journalistic words so it does not match the PDF verbatim. Keep `english_html` >= 550 words!
+1. FACTUAL PERFECTION: Cross-check every ₹ figure, percentage, client name, and timeline against the official filing. Zero hallucination.
+2. LANGUAGE PURITY & HUMAN TONE: Gujarati and Hindi sections (including unique H2 headings and table headers) MUST be fluent native script. Replace any 'RSS' or 'initial notification' mentions with clean `-` in table cells.
+3. ZERO COPYRIGHT OVERLAP: Rewrite any flagged phrase completely in fresh journalistic words so it does not match the filing verbatim. Keep `english_html` >= 550 words!
 4. 2-COLUMN MOBILE TABLE & CLEAN HTML: Ensure all 3 languages have a clean 2-column HTML `<table>`, zero markdown (`**` or `##`).
 5. HONEST SCORING: Give `"editor_score": 100` ONLY if every check is flawless after your fixes.
 
@@ -1095,10 +1104,10 @@ Source: {source}
 Company: {company_name} (Short Name: {short_company_name})
 Market Cap: {mcap_note}
 Event Type: {event_type}
-RSS Title: {title}
-RSS Summary: {summary}
-Official PDF/Document Full Text:
-{pdf_text if pdf_text else "Document text unavailable; strictly rely on verified RSS facts."}
+Title: {title}
+Summary: {summary}
+Official Document Full Text:
+{pdf_text if pdf_text else "Document text unavailable; strictly rely on verified filing facts and use '-' for undisclosed cells."}
 """
 
     print("   ✍️ Step 1/3: Writing organic English editorial report...")
@@ -1460,7 +1469,6 @@ def main():
 
             event_type = screen.get("event_type") or detect_event_type(title, summary, pdf_text, source=source)
 
-            # જો Order કે Result ફાઈલિંગ હોય અને PDF બિલકુલ ન વંચાયું હોય તો અધૂરી પોસ્ટ ન બનાવો
             if event_type in ("ORDER", "RESULT") and len(pdf_text) < 120:
                 print(f"   ⏭️ Skipped {event_type} filing because official PDF details could not be extracted.")
                 continue
