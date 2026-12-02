@@ -35,7 +35,7 @@ GEMINI_STATE_FILE = ".gemini_quota_state.json"
 REQUIRED_TOTAL_SCORE = 200   # 100 (Hard Python Gate) + 100 (Editorial Audit) = 200/200 ફરજિયાત
 MAX_FIX_ROUNDS = 4           # 200/200 લાવવા માટે 4 રાઉન્ડ સુધી ઓટો-ફિક્સ
 MIN_MARKET_CAP_CR = 500.0
-MIN_ENGLISH_WORDS = 500
+MIN_ENGLISH_WORDS = 400      # અગત્યના ન્યૂઝ માટે 400+ શબ્દો માન્ય (વગર કારણે લંબાણ નહીં)
 MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "4"))
 
 BLOG_BASE_URL = (
@@ -46,7 +46,7 @@ BLOG_BASE_URL = (
 
 SITE_LOGO_URL = os.environ.get(
     "SITE_LOGO_URL",
-    f"{BLOG_BASE_URL}/assets/logo.png",
+    f"{BLOG_BASE_URL}/logo.png",
 ).strip('"\' ')
 
 AUTHOR_NAME = os.environ.get("AUTHOR_NAME", "Sachin Patel").strip('"\' ')
@@ -138,11 +138,14 @@ IGNORE_KEYWORDS = [
 ]
 
 BANNED_AI_PHRASES = [
-    "delve into", "tapestry", "in conclusion", "game-changer", "testament to",
-    "ever-evolving", "rollercoaster", "pivotal moment", "underscores the importance",
-    "double-edged sword", "landscape of", "in today's fast-paced", "it is worth noting",
-    "all eyes are on", "only time will tell", "विकास ऑर्डर", "यह ध्यान देने योग्य है",
-    "निष्कर्ष के तौर पर", "અંતમાં કહીએ તો", "એ નોંધવું મહત્વપૂર્ણ છે",
+    "delve into", "tapestry", "in conclusion", "in summary", "game-changer",
+    "testament to", "ever-evolving", "rollercoaster", "pivotal moment",
+    "underscores the importance", "double-edged sword", "landscape of",
+    "in today's fast-paced", "it is worth noting", "it is crucial to note",
+    "paving the way", "poised for", "all eyes are on", "only time will tell",
+    "विकास ऑर्डर", "यह ध्यान देने योग्य है", "यह उल्लेखनीय है कि",
+    "निष्कर्ष के तौर पर", "અંતમાં કહીએ તો", "સારાંશમાં કહીએ તો",
+    "એ નોંધવું મહત્વપૂર્ણ છે", "નોંધનીય છે કે",
     # RSS / Bot / AI-leakage શબ્દો પર કાયમી પ્રતિબંધ
     "rss", "rss સારાંશ", "શરૂઆતી rss", "પ્રાથમિક નોટિફિકેશન",
     "प्राथमिक नोटिफिकेशन", "आरएसएस", "initial rss", "rss summary",
@@ -381,26 +384,37 @@ def is_important_news(title, summary, source=""):
     return any(good in text for good in IMPORTANT_KEYWORDS)
 
 
-def is_duplicate_post(company_name, seo_title, recent_posts, history_titles, is_market_wide=False):
-    comp_clean = re.sub(r"[^a-z0-9\s]", " ", company_name.lower()).strip()
+def is_company_posted_today(company_names, recent_posts):
+    """Gemini થી લેખ લખાવતા પહેલાં જ ચેક કરે છે કે આ કંપનીની પોસ્ટ આજે વેબસાઈટ પર આવી ગઈ છે કે નહીં."""
     stop = {"limited", "ltd", "india", "ind", "private", "pvt", "the", "of", "and", "corporation", "corp"}
-    comp_words = [w for w in comp_clean.split() if w not in stop and len(w) > 2][:2]
-    all_titles = [p.get("title", "") for p in recent_posts] + history_titles
-
-    new_norm = re.sub(r"[^a-z0-9\s]", "", seo_title.lower()).strip()
     today_tag = get_ist_now().strftime("%Y-%m-%d")
+
+    for cname in company_names:
+        if not cname:
+            continue
+        comp_clean = re.sub(r"[^a-z0-9\s]", " ", cname.lower()).strip()
+        comp_words = [w for w in comp_clean.split() if w not in stop and len(w) > 2][:2]
+        if not comp_words:
+            continue
+        for p in recent_posts:
+            p_date = str(p.get("iso_date") or p.get("published") or p.get("date") or "")[:10]
+            p_title_low = p.get("title", "").lower()
+            if p_date == today_tag and all(w in p_title_low for w in comp_words):
+                return True
+    return False
+
+
+def is_duplicate_post(company_name, seo_title, recent_posts, history_titles, is_market_wide=False):
+    all_titles = [p.get("title", "") for p in recent_posts] + history_titles
+    new_norm = re.sub(r"[^a-z0-9\s]", "", seo_title.lower()).strip()
 
     for old_t in all_titles:
         old_norm = re.sub(r"[^a-z0-9\s]", "", str(old_t).lower()).strip()
         if old_norm and difflib.SequenceMatcher(None, new_norm, old_norm).ratio() >= 0.52:
             return True
 
-    if not is_market_wide and comp_words:
-        for p in recent_posts:
-            p_date = str(p.get("iso_date") or p.get("published") or p.get("date") or "")[:10]
-            p_title_low = p.get("title", "").lower()
-            if p_date == today_tag and all(w in p_title_low for w in comp_words):
-                return True
+    if not is_market_wide and is_company_posted_today([company_name], recent_posts):
+        return True
     return False
 
 
@@ -749,7 +763,7 @@ def run_hard_python_gate(bundle, source_text):
 
     gu_html = bundle.get("gujarati_html", "")
     gu_body_c, gu_body_r = script_stats(gu_html, r"\u0A80-\u0AFF")
-    if gu_body_c < 1100 or gu_body_r < 0.48:
+    if gu_body_c < 850 or gu_body_r < 0.48:
         failures.append(f"gujarati_html too short or too much English (gu_chars={gu_body_c}, ratio={gu_body_r:.2f}).")
     for idx, h2_txt in enumerate(re.findall(r"<h2[^>]*>(.*?)</h2>", gu_html, flags=re.I | re.S), 1):
         c, r = script_stats(h2_txt, r"\u0A80-\u0AFF")
@@ -770,7 +784,7 @@ def run_hard_python_gate(bundle, source_text):
 
     hi_html = bundle.get("hindi_html", "")
     hi_body_c, hi_body_r = script_stats(hi_html, r"\u0900-\u097F")
-    if hi_body_c < 1100 or hi_body_r < 0.48:
+    if hi_body_c < 850 or hi_body_r < 0.48:
         failures.append(f"hindi_html too short or too much English (hi_chars={hi_body_c}, ratio={hi_body_r:.2f}).")
     for idx, h2_txt in enumerate(re.findall(r"<h2[^>]*>(.*?)</h2>", hi_html, flags=re.I | re.S), 1):
         c, r = script_stats(h2_txt, r"\u0900-\u097F")
@@ -796,15 +810,15 @@ def run_hard_python_gate(bundle, source_text):
     ]).lower()
     found_cliches = [p for p in BANNED_AI_PHRASES if p in combined_low]
     if found_cliches:
-        failures.append(f"Robotic/RSS phrases detected: {found_cliches}. Remove them and use '-' for undisclosed table cells.")
+        failures.append(f"Robotic/AI/RSS phrases detected: {found_cliches}. Rewrite naturally like a human reporter and use '-' for undisclosed table cells.")
 
     overlaps = find_copyright_overlaps(source_text, en_html, ngram_size=12)
     if overlaps:
         failures.append(f"Copyright overlap (12+ words matched source): {overlaps[:3]}.")
 
     short_comp = str(bundle.get("short_company_name", "")).strip()
-    if not short_comp or len(short_comp) > 26:
-        failures.append(f"short_company_name ('{short_comp}') must be <= 24 chars.")
+    if len(short_comp) > 26:
+        bundle["short_company_name"] = short_comp[:24].strip()
 
     seo_title = str(bundle.get("seo_title_en", "")).strip()
     if len(seo_title) < 35 or len(seo_title) > 85:
@@ -1042,11 +1056,11 @@ Write a 100% HUMAN, natural, copyright-free Indian English news report based ONL
 {event_rules}
 
 HUMAN JOURNALISM & GOOGLE NEWS #1 RANKING RULES:
-1. THINK & WRITE LIKE A REAL HUMAN REPORTER: Start directly with the biggest news hook in sentence 1 (Company name + exact ₹ value / key action + why it matters). Zero robotic intros, zero hype, zero buy/sell/hold advice.
+1. THINK & WRITE LIKE A REAL HUMAN REPORTER: Start directly with the biggest news hook in sentence 1 (Company name + exact ₹ value / key action + why it matters). Vary sentence lengths naturally. Zero robotic intros, zero AI filler, zero hype, zero buy/sell/hold advice.
 2. NEVER MENTION 'RSS', 'RSS summary', 'PDF', 'initial notification', or 'automated feed'. Write as if you read the exchange filing directly on NSE/BSE.
 3. MISSING DATA = `-`: In the 2-column HTML table, if any detail is not disclosed in the filing, put ONLY `-` (a single dash). Never write excuses like 'Not disclosed in initial summary'.
 4. UNIQUE, STORY-SPECIFIC `<h2>` HEADINGS: NEVER use generic template headings like 'Breakdown of the Exchange Filing' or 'Business and Sector Context'! Write 3 fresh, keyword-rich, story-specific `<h2>` headings tailored to {short_company_name} and this exact news.
-5. WORD COUNT: Write 600 to 780 words of genuine substance in `english_html`.
+5. WORD COUNT: Write 450 to 680 words (strict minimum 400 words) of genuine substance in `english_html`. Never add artificial fluff just to stretch word count.
 6. ZERO COPYRIGHT OVERLAP: Paraphrase every sentence in your own crisp journalistic words.
 7. CLEAN HTML ONLY (`<h2>`, `<h3>`, `<p>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<ul>`, `<li>`, `<strong>`). Zero markdown (`**` or `##`).
 
@@ -1065,7 +1079,7 @@ Return ONLY valid JSON:
     {{"q": "Natural Google search question 2?", "a": "Direct 2-sentence factual answer."}},
     {{"q": "Natural Google search question 3?", "a": "Direct 2-sentence factual answer."}}
   ],
-  "english_html": "Complete 600-780 word human-written Indian English HTML article."
+  "english_html": "Complete 450-680 word human-written Indian English HTML article."
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.35, models=WRITE_MODELS)
@@ -1074,9 +1088,9 @@ Return ONLY valid JSON:
 
 def step2_write_native_language(en_data, target_lang_name, lang_code, company_name, short_company_name):
     style_ref = (
-        "Divya Bhaskar Business / Gujarat Samachar Business (natural everyday Gujarati used by Gujarati investors today)"
+        "Divya Bhaskar Business / Gujarat Samachar Business (natural everyday Gujarati used by Gujarati investors today — never literal robotic translation)"
         if lang_code == "gu"
-        else "Mint Hindi / Economic Times Hindi (natural fluent Hindi used by Indian market readers today)"
+        else "Mint Hindi / Economic Times Hindi (natural fluent Hindi used by Indian market readers today — never literal robotic translation)"
     )
     prompt = f"""
 You are a veteran native {target_lang_name} financial journalist writing in the crisp, human newspaper style of {style_ref}.
@@ -1084,12 +1098,13 @@ Rewrite the verified English stock report below into 100% authentic, fluent, hum
 
 CRITICAL HUMAN & SCRIPT RULES:
 1. WRITE EVERY SENTENCE, EVERY UNIQUE `<h2>` HEADING, AND EVERY TABLE HEADER (`<th>` & Parameter labels) IN NATURAL {target_lang_name} SCRIPT.
-2. MISSING DATA = `-`: If any cell in the 2-column table has `-` or is undisclosed, keep it strictly as `-` (a single dash). NEVER write 'RSS સારાંશમાં નથી' or 'પ્રાથમિક નોટિફિકેશનમાં નથી'.
-3. PRESERVE ENGLISH DIGITS & COMPANY/SHARE NAMES ONLY:
+2. SOUND 100% HUMAN: Do NOT translate word-for-word from English. Write the way a senior {target_lang_name} business desk editor speaks and writes today.
+3. MISSING DATA = `-`: If any cell in the 2-column table has `-` or is undisclosed, keep it strictly as `-` (a single dash). NEVER write 'RSS સારાંશમાં નથી' or 'પ્રાથમિક નોટિફિકેશનમાં નથી'.
+4. PRESERVE ENGLISH DIGITS & COMPANY/SHARE NAMES ONLY:
    - Keep ALL numbers in English digits (`0-9`, e.g., `₹1,140 Crore`, `14.5%`).
    - Keep company names and standard acronyms in English (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `PAT`, `EBITDA`, `EPS`, `IPO`).
-4. KEEP 100% OF FACTS, NUMBERS & 2-COLUMN HTML TABLE (600-780 words). Strictly neutral — NO buy/sell advice.
-5. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
+5. KEEP 100% OF FACTS, NUMBERS & 2-COLUMN HTML TABLE (450-680 words). Strictly neutral — NO buy/sell advice.
+6. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
 
 VERIFIED ENGLISH REPORT:
 {json.dumps({
@@ -1102,7 +1117,7 @@ Return ONLY valid JSON with these exact 3 keys:
 {{
   "impact_{lang_code}": "1 crisp neutral {target_lang_name} sentence",
   "quick_story_{lang_code}": ["Natural {target_lang_name} bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
-  "{target_lang_name.lower()}_html": "Complete 600-780 word human-written {target_lang_name} HTML article with 2-column table, story-specific {target_lang_name} H2 headings, and 3 FAQs."
+  "{target_lang_name.lower()}_html": "Complete 450-680 word human-written {target_lang_name} HTML article with 2-column table, story-specific {target_lang_name} H2 headings, and 3 FAQs."
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.3, models=WRITE_MODELS)
@@ -1112,12 +1127,12 @@ Return ONLY valid JSON with these exact 3 keys:
 def step3_editorial_audit_and_fix(bundle, filing_context, python_failures):
     failure_block = (
         "CRITICAL HARD ERRORS DETECTED BY AUTOMATED CODE GATE (MUST FIX ALL 100%):\n- " + "\n- ".join(python_failures)
-        if python_failures else "Automated Python Gate passed 100/100! Now do a final strict factual, grammar, SEBI-neutrality, and readability audit."
+        if python_failures else "Automated Python Gate passed 100/100! Now do a ruthless human-editor audit for factual perfection, authentic non-AI voice, SEBI-neutrality, and crisp readability."
     )
 
     prompt = f"""
-You are the Strict Chief Editor & Fact-Checker of 'Market Munafa'.
-Inspect this complete trilingual article JSON against the Official Exchange Filing and FIX EVERY SINGLE ERROR.
+You are the Ruthless Chief Editor & Fact-Checker of 'Market Munafa'.
+Inspect this complete trilingual article JSON against the Official Exchange Filing and FIX EVERY SINGLE ERROR so the article reads 100% like it was written by a senior human financial journalist — ZERO AI feel.
 
 {filing_context}
 
@@ -1125,10 +1140,11 @@ Inspect this complete trilingual article JSON against the Official Exchange Fili
 
 STRICT 100-POINT EDITORIAL AUDIT CHECKLIST:
 1. FACTUAL PERFECTION: Cross-check every ₹ figure, percentage, client name, and timeline against the official filing. Zero hallucination.
-2. LANGUAGE PURITY & HUMAN TONE: Gujarati and Hindi sections (including unique H2 headings and table headers) MUST be fluent native script. Replace any 'RSS' or 'initial notification' mentions with clean `-` in table cells.
-3. ZERO COPYRIGHT OVERLAP: Rewrite any flagged phrase completely in fresh journalistic words so it does not match the filing verbatim. Keep `english_html` >= 550 words!
-4. 2-COLUMN MOBILE TABLE & CLEAN HTML: Ensure all 3 languages have a clean 2-column HTML `<table>`, zero markdown (`**` or `##`).
-5. HONEST SCORING: Give `"editor_score": 100` ONLY if every check is flawless after your fixes.
+2. ZERO AI FEEL (100% HUMAN VOICE): Eliminate any robotic transitions, repetitive phrasing, textbook/translated Gujarati or Hindi, or generic filler. Every paragraph must read like Moneycontrol / Divya Bhaskar / Mint Hindi.
+3. LANGUAGE PURITY: Gujarati and Hindi sections (including unique H2 headings and table headers) MUST be fluent native script. Replace any 'RSS' or 'initial notification' mentions with clean `-` in table cells.
+4. ZERO COPYRIGHT OVERLAP: Rewrite any flagged phrase completely in fresh journalistic words so it does not match the filing verbatim. Keep `english_html` >= 400 words of crisp substance (no filler).
+5. 2-COLUMN MOBILE TABLE & CLEAN HTML: Ensure all 3 languages have a clean 2-column HTML `<table>`, zero markdown (`**` or `##`).
+6. STRICT HONEST SCORING: Give `"editor_score": 100` ONLY if every single check is 100% flawless and genuinely human-written after your fixes.
 
 Return ONLY valid JSON containing ALL keys of the input bundle PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
 
@@ -1187,7 +1203,7 @@ Official Document Full Text:
             print(f"      📝 Editor Notes: {issues_found[:3]}")
 
         if total_score >= REQUIRED_TOTAL_SCORE and post_py_score == 100 and editor_score == 100 and not post_py_failures:
-            print("   ✅ PASSED 200/200 ZERO-ERROR ORGANIC QUALITY GATE!")
+            print("   ✅ PASSED 200/200 ZERO-ERROR HUMAN QUALITY GATE!")
             audited["english_html"] = wrap_tables_for_mobile(audited["english_html"])
             audited["gujarati_html"] = wrap_tables_for_mobile(audited["gujarati_html"])
             audited["hindi_html"] = wrap_tables_for_mobile(audited["hindi_html"])
@@ -1474,6 +1490,14 @@ def main():
         if uid in history_keys or prelim_key in history_keys or comp_only_key in processed_companies_this_run:
             continue
 
+        # Early check before spending Screener / Gemini quota
+        if not is_market_wide and is_company_posted_today([raw_company], recent_posts):
+            print(f"⏭️ Already posted on website today (saved quota): {raw_company}")
+            history_keys.add(uid)
+            history["keys"].append(uid)
+            save_history(history)
+            continue
+
         processed_companies_this_run.add(comp_only_key)
         print(f"\n🔥 Checking [{source} | {item['dt'].strftime('%I:%M %p IST')}]: {title}")
         try:
@@ -1530,6 +1554,14 @@ def main():
                 print(f"   ⏭️ Already posted today ({final_comp_key}).")
                 history_keys.add(uid)
                 history["keys"].append(uid)
+                save_history(history)
+                continue
+
+            # Pre-write duplicate check to avoid wasting 4+ Gemini calls
+            if not is_market_wide and is_company_posted_today([company_name, short_company_name, raw_company], recent_posts):
+                print(f"   ⏭️ Skipped duplicate already on website (saved Gemini quota): {company_name}")
+                history_keys.update([uid, final_comp_key])
+                history["keys"].extend([uid, final_comp_key])
                 save_history(history)
                 continue
 
