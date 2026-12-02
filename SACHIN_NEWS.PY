@@ -177,6 +177,7 @@ HEADERS = {
 
 MARKET_CAP_CACHE = {}
 
+
 # ================= GEMINI RATE LIMITER (14/MIN, 499/DAY) =================
 class GeminiRateLimiter:
     def __init__(self, max_per_minute=14, max_per_day=499, state_file=".gemini_quota_state.json"):
@@ -252,6 +253,7 @@ class DailyGeminiQuotaExhausted(RuntimeError):
 def get_ist_now():
     return datetime.now(IST_TZ)
 
+
 def enforce_english_digits(obj):
     if isinstance(obj, str):
         return obj.translate(INDIC_DIGIT_TRANS)
@@ -261,9 +263,11 @@ def enforce_english_digits(obj):
         return {k: enforce_english_digits(v) for k, v in obj.items()}
     return obj
 
+
 def strip_html(html_str):
     txt = re.sub(r"<[^>]+>", " ", str(html_str or ""))
     return " ".join(txt.split())
+
 
 def load_history():
     if os.path.exists(HISTORY_FILE):
@@ -279,16 +283,19 @@ def load_history():
             pass
     return {"keys": [], "titles": []}
 
+
 def save_history(history_dict):
     history_dict["keys"] = history_dict["keys"][-1500:]
     history_dict["titles"] = history_dict["titles"][-500:]
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
         json.dump(history_dict, f, ensure_ascii=False, indent=2)
 
+
 def extract_company_prefix_from_title(title):
     part = re.split(r"\s[-–—:|]\s", title, maxsplit=1)[0].strip()
     part = re.sub(r"\(.*?\)", "", part).strip()
     return part[:60]
+
 
 def normalize_company_day_key(company_text, event_type="GEN"):
     clean = re.sub(r"[^a-z0-9\s]", " ", company_text.lower())
@@ -296,6 +303,7 @@ def normalize_company_day_key(company_text, event_type="GEN"):
     words = [w for w in clean.split() if w not in stop and len(w) > 1]
     today_str = get_ist_now().strftime("%Y-%m-%d")
     return f"{today_str}|{'_'.join(words[:3])}|{event_type}"
+
 
 def is_today_ist(entry):
     pub_str = entry.get("published") or entry.get("updated") or ""
@@ -310,6 +318,7 @@ def is_today_ist(entry):
     except Exception:
         return False
 
+
 def get_entry_dt(entry):
     pub_str = entry.get("published") or entry.get("updated") or ""
     try:
@@ -320,6 +329,7 @@ def get_entry_dt(entry):
         return dt.astimezone(IST_TZ)
     except Exception:
         return get_ist_now()
+
 
 def detect_event_type(title, summary, pdf_text="", source=""):
     src_low = source.lower()
@@ -352,6 +362,7 @@ def detect_event_type(title, summary, pdf_text="", source=""):
         return "REGULATORY"
     return "IMPORTANT_UPDATE"
 
+
 def is_important_news(title, summary, source=""):
     text = f"{title} {summary}".lower()
     if any(bad in text for bad in IGNORE_KEYWORDS):
@@ -368,6 +379,7 @@ def is_important_news(title, summary, source=""):
         return True
 
     return any(good in text for good in IMPORTANT_KEYWORDS)
+
 
 def is_duplicate_post(company_name, seo_title, recent_posts, history_titles, is_market_wide=False):
     comp_clean = re.sub(r"[^a-z0-9\s]", " ", company_name.lower()).strip()
@@ -391,6 +403,7 @@ def is_duplicate_post(company_name, seo_title, recent_posts, history_titles, is_
                 return True
     return False
 
+
 # ================= OFFICIAL DIRECT FETCHER (DoH DNS FIX) =================
 def get_official_referer(url):
     low = url.lower()
@@ -401,6 +414,7 @@ def get_official_referer(url):
     if "sebi.gov.in" in low:
         return "https://www.sebi.gov.in/"
     return None
+
 
 def resolve_official_ip_doh(hostname):
     doh_endpoints = [
@@ -417,6 +431,7 @@ def resolve_official_ip_doh(hostname):
         except Exception:
             continue
     return None
+
 
 def fetch_official_url_bytes(url, referer=None):
     req_headers = dict(HEADERS)
@@ -454,6 +469,7 @@ def fetch_official_url_bytes(url, referer=None):
         pass
     return None, ""
 
+
 def fetch_official_feed(feed_info):
     name = feed_info["name"]
     for url in feed_info["urls"]:
@@ -464,6 +480,7 @@ def fetch_official_feed(feed_info):
                 return parsed
     print(f"ℹ️ {name} સત્તાવાર ફીડ હાલ ખાલી/અનુપલબ્ધ છે — સ્કિપ કર્યું.")
     return None
+
 
 # ================= SCREENER FUNDAMENTAL SNAPSHOT =================
 def classify_market_cap(mcap_cr):
@@ -477,6 +494,7 @@ def classify_market_cap(mcap_cr):
         return "Small Cap"
     return "Micro Cap"
 
+
 def _extract_screener_num(html_text, label_regex):
     m = re.search(
         label_regex + r".*?<span\s+class=[\"']number[\"'][^>]*>\s*([-0-9,\.]+)\s*</span>",
@@ -489,6 +507,7 @@ def _extract_screener_num(html_text, label_regex):
         return float(m.group(1).replace(",", ""))
     except Exception:
         return None
+
 
 def get_market_cap_info(company_query):
     clean_q = re.sub(r"\b(limited|ltd|india|private|pvt)\b", "", company_query, flags=re.I)
@@ -551,6 +570,7 @@ def get_market_cap_info(company_query):
     MARKET_CAP_CACHE[cache_key] = result
     return result
 
+
 # ================= GEMINI CALLER & NATIVE SCANNED-PDF READER =================
 def get_gemini_keys():
     raw_keys = [
@@ -568,10 +588,12 @@ def get_gemini_keys():
         raise ValueError("No GEMINI_API_KEY found in environment secrets.")
     return keys
 
+
 def clean_json_response(raw_text):
     txt = (raw_text or "").strip()
     txt = re.sub(r"^```json\s*|\s*```$", "", txt, flags=re.I).strip()
     return txt
+
 
 def call_gemini_json(prompt, temperature=0.25, models=None):
     if not GEMINI_LIMITER.wait_and_record():
@@ -601,6 +623,7 @@ def call_gemini_json(prompt, temperature=0.25, models=None):
                 time.sleep(1.5)
     raise RuntimeError(f"All Gemini keys failed: {last_err}")
 
+
 def ocr_scanned_pdf_with_gemini(pdf_bytes):
     """સ્કેન કરેલી PDF માંથી Gemini દ્વારા સીધા આંકડા અને વિગતો વાંચે છે."""
     if not pdf_bytes or len(pdf_bytes) > 6 * 1024 * 1024:
@@ -627,6 +650,7 @@ def ocr_scanned_pdf_with_gemini(pdf_bytes):
             print(f"   ⚠️ Gemini PDF OCR warning: {e}")
     return ""
 
+
 def pick_related_internal_links(recent_posts, current_tags, max_links=3):
     if not recent_posts:
         return []
@@ -638,6 +662,7 @@ def pick_related_internal_links(recent_posts, current_tags, max_links=3):
         scored.append((score, p))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [p for _, p in scored[:max_links]]
+
 
 def extract_pdf_text(link, depth=0):
     if not link:
@@ -672,9 +697,11 @@ def extract_pdf_text(link, depth=0):
         pass
     return ""
 
+
 # ================= HARD PYTHON VALIDATORS (ZERO AI TRUST) =================
 def count_english_words(html_str):
     return len(re.findall(r"[A-Za-z0-9]+", strip_html(html_str)))
+
 
 def script_stats(text, unicode_range):
     plain = strip_html(text)
@@ -683,6 +710,7 @@ def script_stats(text, unicode_range):
     total_alpha = target_chars + latin_chars
     ratio = (target_chars / total_alpha) if total_alpha > 0 else 0.0
     return target_chars, ratio
+
 
 def find_copyright_overlaps(source_text, article_html, ngram_size=12):
     if not source_text or len(source_text) < 200:
@@ -703,6 +731,7 @@ def find_copyright_overlaps(source_text, article_html, ngram_size=12):
                 break
     return matches
 
+
 def run_hard_python_gate(bundle, source_text):
     failures = []
 
@@ -718,9 +747,14 @@ def run_hard_python_gate(bundle, source_text):
         if c < 14 or r < 0.25:
             failures.append(f"quick_story_gu bullet #{idx} leaked into English.")
 
-    gu_body_c, gu_body_r = script_stats(bundle.get("gujarati_html", ""), r"\u0A80-\u0AFF")
+    gu_html = bundle.get("gujarati_html", "")
+    gu_body_c, gu_body_r = script_stats(gu_html, r"\u0A80-\u0AFF")
     if gu_body_c < 1100 or gu_body_r < 0.48:
         failures.append(f"gujarati_html too short or too much English (gu_chars={gu_body_c}, ratio={gu_body_r:.2f}).")
+    for idx, h2_txt in enumerate(re.findall(r"<h2[^>]*>(.*?)</h2>", gu_html, flags=re.I | re.S), 1):
+        c, r = script_stats(h2_txt, r"\u0A80-\u0AFF")
+        if c < 6 or r < 0.25:
+            failures.append(f"gujarati_html <h2> #{idx} must be in Gujarati script, not English.")
 
     hi_imp_c, hi_imp_r = script_stats(bundle.get("impact_hi", ""), r"\u0900-\u097F")
     if hi_imp_c < 18 or hi_imp_r < 0.30:
@@ -734,9 +768,14 @@ def run_hard_python_gate(bundle, source_text):
         if c < 14 or r < 0.25:
             failures.append(f"quick_story_hi bullet #{idx} leaked into English.")
 
-    hi_body_c, hi_body_r = script_stats(bundle.get("hindi_html", ""), r"\u0900-\u097F")
+    hi_html = bundle.get("hindi_html", "")
+    hi_body_c, hi_body_r = script_stats(hi_html, r"\u0900-\u097F")
     if hi_body_c < 1100 or hi_body_r < 0.48:
         failures.append(f"hindi_html too short or too much English (hi_chars={hi_body_c}, ratio={hi_body_r:.2f}).")
+    for idx, h2_txt in enumerate(re.findall(r"<h2[^>]*>(.*?)</h2>", hi_html, flags=re.I | re.S), 1):
+        c, r = script_stats(h2_txt, r"\u0900-\u097F")
+        if c < 6 or r < 0.25:
+            failures.append(f"hindi_html <h2> #{idx} must be in Hindi Devanagari script, not English.")
 
     en_html = bundle.get("english_html", "")
     en_words = count_english_words(en_html)
@@ -753,7 +792,7 @@ def run_hard_python_gate(bundle, source_text):
             failures.append(f"{field} is missing the structured HTML <table> of verified details.")
 
     combined_low = " ".join([
-        strip_html(en_html), strip_html(bundle.get("gujarati_html", "")), strip_html(bundle.get("hindi_html", ""))
+        strip_html(en_html), strip_html(gu_html), strip_html(hi_html)
     ]).lower()
     found_cliches = [p for p in BANNED_AI_PHRASES if p in combined_low]
     if found_cliches:
@@ -773,6 +812,7 @@ def run_hard_python_gate(bundle, source_text):
 
     python_score = 100 if not failures else max(0, 100 - (len(failures) * 15))
     return python_score, failures
+
 
 # ================= STRICT PRE-SCREENING GATE =================
 def pre_screen_filing(source, title, summary, pdf_text, screener_info):
@@ -805,6 +845,7 @@ Return ONLY valid JSON:
     raw = call_gemini_json(prompt, temperature=0.1, models=SCREEN_MODELS)
     return json.loads(raw)
 
+
 # ================= CLEAN EDITORIAL THUMBNAIL ENGINE =================
 def remove_white_bg(img):
     img = img.convert("RGBA")
@@ -813,12 +854,14 @@ def remove_white_bg(img):
     data[(r > 235) & (g > 235) & (b > 235), 3] = 0
     return Image.fromarray(data)
 
+
 def add_sticker_outline(img, border_size=6, border_color=(255, 255, 255, 255)):
     alpha = img.split()[3]
     dilated = alpha.filter(ImageFilter.MaxFilter(border_size * 2 + 1))
     outline = Image.new("RGBA", img.size, border_color)
     outline.putalpha(dilated)
     return Image.alpha_composite(outline, img)
+
 
 def load_font(size):
     for p in [
@@ -832,6 +875,7 @@ def load_font(size):
             except Exception:
                 pass
     return ImageFont.load_default()
+
 
 def wrap_lines_to_pixel_width(draw, text, font, max_width):
     words = text.split()
@@ -849,6 +893,7 @@ def wrap_lines_to_pixel_width(draw, text, font, max_width):
         lines.append(cur)
     return lines
 
+
 def fit_single_or_two_line_title(draw, text, max_width, start_size=50, min_size=30, max_lines=2):
     for sz in range(start_size, min_size - 1, -2):
         fnt = load_font(sz)
@@ -857,6 +902,7 @@ def fit_single_or_two_line_title(draw, text, max_width, start_size=50, min_size=
             return fnt, lines
     fnt = load_font(min_size)
     return fnt, wrap_lines_to_pixel_width(draw, text, fnt, max_width)[:max_lines]
+
 
 def create_local_thumbnail(short_company_name, headline_short, event_type, cap_category, source_name, file_hash):
     W, H = 1280, 720
@@ -937,15 +983,8 @@ def create_local_thumbnail(short_company_name, headline_short, event_type, cap_c
     base.convert("RGB").save(out_path, "JPEG", quality=90, optimize=True)
     return out_path
 
-# ================= SEPARATE ORGANIC MULTILINGUAL PIPELINE =================
-def sanitize_non_default_headings(html_str):
-    return re.sub(
-        r"<h2[^>]*>(.*?)</h2>",
-        r'<div style="font-size:20px; font-weight:800; color:#0f172a; margin:22px 0 10px; border-left:4px solid #0f766e; padding-left:10px;">\1</div>',
-        html_str,
-        flags=re.IGNORECASE | re.DOTALL,
-    )
 
+# ================= SEPARATE ORGANIC MULTILINGUAL PIPELINE =================
 def wrap_tables_for_mobile(html_str):
     """મોબાઈલમાં કોઈ પણ ટેબલ કપાય નહીં તે માટે ઓટોમેટિક સ્ક્રોલ રેપર ઉમેરે છે."""
     return re.sub(
@@ -954,6 +993,7 @@ def wrap_tables_for_mobile(html_str):
         str(html_str or ""),
         flags=re.IGNORECASE | re.DOTALL,
     )
+
 
 def get_event_specific_instructions(event_type):
     base_table_rule = (
@@ -990,6 +1030,7 @@ MANDATORY BUYBACK DETAILS:
 MANDATORY FILING DETAILS:
 - Include key parameters (Company/Entity, Category, Key Metric/Order/Action, Effective/Record Date, Key Terms). Use `-` if any field is not disclosed.
 """
+
 
 def step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, event_type):
     event_rules = get_event_specific_instructions(event_type)
@@ -1030,6 +1071,7 @@ Return ONLY valid JSON:
     raw = call_gemini_json(prompt, temperature=0.35, models=WRITE_MODELS)
     return json.loads(raw)
 
+
 def step2_write_native_language(en_data, target_lang_name, lang_code, company_name, short_company_name):
     style_ref = (
         "Divya Bhaskar Business / Gujarat Samachar Business (natural everyday Gujarati used by Gujarati investors today)"
@@ -1066,6 +1108,7 @@ Return ONLY valid JSON with these exact 3 keys:
     raw = call_gemini_json(prompt, temperature=0.3, models=WRITE_MODELS)
     return enforce_english_digits(json.loads(raw))
 
+
 def step3_editorial_audit_and_fix(bundle, filing_context, python_failures):
     failure_block = (
         "CRITICAL HARD ERRORS DETECTED BY AUTOMATED CODE GATE (MUST FIX ALL 100%):\n- " + "\n- ".join(python_failures)
@@ -1094,6 +1137,7 @@ CURRENT ARTICLE BUNDLE:
 """
     raw = call_gemini_json(prompt, temperature=0.1, models=WRITE_MODELS)
     return enforce_english_digits(json.loads(raw))
+
 
 def generate_and_verify_200_percent(source, title, summary, pdf_text, company_name, short_company_name, cap_category, mcap_cr, event_type):
     mcap_note = f"₹{mcap_cr:,.0f} Crore ({cap_category})" if mcap_cr else cap_category
@@ -1145,14 +1189,15 @@ Official Document Full Text:
         if total_score >= REQUIRED_TOTAL_SCORE and post_py_score == 100 and editor_score == 100 and not post_py_failures:
             print("   ✅ PASSED 200/200 ZERO-ERROR ORGANIC QUALITY GATE!")
             audited["english_html"] = wrap_tables_for_mobile(audited["english_html"])
-            audited["gujarati_html"] = wrap_tables_for_mobile(sanitize_non_default_headings(audited["gujarati_html"]))
-            audited["hindi_html"] = wrap_tables_for_mobile(sanitize_non_default_headings(audited["hindi_html"]))
+            audited["gujarati_html"] = wrap_tables_for_mobile(audited["gujarati_html"])
+            audited["hindi_html"] = wrap_tables_for_mobile(audited["hindi_html"])
             return audited
 
         bundle = {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
         time.sleep(2)
 
     raise ValueError(f"Article strictly REJECTED: Failed to achieve {REQUIRED_TOTAL_SCORE}/200 zero-defect score after {MAX_FIX_ROUNDS} rounds.")
+
 
 # ================= CLEAN NEWSPAPER-STYLE HTML BUILDER =================
 def render_quick_story_box(points, heading, accent_color):
@@ -1164,12 +1209,14 @@ def render_quick_story_box(points, heading, accent_color):
     </div>
     """
 
+
 def render_impact_box(label, text, accent_color):
     return f"""
     <div style="background:#ffffff; border:1px solid #e2e8f0; border-left:4px solid {accent_color}; padding:13px 16px; border-radius:6px; margin-bottom:18px; font-size:15px; color:#1e293b;">
       <strong style="color:#0f172a;">{label}:</strong> {text}
     </div>
     """
+
 
 def render_screener_snapshot(screener_info):
     if not screener_info or not screener_info.get("found"):
@@ -1203,6 +1250,7 @@ def render_screener_snapshot(screener_info):
       </div>
     </div>
     """
+
 
 def build_article_html(data, source_name, cap_category, screener_info, event_type, official_link, related_posts, uid_short):
     accent_color = "#0f766e"
@@ -1293,7 +1341,7 @@ def build_article_html(data, source_name, cap_category, screener_info, event_typ
   </style>
 
   <figure style="text-align:center; margin:0 0 16px 0;">
-    <img src="{hero_placeholder}" alt="{esc_title}" title="{esc_title}" width="1280" height="720" loading="eager" style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 4px 16px rgba(15,23,42,0.10);" />
+    <img src="{hero_placeholder}" alt="{esc_title}" title="{esc_title}" width="1280" height="720" loading="eager" fetchpriority="high" style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 4px 16px rgba(15,23,42,0.10);" />
   </figure>
 
   <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:center; align-items:center; font-size:13.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; margin-bottom:14px;">
@@ -1305,7 +1353,7 @@ def build_article_html(data, source_name, cap_category, screener_info, event_typ
   </div>
 
   <p style="font-size:13px; color:#64748b; text-align:center; margin:0 0 16px 0;">
-    Updated: {ist_display} &nbsp;|&nbsp; By {html.escape(AUTHOR_NAME)} (Market Munafa Desk)
+    Updated: <time datetime="{now_iso}">{ist_display}</time> &nbsp;|&nbsp; By {html.escape(AUTHOR_NAME)} (Market Munafa Desk)
   </p>
 
   <div class="mm-langbar" style="display:flex; gap:10px; justify-content:center; margin-bottom:22px; flex-wrap:wrap;">
@@ -1314,19 +1362,19 @@ def build_article_html(data, source_name, cap_category, screener_info, event_typ
     <button type="button" class="mm-lbtn" onclick="switchLang_{uid_short}('hi')" id="btn-{uid_short}-hi" style="padding:9px 22px; border:1px solid #cbd5e1; border-radius:6px; background:#ffffff; color:#0f172a; font-weight:700; cursor:pointer;">हिन्दी</button>
   </div>
 
-  <div id="lang-{uid_short}-en" class="mm-lang-pane" data-lang="en" style="display:block;">
+  <div id="lang-{uid_short}-en" class="mm-lang-pane" data-lang="en" lang="en" style="display:block;">
     {render_impact_box("Key Filing Summary", data.get("impact_en", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_en", []), "Key Highlights at a Glance", accent_color)}
     {data['english_html']}
   </div>
 
-  <div id="lang-{uid_short}-gu" class="mm-lang-pane" data-lang="gu" style="display:none;">
+  <div id="lang-{uid_short}-gu" class="mm-lang-pane" data-lang="gu" lang="gu" style="display:none;" hidden="hidden">
     {render_impact_box("ફાઈલિંગનો મુખ્ય સારાંશ", data.get("impact_gu", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_gu", []), "એક નજરમાં મુખ્ય બાબતો", accent_color)}
     {data['gujarati_html']}
   </div>
 
-  <div id="lang-{uid_short}-hi" class="mm-lang-pane" data-lang="hi" style="display:none;">
+  <div id="lang-{uid_short}-hi" class="mm-lang-pane" data-lang="hi" lang="hi" style="display:none;" hidden="hidden">
     {render_impact_box("फाइलिंग का मुख्य सारांश", data.get("impact_hi", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_hi", []), "एक नज़र में मुख्य बातें", accent_color)}
     {data['hindi_html']}
@@ -1347,7 +1395,10 @@ function switchLang_{uid_short}(lang) {{
   ['en', 'gu', 'hi'].forEach(function(l) {{
     var pane = document.getElementById('lang-{uid_short}-' + l);
     var btn = document.getElementById('btn-{uid_short}-' + l);
-    if (pane) pane.style.display = (l === lang) ? 'block' : 'none';
+    if (pane) {{
+      pane.style.display = (l === lang) ? 'block' : 'none';
+      pane.hidden = (l !== lang);
+    }}
     if (btn) {{
       btn.style.background = (l === lang) ? '#0f172a' : '#ffffff';
       btn.style.color = (l === lang) ? '#ffffff' : '#0f172a';
@@ -1357,6 +1408,7 @@ function switchLang_{uid_short}(lang) {{
 }}
 </script>
 """
+
 
 # ================= MAIN EXECUTION =================
 def main():
@@ -1556,6 +1608,7 @@ def main():
             print(f"   ❌ NOT PUBLISHED '{title}': {e}")
 
     print(f"\n🎉 Done. Total 200/200 verified official posts published on website: {published_count}")
+
 
 if __name__ == "__main__":
     main()
