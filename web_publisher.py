@@ -1,5 +1,6 @@
 import base64
 import datetime
+import html
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import requests
 IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 PRIMARY_INDEX_PATH = "posts/index.json"
 BACKUP_INDEX_PATH = "posts.json"
+AUTHOR_NAME = os.getenv("AUTHOR_NAME", "Sachin Patel").strip('"\' ')
 
 
 class WebPublisher:
@@ -56,13 +58,18 @@ class WebPublisher:
         return bool(self.gh_token and self.repo)
 
     @staticmethod
-    def slugify(text: str, max_len: int = 68) -> str:
+    def slugify(text: str, max_len: int = 80) -> str:
         text = (text or "").lower().strip()
         text = re.sub(r"[^a-z0-9\s-]", "", text)
         text = re.sub(r"[\s_-]+", "-", text).strip("-")
         if not text:
-            text = "market-update"
-        return text[:max_len].strip("-")
+            return "market-update"
+        if len(text) <= max_len:
+            return text
+        cut = text[:max_len]
+        if "-" in cut and text[max_len:max_len + 1] != "-":
+            cut = cut.rsplit("-", 1)[0]
+        return cut.strip("-") or text[:max_len].strip("-")
 
     def _get_file_info(self, path: str) -> dict | None:
         url = f"{self.api_base}/{path.lstrip('/')}"
@@ -142,12 +149,13 @@ class WebPublisher:
         canonical_url: str = "",
         published_iso: str = "",
     ) -> str:
-        safe_title = title.replace('"', "&quot;")
+        safe_title = html.escape(title, quote=True)
         safe_desc = (description or re.sub(r"<[^>]+>", " ", body_html)).strip()
-        safe_desc = re.sub(r"\s+", " ", safe_desc)[:158].replace('"', "&quot;")
-        pub_date = published_iso or datetime.datetime.now(IST_TZ).isoformat()
+        safe_desc = html.escape(re.sub(r"\s+", " ", safe_desc)[:158], quote=True)
+        pub_date = published_iso or datetime.datetime.now(IST_TZ).isoformat(timespec="seconds")
         pub_display = pub_date[:10]
-        primary_cat = (labels[0] if labels else "MARKET NEWS")
+        primary_cat = html.escape(labels[0] if labels else "MARKET NEWS")
+        safe_author = html.escape(AUTHOR_NAME)
 
         og_image_tags = ""
         if thumb_url:
@@ -220,8 +228,8 @@ class WebPublisher:
   <main class="wrap">
     <div class="post-shell">
       <span class="badge">{primary_cat}</span>
-      <h1>{title}</h1>
-      <div class="meta">Published: {pub_display} | By <a href="{self.site_base_url}/about.html" style="color:#1d4ed8;text-decoration:none;font-weight:600;">Market Munafa Editorial Desk</a></div>{thumb_block}
+      <h1>{safe_title}</h1>
+      <div class="meta">Published: <time datetime="{pub_date}">{pub_display}</time> | By <a href="{self.site_base_url}/about.html" style="color:#1d4ed8;text-decoration:none;font-weight:600;">{safe_author}</a></div>{thumb_block}
       <div class="content">
         {body_html}
       </div>
