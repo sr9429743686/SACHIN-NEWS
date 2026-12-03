@@ -4,6 +4,7 @@ import html
 import json
 import os
 import re
+import time
 from urllib.parse import urljoin
 from xml.sax.saxutils import escape as xml_escape
 import requests
@@ -71,6 +72,52 @@ class WebPublisher:
             cut = cut.rsplit("-", 1)[0]
         return cut.strip("-") or text[:max_len].strip("-")
 
+    def _inject_schema_url(self, body_html: str, post_url: str) -> str:
+        """NewsArticle / Article JSON-LD માં mainEntityOfPage, url, isAccessibleForFree અને logo.png ઓટો-ફિક્સ કરે છે."""
+        if not body_html or not post_url or "application/ld+json" not in body_html:
+            return body_html
+
+        logo_url = f"{self.site_base_url}/logo.png"
+
+        def _patch_block(match: re.Match) -> str:
+            open_tag, raw_json, close_tag = match.group(1), match.group(2), match.group(3)
+            try:
+                data = json.loads(raw_json.strip())
+            except Exception:
+                return match.group(0)
+
+            items = data if isinstance(data, list) else [data]
+            changed = False
+            for obj in items:
+                if isinstance(obj, dict) and obj.get("@type") in ("NewsArticle", "Article", "BlogPosting"):
+                    if "mainEntityOfPage" not in obj:
+                        obj["mainEntityOfPage"] = {"@type": "WebPage", "@id": post_url}
+                        changed = True
+                    if "url" not in obj:
+                        obj["url"] = post_url
+                        changed = True
+                    if "isAccessibleForFree" not in obj:
+                        obj["isAccessibleForFree"] = True
+                        changed = True
+                    pub = obj.get("publisher")
+                    if isinstance(pub, dict) and isinstance(pub.get("logo"), dict):
+                        cur_logo = str(pub["logo"].get("url", ""))
+                        if cur_logo.endswith("/assets/logo.png"):
+                            pub["logo"]["url"] = logo_url
+                            changed = True
+
+            if not changed:
+                return match.group(0)
+            patched = json.dumps(data, ensure_ascii=False)
+            return f"{open_tag}{patched}{close_tag}"
+
+        return re.sub(
+            r'(<script\s+type=["\']application/ld\+json["\'][^>]*>)(.*?)(</script>)',
+            _patch_block,
+            body_html,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+
     def _get_file_info(self, path: str) -> dict | None:
         url = f"{self.api_base}/{path.lstrip('/')}"
         resp = requests.get(
@@ -84,24 +131,43 @@ class WebPublisher:
         resp.raise_for_status()
         return resp.json()
 
-    def _put_file(self, path: str, content_bytes: bytes, message: str) -> dict:
+    def _put_file(self, path: str, content_bytes: bytes, message: str, max_retries: int = 3) -> dict:
         if not self.is_configured():
             raise RuntimeError("WEB_GH_TOKEN or WEB_REPO is missing for WebPublisher.")
 
         clean_path = path.lstrip("/")
-        existing = self._get_file_info(clean_path)
-        payload = {
-            "message": message,
-            "content": base64.b64encode(content_bytes).decode("ascii"),
-            "branch": self.branch,
-        }
-        if existing and "sha" in existing:
-            payload["sha"] = existing["sha"]
-
         url = f"{self.api_base}/{clean_path}"
-        resp = requests.put(url, headers=self.headers, json=payload, timeout=30)
-        resp.raise_for_status()
-        return resp.json()
+
+        for attempt in range(1, max_retries + 1):
+            existing = self._get_file_info(clean_path)
+            payload = {
+                "message": message,
+                "content": base64.b64encode(content_bytes).decode("ascii"),
+                "branch": self.branch,
+            }
+            if existing and "sha" in existing:
+                payload["sha"] = existing["sha"]
+
+            resp = requests.put(url, headers=self.headers, json=payload, timeout=30)
+            if resp.status_code in (500, 502, 503, 504) and attempt < max_retries:
+                time.sleep(2 * attempt)
+                continue
+            resp.raise_for_status()
+            return resp.json()
+
+        raise RuntimeError(f"Failed to upload {clean_path} after {max_retries} attempts.")
+
+    def _run_with_conflict_retry(self, fn, max_retries: int = 3):
+        """એકસાથે બે બોટ ચાલે ત્યારે 409 SHA Conflict આવે તો ફરીથી ફાઈલ વાંચીને અપડેટ કરે છે."""
+        for attempt in range(1, max_retries + 1):
+            try:
+                return fn()
+            except requests.HTTPError as exc:
+                status = exc.response.status_code if exc.response is not None else 0
+                if status == 409 and attempt < max_retries:
+                    time.sleep(1.5 * attempt)
+                    continue
+                raise
 
     def _read_text_file(self, path: str, default: str = "") -> str:
         info = self._get_file_info(path)
@@ -154,23 +220,29 @@ class WebPublisher:
         safe_desc = html.escape(re.sub(r"\s+", " ", safe_desc)[:158], quote=True)
         pub_date = published_iso or datetime.datetime.now(IST_TZ).isoformat(timespec="seconds")
         pub_display = pub_date[:10]
+        pub_year = pub_date[:4]
         primary_cat = html.escape(labels[0] if labels else "MARKET NEWS")
-        safe_author = html.escape(AUTHOR_NAME)
+        safe_author = html.escape(AUTHOR_NAME, quote=True)
+        safe_canonical = html.escape(canonical_url, quote=True)
+        safe_thumb = html.escape(thumb_url, quote=True)
+        safe_logo = html.escape(f"{self.site_base_url}/logo.png?v=2", quote=True)
 
-        og_image_tags = ""
-        if thumb_url:
+        if safe_thumb:
             og_image_tags = (
-                f'\n  <meta property="og:image" content="{thumb_url}" />'
+                f'\n  <meta property="og:image" content="{safe_thumb}" />'
                 f'\n  <meta property="og:image:width" content="1280" />'
                 f'\n  <meta property="og:image:height" content="720" />'
                 f'\n  <meta name="twitter:card" content="summary_large_image" />'
-                f'\n  <meta name="twitter:image" content="{thumb_url}" />'
+                f'\n  <meta name="twitter:image" content="{safe_thumb}" />'
             )
+        else:
+            og_image_tags = '\n  <meta name="twitter:card" content="summary" />'
 
         thumb_block = ""
-        if thumb_url and "<img" not in body_html.lower():
+        if safe_thumb and "<img" not in body_html.lower():
             thumb_block = (
-                f'\n      <img src="{thumb_url}" alt="{safe_title}" width="1280" height="720" '
+                f'\n      <img src="{safe_thumb}" alt="{safe_title}" width="1280" height="720" '
+                f'loading="eager" fetchpriority="high" '
                 f'style="width:100%;height:auto;border-radius:10px;margin:14px 0;" />'
             )
 
@@ -181,20 +253,52 @@ class WebPublisher:
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{safe_title} | Market Munafa</title>
   <meta name="description" content="{safe_desc}" />
+  <meta name="author" content="{safe_author}" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
-  <link rel="canonical" href="{canonical_url}" />
+  <link rel="canonical" href="{safe_canonical}" />
+
+  <!-- Website Favicon & Google News Logo -->
+  <link rel="icon" type="image/png" sizes="48x48" href="{safe_logo}" />
+  <link rel="icon" type="image/png" sizes="192x192" href="{safe_logo}" />
+  <link rel="shortcut icon" type="image/png" href="{safe_logo}" />
+  <link rel="apple-touch-icon" sizes="180x180" href="{safe_logo}" />
+
+  <!-- Open Graph / Social Preview -->
   <meta property="og:site_name" content="Market Munafa" />
+  <meta property="og:locale" content="en_IN" />
   <meta property="og:type" content="article" />
   <meta property="og:title" content="{safe_title}" />
   <meta property="og:description" content="{safe_desc}" />
-  <meta property="og:url" content="{canonical_url}" />
+  <meta property="og:url" content="{safe_canonical}" />
   <meta property="article:published_time" content="{pub_date}" />
   <meta property="article:modified_time" content="{pub_date}" />{og_image_tags}
   <meta name="twitter:title" content="{safe_title}" />
   <meta name="twitter:description" content="{safe_desc}" />
+
+  <!-- Google Reader Revenue Manager -->
+  <script async type="application/javascript" src="https://news.google.com/swg/js/v1/swg-basic.js"></script>
+  <script>
+    (self.SWG_BASIC = self.SWG_BASIC || []).push( basicSubscriptions => {{
+      basicSubscriptions.init({{
+        type: "NewsArticle",
+        isPartOfType: ["Product"],
+        isPartOfProductId: "CAowvrvIDA:openaccess",
+        clientOptions: {{ theme: "light", lang: "en-GB" }},
+      }});
+    }});
+  </script>
+
+  <!-- Google AdSense -->
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2926661046211880" crossorigin="anonymous"></script>
+
+  <!-- Google Fonts: English (Inter), Gujarati & Hindi (Devanagari) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;600;700;800&family=Noto+Sans+Gujarati:wght@400;600;700;800&display=swap" rel="stylesheet" />
+
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-    body {{ font-family: 'Noto Sans Gujarati', 'Noto Sans Devanagari', 'Segoe UI', Roboto, Arial, sans-serif; background: #f1f5f9; color: #0f172a; line-height: 1.75; }}
+    body {{ font-family: 'Inter', 'Noto Sans Gujarati', 'Noto Sans Devanagari', 'Segoe UI', Roboto, Arial, sans-serif; background: #f1f5f9; color: #0f172a; line-height: 1.75; }}
     header {{ background: #0f172a; color: #fff; padding: 14px 20px; text-align: center; }}
     header a.brand {{ color: #facc15; text-decoration: none; font-weight: 800; font-size: 21px; }}
     nav {{ margin-top: 8px; display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; font-size: 14px; }}
@@ -218,6 +322,7 @@ class WebPublisher:
     <a class="brand" href="{self.site_base_url}/">MARKET MUNAFA</a>
     <nav>
       <a href="{self.site_base_url}/">Home</a>
+      <a href="{self.site_base_url}/results.html">Quarterly Results</a>
       <a href="{self.site_base_url}/tools.html">Free Tools</a>
       <a href="{self.site_base_url}/about.html">About</a>
       <a href="{self.site_base_url}/contact.html">Contact</a>
@@ -237,7 +342,7 @@ class WebPublisher:
   </main>
 
   <footer>
-    <p>&copy; 2026 Market Munafa | Independent Indian Equity News &amp; Financial Data</p>
+    <p>&copy; {pub_year} Market Munafa | Independent Indian Equity News &amp; Financial Data</p>
     <p style="margin-top:6px;">
       <a href="{self.site_base_url}/about.html">About Us</a> |
       <a href="{self.site_base_url}/contact.html">Contact</a> |
@@ -251,100 +356,107 @@ class WebPublisher:
 
     def update_posts_index(self, post_entry: dict, max_items: int = 200) -> None:
         """index.html જે /posts/index.json વાંચે છે તે અને posts.json બંને એકસાથે અપડેટ કરે છે."""
-        primary_items = self._read_json_list(PRIMARY_INDEX_PATH)
-        backup_items = self._read_json_list(BACKUP_INDEX_PATH)
+        def _do_update():
+            primary_items = self._read_json_list(PRIMARY_INDEX_PATH)
+            backup_items = self._read_json_list(BACKUP_INDEX_PATH)
 
-        merged = []
-        seen_urls = set()
-        for raw_item in [post_entry] + primary_items + backup_items:
-            if not isinstance(raw_item, dict):
-                continue
-            u = (raw_item.get("url") or "").strip()
-            if not u or u in seen_urls:
-                continue
-            seen_urls.add(u)
+            merged = []
+            seen_urls = set()
+            for raw_item in [post_entry] + primary_items + backup_items:
+                if not isinstance(raw_item, dict):
+                    continue
+                u = (raw_item.get("url") or "").strip()
+                if not u or u in seen_urls:
+                    continue
+                seen_urls.add(u)
 
-            thumb_val = raw_item.get("thumb") or raw_item.get("thumbnail") or ""
-            desc_val = raw_item.get("excerpt") or raw_item.get("description") or ""
-            normalized = dict(raw_item)
-            normalized["thumb"] = thumb_val
-            normalized["thumbnail"] = thumb_val
-            normalized["excerpt"] = desc_val
-            normalized["description"] = desc_val
-            merged.append(normalized)
+                thumb_val = raw_item.get("thumb") or raw_item.get("thumbnail") or ""
+                desc_val = raw_item.get("excerpt") or raw_item.get("description") or ""
+                normalized = dict(raw_item)
+                normalized["thumb"] = thumb_val
+                normalized["thumbnail"] = thumb_val
+                normalized["excerpt"] = desc_val
+                normalized["description"] = desc_val
+                merged.append(normalized)
 
-        merged = merged[:max_items]
-        encoded = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
+            merged = merged[:max_items]
+            encoded = json.dumps(merged, ensure_ascii=False, indent=2).encode("utf-8")
 
-        self._put_file(
-            PRIMARY_INDEX_PATH,
-            encoded,
-            f"Update {PRIMARY_INDEX_PATH}: {post_entry.get('slug', 'post')}",
-        )
-        self._put_file(
-            BACKUP_INDEX_PATH,
-            encoded,
-            f"Sync {BACKUP_INDEX_PATH}: {post_entry.get('slug', 'post')}",
-        )
+            self._put_file(
+                PRIMARY_INDEX_PATH,
+                encoded,
+                f"Update {PRIMARY_INDEX_PATH}: {post_entry.get('slug', 'post')}",
+            )
+            self._put_file(
+                BACKUP_INDEX_PATH,
+                encoded,
+                f"Sync {BACKUP_INDEX_PATH}: {post_entry.get('slug', 'post')}",
+            )
+
+        self._run_with_conflict_retry(_do_update)
 
     def update_sitemap(self, new_url: str, lastmod: str | None = None) -> None:
         today = lastmod or datetime.datetime.now(IST_TZ).strftime("%Y-%m-%d")
-        xml_text = self._read_text_file("sitemap.xml", default="")
-
-        xml_text = re.sub(
-            r"https?://[a-zA-Z0-9.-]*workers\.dev",
-            self.site_base_url,
-            xml_text,
-        )
-
         if not new_url.startswith(self.site_base_url):
             new_url = urljoin(self.site_base_url + "/", new_url.lstrip("/"))
 
-        loc_pattern = re.compile(
-            r"<url>\s*<loc>" + re.escape(new_url) + r"</loc>.*?</url>",
-            re.DOTALL,
-        )
-        entry_xml = (
-            f"  <url>\n"
-            f"    <loc>{xml_escape(new_url)}</loc>\n"
-            f"    <lastmod>{today}</lastmod>\n"
-            f"    <priority>0.8</priority>\n"
-            f"  </url>"
-        )
-
-        if not xml_text.strip() or "</urlset>" not in xml_text:
-            base_urls = [
-                f"{self.site_base_url}/",
-                f"{self.site_base_url}/tools.html",
-                f"{self.site_base_url}/about.html",
-                f"{self.site_base_url}/contact.html",
-                f"{self.site_base_url}/privacy.html",
-                f"{self.site_base_url}/disclaimer.html",
-            ]
-            blocks = []
-            for u in base_urls:
-                prio = "1.0" if u.endswith("/") else "0.7"
-                blocks.append(
-                    f"  <url>\n    <loc>{xml_escape(u)}</loc>\n    <lastmod>{today}</lastmod>\n    <priority>{prio}</priority>\n  </url>"
-                )
-            if new_url not in base_urls:
-                blocks.append(entry_xml)
-            xml_text = (
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-                + "\n".join(blocks)
-                + "\n</urlset>\n"
+        def _do_update():
+            xml_text = self._read_text_file("sitemap.xml", default="")
+            xml_text = re.sub(
+                r"https?://[a-zA-Z0-9.-]*workers\.dev",
+                self.site_base_url,
+                xml_text,
             )
-        elif loc_pattern.search(xml_text):
-            xml_text = loc_pattern.sub(entry_xml, xml_text)
-        else:
-            xml_text = xml_text.replace("</urlset>", entry_xml + "\n</urlset>")
 
-        self._put_file(
-            "sitemap.xml",
-            xml_text.encode("utf-8"),
-            f"Update sitemap.xml with {new_url}",
-        )
+            esc_new_url = xml_escape(new_url)
+            loc_pattern = re.compile(
+                r"<url>\s*<loc>" + re.escape(esc_new_url) + r"</loc>.*?</url>",
+                re.DOTALL,
+            )
+            entry_xml = (
+                f"  <url>\n"
+                f"    <loc>{esc_new_url}</loc>\n"
+                f"    <lastmod>{today}</lastmod>\n"
+                f"    <priority>0.8</priority>\n"
+                f"  </url>"
+            )
+
+            if not xml_text.strip() or "</urlset>" not in xml_text:
+                base_urls = [
+                    f"{self.site_base_url}/",
+                    f"{self.site_base_url}/results.html",
+                    f"{self.site_base_url}/tools.html",
+                    f"{self.site_base_url}/about.html",
+                    f"{self.site_base_url}/contact.html",
+                    f"{self.site_base_url}/privacy.html",
+                    f"{self.site_base_url}/disclaimer.html",
+                ]
+                blocks = []
+                for u in base_urls:
+                    prio = "1.0" if u.endswith("/") else "0.7"
+                    blocks.append(
+                        f"  <url>\n    <loc>{xml_escape(u)}</loc>\n    <lastmod>{today}</lastmod>\n    <priority>{prio}</priority>\n  </url>"
+                    )
+                if new_url not in base_urls:
+                    blocks.append(entry_xml)
+                xml_text = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                    + "\n".join(blocks)
+                    + "\n</urlset>\n"
+                )
+            elif loc_pattern.search(xml_text):
+                xml_text = loc_pattern.sub(entry_xml, xml_text)
+            else:
+                xml_text = xml_text.replace("</urlset>", entry_xml + "\n</urlset>")
+
+            self._put_file(
+                "sitemap.xml",
+                xml_text.encode("utf-8"),
+                f"Update sitemap.xml with {new_url}",
+            )
+
+        self._run_with_conflict_retry(_do_update)
 
     def update_news_sitemap(
         self,
@@ -356,72 +468,81 @@ class WebPublisher:
         now_ist = pub_dt or datetime.datetime.now(IST_TZ)
         cutoff = now_ist - datetime.timedelta(hours=48)
         pub_iso = now_ist.isoformat(timespec="seconds")
+        esc_new_url = xml_escape(new_url)
 
-        existing_xml = self._read_text_file("news-sitemap.xml", default="")
-        entries = []
+        def _do_update():
+            existing_xml = self._read_text_file("news-sitemap.xml", default="")
+            existing_xml = re.sub(
+                r"https?://[a-zA-Z0-9.-]*workers\.dev",
+                self.site_base_url,
+                existing_xml,
+            )
+            entries = []
 
-        url_blocks = re.findall(r"<url>(.*?)</url>", existing_xml, flags=re.DOTALL)
-        for blk in url_blocks:
-            loc_m = re.search(r"<loc>(.*?)</loc>", blk, flags=re.DOTALL)
-            dt_m = re.search(r"<news:publication_date>(.*?)</news:publication_date>", blk, flags=re.DOTALL)
-            ttl_m = re.search(r"<news:title>(.*?)</news:title>", blk, flags=re.DOTALL)
-            lang_m = re.search(r"<news:language>(.*?)</news:language>", blk, flags=re.DOTALL)
-            if not (loc_m and dt_m and ttl_m):
-                continue
-            loc_val = loc_m.group(1).strip()
-            dt_val = dt_m.group(1).strip()
-            if loc_val == new_url:
-                continue
-            try:
-                parsed_dt = datetime.datetime.fromisoformat(dt_val)
-                if parsed_dt.tzinfo is None:
-                    parsed_dt = parsed_dt.replace(tzinfo=IST_TZ)
-                if parsed_dt >= cutoff:
-                    entries.append({
-                        "loc": loc_val,
-                        "date": dt_val,
-                        "title": ttl_m.group(1).strip(),
-                        "lang": (lang_m.group(1).strip() if lang_m else "en"),
-                    })
-            except Exception:
-                continue
+            url_blocks = re.findall(r"<url>(.*?)</url>", existing_xml, flags=re.DOTALL)
+            for blk in url_blocks:
+                loc_m = re.search(r"<loc>(.*?)</loc>", blk, flags=re.DOTALL)
+                dt_m = re.search(r"<news:publication_date>(.*?)</news:publication_date>", blk, flags=re.DOTALL)
+                ttl_m = re.search(r"<news:title>(.*?)</news:title>", blk, flags=re.DOTALL)
+                lang_m = re.search(r"<news:language>(.*?)</news:language>", blk, flags=re.DOTALL)
+                if not (loc_m and dt_m and ttl_m):
+                    continue
+                loc_val = loc_m.group(1).strip()
+                dt_val = dt_m.group(1).strip()
+                if loc_val in (new_url, esc_new_url):
+                    continue
+                try:
+                    parsed_dt = datetime.datetime.fromisoformat(dt_val)
+                    if parsed_dt.tzinfo is None:
+                        parsed_dt = parsed_dt.replace(tzinfo=IST_TZ)
+                    if parsed_dt >= cutoff:
+                        entries.append({
+                            "loc": loc_val,
+                            "date": dt_val,
+                            "title": ttl_m.group(1).strip(),
+                            "lang": (lang_m.group(1).strip() if lang_m else "en"),
+                        })
+                except Exception:
+                    continue
 
-        entries.insert(0, {
-            "loc": xml_escape(new_url),
-            "date": pub_iso,
-            "title": xml_escape(title.strip()),
-            "lang": language,
-        })
-        entries = entries[:500]
+            entries.insert(0, {
+                "loc": esc_new_url,
+                "date": pub_iso,
+                "title": xml_escape(title.strip()),
+                "lang": language,
+            })
+            entries = entries[:500]
 
-        blocks = []
-        for e in entries:
-            blocks.append(
-                f"  <url>\n"
-                f"    <loc>{e['loc']}</loc>\n"
-                f"    <news:news>\n"
-                f"      <news:publication>\n"
-                f"        <news:name>Market Munafa</news:name>\n"
-                f"        <news:language>{e['lang']}</news:language>\n"
-                f"      </news:publication>\n"
-                f"      <news:publication_date>{e['date']}</news:publication_date>\n"
-                f"      <news:title>{e['title']}</news:title>\n"
-                f"    </news:news>\n"
-                f"  </url>"
+            blocks = []
+            for e in entries:
+                blocks.append(
+                    f"  <url>\n"
+                    f"    <loc>{e['loc']}</loc>\n"
+                    f"    <news:news>\n"
+                    f"      <news:publication>\n"
+                    f"        <news:name>Market Munafa</news:name>\n"
+                    f"        <news:language>{e['lang']}</news:language>\n"
+                    f"      </news:publication>\n"
+                    f"      <news:publication_date>{e['date']}</news:publication_date>\n"
+                    f"      <news:title>{e['title']}</news:title>\n"
+                    f"    </news:news>\n"
+                    f"  </url>"
+                )
+
+            news_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n'
+                '        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n'
+                + "\n".join(blocks)
+                + "\n</urlset>\n"
+            )
+            self._put_file(
+                "news-sitemap.xml",
+                news_xml.encode("utf-8"),
+                f"Update Google News sitemap: {title[:55]}",
             )
 
-        news_xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n'
-            '        xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n'
-            + "\n".join(blocks)
-            + "\n</urlset>\n"
-        )
-        self._put_file(
-            "news-sitemap.xml",
-            news_xml.encode("utf-8"),
-            f"Update Google News sitemap: {title[:55]}",
-        )
+        self._run_with_conflict_retry(_do_update)
 
     def publish_post(
         self,
@@ -455,7 +576,10 @@ class WebPublisher:
             body_html = body_html.replace("__MM_THUMB_URL__", uploaded_thumb)
             final_thumb_url = uploaded_thumb
         elif "__MM_THUMB_URL__" in body_html:
-            body_html = body_html.replace("__MM_THUMB_URL__", f"{self.site_base_url}/assets/logo.png")
+            body_html = body_html.replace("__MM_THUMB_URL__", f"{self.site_base_url}/logo.png")
+
+        body_html = body_html.replace("__MM_POST_URL__", post_url)
+        body_html = self._inject_schema_url(body_html, post_url)
 
         iso_str = now.isoformat(timespec="seconds")
         page_html = self.build_post_html(
