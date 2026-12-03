@@ -59,7 +59,7 @@ FEEDS = [
     {"name": "BSE Announcement", "urls": ["https://www.bseindia.com/data/xml/announcements.aspx"]},
 ]
 
-# RSS ફાઈલિંગમાંથી સાચા બિઝનેસ ઓર્ડર/કોન્ટ્રેક્ટ ઓળખવા માટે
+# RSS/API ફાઈલિંગમાંથી સાચા બિઝનેસ ઓર્ડર/કોન્ટ્રેક્ટ ઓળખવા માટે
 ORDER_WIN_PATTERN = re.compile(
     r"\b("
     r"work\s+orders?|purchase\s+orders?|supply\s+orders?|service\s+orders?|"
@@ -113,7 +113,7 @@ NON_ORDER_EXCLUDE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
-# PDF/XML ના શરૂઆતી લખાણમાં ટેક્સ/કોર્ટ/પેનલ્ટી ઓર્ડર પકડવા માટે
+# PDF/XML/HTML ના શરૂઆતી લખાણમાં ટેક્સ/કોર્ટ/પેનલ્ટી ઓર્ડર પકડવા માટે
 PDF_NON_BUSINESS_ORDER_PATTERN = re.compile(
     r"\b("
     r"shortfall\s+of\s+independent|composition\s+of\s+(?:the\s+)?board|regulation\s+17\(1\)|"
@@ -535,7 +535,6 @@ def double_verify_order_value_cr(raw_val_cr, doc_text, english_html, seo_title):
         str(int(round(v))),
         str(int(v)),
     }
-    # જો ઓફિશિયલ ફાઈલિંગમાં રકમ લાખ (Lakh) માં આપી હોય તો તેને પણ વેરિફાય કરો
     lakh_val = v * 100.0
     if lakh_val >= 10:
         candidates.add(str(int(round(lakh_val))))
@@ -546,7 +545,7 @@ def double_verify_order_value_cr(raw_val_cr, doc_text, english_html, seo_title):
     return v, bool(in_doc and in_art)
 
 
-# ================= OFFICIAL DIRECT FETCHER (NSE COOKIES + BSE API FALLBACK + DoH) =================
+# ================= OFFICIAL DIRECT FETCHER (NSE COOKIES + BSE API PAGES 1-3 + DoH) =================
 def get_official_referer(url):
     low = url.lower()
     if "nseindia.com" in low:
@@ -630,57 +629,90 @@ def fetch_official_url_bytes(url, referer=None):
 
 
 def fetch_bse_api_fallback_entries():
-    """જો BSE RSS ફીડ ખાલી આવે તો સીધા BSE ઓફિશિયલ API પરથી આજના ઓર્ડર ફાઈલિંગ્સ લાવે છે."""
+    """BSE ઓફિશિયલ API પરથી પેજ 1-3 ના આજના ફાઈલિંગ્સ લાવે છે (PDF અને CorpXbrlGen.aspx બંને)."""
     entries = []
+    seen_links = set()
     today_ymd = get_ist_now().strftime("%Y%m%d")
-    api_url = (
-        f"https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w"
-        f"?pageno=1&strCat=-1&strPrevDate={today_ymd}&strScrip=&strSearch=P&strToDate={today_ymd}&strType=C&subcategory=-1"
-    )
     bse_headers = dict(HEADERS)
     bse_headers.update({
         "Referer": "https://www.bseindia.com/",
         "Origin": "https://www.bseindia.com",
         "Accept": "application/json, text/plain, */*",
     })
-    try:
-        r = requests.get(api_url, headers=bse_headers, timeout=15)
-        if r.status_code == 200:
+
+    for page_no in range(1, 4):
+        api_url = (
+            f"https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w"
+            f"?pageno={page_no}&strCat=-1&strPrevDate={today_ymd}&strScrip=&strSearch=P&strToDate={today_ymd}&strType=C&subcategory=-1"
+        )
+        try:
+            r = requests.get(api_url, headers=bse_headers, timeout=15)
+            if r.status_code != 200:
+                break
             rows = (r.json() or {}).get("Table", [])
-            for item in rows[:150]:
+            if not rows:
+                break
+            for item in rows:
                 comp = str(item.get("SLONGNAME") or "").strip()
                 subj = str(item.get("NEWSSUB") or item.get("HEADLINE") or "").strip()
                 attach = str(item.get("ATTACHMENTNAME") or "").strip()
+                news_id = str(item.get("NEWSID") or "").strip()
+                scrip_cd = str(item.get("SCRIP_CD") or "").strip()
                 dt_str = str(item.get("NEWS_DT") or item.get("DT_TM") or "").strip()
-                if not comp or not subj or not attach:
+                if not comp or not subj:
                     continue
+
+                if attach:
+                    doc_url = f"https://www.bseindia.com/xml-data/corpfiling/AttachLive/{attach}"
+                elif news_id and scrip_cd:
+                    doc_url = f"https://www.bseindia.com/Msource/90D/CorpXbrlGen.aspx?Bsenewid={news_id}&Scripcode={scrip_cd}"
+                else:
+                    continue
+
+                if doc_url in seen_links:
+                    continue
+                seen_links.add(doc_url)
                 entries.append({
                     "title": f"{comp} - {subj}",
-                    "link": f"https://www.bseindia.com/xml-data/corpfiling/AttachLive/{attach}",
+                    "link": doc_url,
                     "summary": str(item.get("MORE") or subj).strip(),
                     "published": dt_str or get_ist_now().isoformat(),
                 })
-            if entries:
-                print(f"   ✅ BSE API Fallback loaded {len(entries)} today's corporate filings.")
-    except Exception as e:
-        print(f"   ℹ️ BSE API fallback warning: {e}")
+        except Exception as e:
+            print(f"   ℹ️ BSE API warning (page {page_no}): {e}")
+            break
+
+    if entries:
+        print(f"   ✅ BSE API loaded {len(entries)} today's corporate filings (PDF + XBRL).")
     return entries
 
 
 def fetch_official_feed(feed_info):
     name = feed_info["name"]
+    collected = []
+    seen_links = set()
+
     for url in feed_info["urls"]:
         content, _ = fetch_official_url_bytes(url)
         if content:
             parsed = feedparser.parse(content)
-            if parsed.entries:
-                return parsed.entries
+            for e in (parsed.entries or []):
+                lnk = str(e.get("link", "")).strip()
+                if lnk and lnk not in seen_links:
+                    seen_links.add(lnk)
+                    collected.append(e)
+
+    # BSE માટે RSS ની સાથે હંમેશા BSE API (પેજ 1-3) પણ મર્જ કરો જેથી CorpXbrlGen.aspx ફાઈલિંગ્સ મિસ ન થાય
     if "BSE" in name:
-        api_entries = fetch_bse_api_fallback_entries()
-        if api_entries:
-            return api_entries
-    print(f"ℹ️ {name} સત્તાવાર ફીડ હાલ ખાલી/અનુપલબ્ધ છે — સ્કિપ કર્યું.")
-    return []
+        for e in fetch_bse_api_fallback_entries():
+            lnk = str(e.get("link", "")).strip()
+            if lnk and lnk not in seen_links:
+                seen_links.add(lnk)
+                collected.append(e)
+
+    if not collected:
+        print(f"ℹ️ {name} સત્તાવાર ફીડ હાલ ખાલી/અનુપલબ્ધ છે — સ્કિપ કર્યું.")
+    return collected
 
 
 # ================= SCREENER FUNDAMENTAL & DEBT-FREE SNAPSHOT (SMALL CAP >= ₹500 CR) =================
@@ -774,7 +806,6 @@ def get_market_cap_info(company_query):
                         flags=re.I | re.S,
                     )
 
-                    # Debt-to-Equity અને Debt-Free ગણતરી (Top Ratios + Balance Sheet બંનેમાંથી)
                     debt_eq = _extract_screener_num(txt, r"Debt\s+to\s+equity")
                     borrowings = _extract_balance_sheet_latest_val(txt, r"Borrowings")
                     eq_cap = _extract_balance_sheet_latest_val(txt, r"Equity\s+Capital|Share\s+Capital")
@@ -812,7 +843,7 @@ def get_market_cap_info(company_query):
     return result
 
 
-# ================= GEMINI CALLER & PDF/ZIP/XBRL-XML DOCUMENT READER =================
+# ================= GEMINI CALLER & PDF/ZIP/XBRL-XML/BSE-ASPX READER =================
 def get_gemini_keys():
     raw_keys = [
         os.environ.get("GEMINI_API_KEY_1", ""),
@@ -949,8 +980,26 @@ def _read_xbrl_xml_bytes(xml_bytes):
     return ""
 
 
+def _read_bse_xbrl_html_bytes(html_bytes):
+    """BSE ના CorpXbrlGen.aspx HTML XBRL પેજમાંથી ટેબલની વિગતો ક્લીન ટેક્સ્ટમાં કાઢે છે."""
+    try:
+        raw_html = html_bytes.decode("utf-8", errors="ignore")
+        cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
+        cleaned = re.sub(r"</(tr|p|div|li|br|h[1-6])>", "\n", cleaned, flags=re.I)
+        cleaned = re.sub(r"</td>\s*<td[^>]*>", ": ", cleaned, flags=re.I)
+        cleaned = html.unescape(re.sub(r"<[^>]+>", " ", cleaned))
+        lines = [" ".join(ln.split()) for ln in cleaned.splitlines() if len(" ".join(ln.split())) > 2]
+        full_txt = "\n".join(lines).strip()
+        if len(full_txt) >= 120:
+            print(f"   🧾 Parsed BSE HTML XBRL (CorpXbrlGen.aspx) filing ({len(full_txt)} chars)!")
+            return full_txt[:14000]
+    except Exception as e:
+        print(f"   ⚠️ BSE HTML XBRL parse warning: {e}")
+    return ""
+
+
 def extract_filing_document_text(link):
-    """સીધી PDF, NSE ની .zip ફાઈલ અથવા NSE ની XBRL .xml ફાઈલમાંથી ઓફિશિયલ વિગતો વાંચે છે."""
+    """PDF, NSE .zip, NSE XBRL .xml અથવા BSE CorpXbrlGen.aspx HTML પેજમાંથી વિગતો વાંચે છે."""
     if not link:
         return ""
     referer = get_official_referer(link)
@@ -985,6 +1034,9 @@ def extract_filing_document_text(link):
         stripped = content.lstrip()
         if low_link.endswith(".xml") or "xml" in ct or stripped.startswith(b"<?xml") or stripped.startswith(b"<xbrli:"):
             return _read_xbrl_xml_bytes(content)
+
+        if "corpxbrlgen.aspx" in low_link or ".aspx" in low_link or "html" in ct or stripped[:15].lower().startswith((b"<!doctype", b"<html")):
+            return _read_bse_xbrl_html_bytes(content)
     except Exception as e:
         print(f"   ⚠️ Document parse warning: {e}")
     return ""
@@ -1578,7 +1630,6 @@ Official Document Full Text:
     bundle = clean_grammar_typos(enforce_english_digits(bundle))
     source_blob = f"{summary}\n{doc_text}"
 
-    # સ્ટ્રક્ચર્ડ ટ્રેકર ફિલ્ડ્સનો બેકઅપ રાખો જેથી કોઈ ઓડિટ રાઉન્ડમાં ડ્રોપ ન થાય
     tracker_backup = {
         "order_value_cr": en_data.get("order_value_cr", 0.0),
         "client_name": en_data.get("client_name", "-"),
@@ -1913,7 +1964,7 @@ def main():
         if not entries:
             continue
 
-        for entry in entries[:200]:
+        for entry in entries[:250]:
             if not is_today_ist(entry):
                 continue
             title = strip_html(entry.get("title", "")).strip()
@@ -1954,6 +2005,7 @@ def main():
         comp_only_key = normalize_company_day_key(raw_company, "ANY")
 
         if uid in history_keys or prelim_key in history_keys or comp_only_key in processed_companies_this_run:
+            print(f"⏭️ Skipped already processed today in history/run: {raw_company}")
             continue
 
         if is_company_posted_today([raw_company], recent_posts):
@@ -1984,10 +2036,10 @@ def main():
                     continue
 
             doc_text = extract_filing_document_text(link)
-            print(f"   📄 Extracted {len(doc_text)} chars from official PDF/ZIP/XML.")
+            print(f"   📄 Extracted {len(doc_text)} chars from official PDF/ZIP/XML/XBRL.")
 
             if len(doc_text) < 120:
-                print("   ⏭️ Skipped ORDER filing because official PDF/XML document could not be extracted (avoiding thin content).")
+                print("   ⏭️ Skipped ORDER filing because official document text could not be extracted (avoiding thin content).")
                 continue
 
             if PDF_NON_BUSINESS_ORDER_PATTERN.search(doc_text[:3000]):
