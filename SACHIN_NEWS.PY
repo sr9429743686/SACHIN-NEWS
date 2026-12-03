@@ -136,6 +136,7 @@ BANNED_TEMPLATE_HEADINGS = [
     "business and sector context",
 ]
 
+# SEBI-અસુરક્ષિત પ્રાઈસ ટાર્ગેટ / બાય-સેલ શબ્દો અને AI ક્લિશે બ્લોક કરવા માટે
 BANNED_AI_PHRASES = [
     "delve into", "tapestry", "in conclusion", "in summary", "game-changer",
     "testament to", "ever-evolving", "rollercoaster", "pivotal moment",
@@ -143,6 +144,10 @@ BANNED_AI_PHRASES = [
     "in today's fast-paced", "it is worth noting", "it is crucial to note",
     "paving the way", "poised for", "all eyes are on", "only time will tell",
     "guaranteed profit", "guaranteed return", "buy now", "strong buy", "sell now",
+    "target price", "price target", "multibagger", "will surge", "will rally",
+    "buy recommendation", "should buy", "must buy",
+    "ટાર્ગેટ પ્રાઇસ", "શેર વધશે", "મલ્ટીબેગર", "ખરીદી કરો",
+    "टारगेट प्राइस", "शेयर भागेगा", "मल्टीबैगर", "खरीदारी करें",
     "विकास ऑर्डर", "यह ध्यान देने योग्य है", "यह उल्लेखनीय है कि",
     "निष्कर्ष के तौर पर", "અંતમાં કહીએ તો", "સારાંશમાં કહીએ તો",
     "એ નોંધવું મહત્વપૂર્ણ છે", "નોંધનીય છે કે", "ગેરંટીડ નફો",
@@ -510,6 +515,117 @@ def is_duplicate_post(company_name, seo_title, recent_posts, history_titles):
     return False
 
 
+# ================= SEBI-SAFE DATA ANALYTICS (IMPACT METER, 52W ZONE & REPEAT MOMENTUM) =================
+def fetch_existing_orders_data():
+    """orders/data.json માંથી જૂના ઓર્ડર્સ લાવે છે જેથી Repeat Order Momentum ગણી શકાય."""
+    try:
+        url = f"{BLOG_BASE_URL}/orders/data.json?v={int(time.time())}"
+        r = requests.get(url, headers=HEADERS, timeout=12)
+        if r.status_code == 200:
+            data = r.json()
+            if isinstance(data, list):
+                return data
+    except Exception as e:
+        print(f"   ℹ️ Could not load orders/data.json for momentum check: {e}")
+    return []
+
+
+def compute_sebi_safe_analytics(company_names, order_val_cr, screener_info, existing_orders):
+    """SEBI-સેફ 100% ફેક્ટ-આધારિત ગણતરી: Order Impact Meter, 52W Price Zone અને 6-Month Repeat Momentum."""
+    mcap_cr = float((screener_info or {}).get("mcap_cr") or 0)
+    cmp_val = (screener_info or {}).get("cmp")
+    high_52w = (screener_info or {}).get("high_52w")
+    low_52w = (screener_info or {}).get("low_52w")
+
+    # 1. Order Impact Meter (Order Value / Market Cap %)
+    ratio_pct = None
+    impact_level_en = "Not Quantified"
+    impact_level_gu = "રકમ મુજબ મૂલ્યાંકન"
+    impact_level_hi = "आंकड़ों पर आधारित"
+    impact_color = "#475569"
+
+    if order_val_cr > 0 and mcap_cr > 0:
+        ratio_pct = round((order_val_cr / mcap_cr) * 100.0, 2)
+        if ratio_pct >= 5.0:
+            impact_level_en = "High Revenue Impact"
+            impact_level_gu = "ઊંચી રેવન્યુ અસર (High Impact)"
+            impact_level_hi = "उच्च रेवेन्यू प्रभाव (High Impact)"
+            impact_color = "#059669"
+        elif ratio_pct >= 1.0:
+            impact_level_en = "Moderate Business Impact"
+            impact_level_gu = "મધ્યમ બિઝનેસ અસર (Moderate)"
+            impact_level_hi = "मध्यम बिजनेस प्रभाव (Moderate)"
+            impact_color = "#0284c7"
+        else:
+            impact_level_en = "Routine Order Addition"
+            impact_level_gu = "નિયમિત ઓર્ડર ઉમેરો (Routine)"
+            impact_level_hi = "नियमित ऑर्डर वृद्धि (Routine)"
+            impact_color = "#475569"
+
+    # 2. 52-Week Price Zone Analysis
+    from_high_pct = None
+    from_low_pct = None
+    if cmp_val and high_52w and low_52w and high_52w > 0 and low_52w > 0:
+        from_high_pct = round(((high_52w - cmp_val) / high_52w) * 100.0, 1)
+        from_low_pct = round(((cmp_val - low_52w) / low_52w) * 100.0, 1)
+
+    # 3. Repeat Order Momentum (છેલ્લા 180 દિવસમાં આ જ કંપનીના અગાઉના ઓર્ડર્સ)
+    prev_count_6m = 0
+    prev_val_6m = 0.0
+    cutoff_6m = get_ist_now() - timedelta(days=180)
+    today_tag = get_ist_now().strftime("%Y-%m-%d")
+
+    core_word_sets = [_extract_core_company_words(cn) for cn in company_names if cn]
+    core_word_sets = [ws for ws in core_word_sets if ws]
+
+    for o in (existing_orders or []):
+        if not isinstance(o, dict):
+            continue
+        o_comp = str(o.get("company_name") or "").lower()
+        if not any(all(w in o_comp for w in ws) for ws in core_word_sets):
+            continue
+        iso_raw = str(o.get("iso_date") or "").strip()
+        if iso_raw[:10] == today_tag:
+            continue
+        if iso_raw:
+            try:
+                odt = datetime.fromisoformat(iso_raw)
+                if odt.tzinfo is None:
+                    odt = odt.replace(tzinfo=IST_TZ)
+                if odt < cutoff_6m:
+                    continue
+            except Exception:
+                continue
+        prev_count_6m += 1
+        try:
+            ov = float(o.get("order_value_cr") or 0)
+            if ov > 0:
+                prev_val_6m += ov
+        except Exception:
+            pass
+
+    total_orders_6m = prev_count_6m + 1
+    total_val_6m = round(prev_val_6m + (order_val_cr if order_val_cr > 0 else 0.0), 2)
+
+    return {
+        "order_val_cr": order_val_cr,
+        "mcap_cr": mcap_cr,
+        "ratio_pct": ratio_pct,
+        "impact_level_en": impact_level_en,
+        "impact_level_gu": impact_level_gu,
+        "impact_level_hi": impact_level_hi,
+        "impact_color": impact_color,
+        "cmp": cmp_val,
+        "high_52w": high_52w,
+        "low_52w": low_52w,
+        "from_high_pct": from_high_pct,
+        "from_low_pct": from_low_pct,
+        "prev_count_6m": prev_count_6m,
+        "total_orders_6m": total_orders_6m,
+        "total_val_6m": total_val_6m,
+    }
+
+
 # ================= DOUBLE-VERIFICATION FOR ORDER TRACKER NUMBERS =================
 def double_verify_order_value_cr(raw_val_cr, doc_text, english_html, seo_title):
     """ઓર્ડરની રકમ (₹ Cr) ને ઓફિશિયલ ફાઈલિંગ અને વેરિફાઈડ આર્ટિકલ બંનેમાં બે વાર ક્રોસ-ચેક કરે છે."""
@@ -710,7 +826,6 @@ def fetch_official_feed(feed_info):
                     seen_links.add(lnk)
                     collected.append(e)
 
-    # BSE માટે RSS ની સાથે હંમેશા BSE API (પેજ 1-3) પણ મર્જ કરો જેથી CorpXbrlGen.aspx ફાઈલિંગ્સ મિસ ન થાય
     if "BSE" in name:
         for e in fetch_bse_api_fallback_entries():
             lnk = str(e.get("link", "")).strip()
@@ -1050,9 +1165,15 @@ def extract_filing_document_text(link):
     return ""
 
 
-# ================= HARD PYTHON VALIDATORS (GOOGLE NEWS SAFE) =================
+# ================= HARD PYTHON VALIDATORS (GOOGLE NEWS & SEBI SAFE) =================
 def flatten_faqs_text(faq_list):
     return " ".join(f"{f.get('q', '')} {f.get('a', '')}" for f in (faq_list or []) if isinstance(f, dict))
+
+
+def flatten_outlook_text(bundle, lang_code):
+    trig = bundle.get(f"outlook_triggers_{lang_code}") or []
+    risk = bundle.get(f"outlook_risks_{lang_code}") or []
+    return " ".join(str(x) for x in (trig + risk))
 
 
 def count_english_words(html_str, faqs_en=None):
@@ -1178,17 +1299,25 @@ def run_hard_python_gate(bundle, source_text):
         if "<table" not in val.lower():
             failures.append(f"{field} is missing the structured HTML <table> of verified order details.")
 
+    # FIX: ફાઇનાન્શિયલ સ્નેપશોટ રિપીટેશન ચેક (પેરેગ્રાફ વાઈઝ, જેથી 'Return on Equity (ROE)' ને 2 વાર ન ગણે)
     en_plain_low = strip_html(en_html).lower()
-    if len(re.findall(r"\breturn on equity\b|\(roe\)", en_plain_low)) >= 2:
-        failures.append("english_html repeats financial snapshot metrics (ROE/ROCE/P/E) multiple times. Mention financial snapshot ONCE only and remove duplicate paragraphs.")
+    en_paras = [strip_html(p).lower() for p in re.findall(r"<p[^>]*>(.*?)</p>", en_html, flags=re.I | re.S)]
+    fin_metric_paras = sum(
+        1 for p in en_paras
+        if re.search(r"\b(return on equity|roe)\b", p) and re.search(r"\b(return on capital employed|roce|p/e|price-to-earnings)\b", p)
+    )
+    if fin_metric_paras >= 2:
+        failures.append("english_html repeats financial snapshot metrics (ROE/ROCE/P/E) in multiple paragraphs. Mention financial snapshot in ONE paragraph only.")
 
+    # SEBI & AI-Cliché તપાસ (આર્ટિકલ, FAQs અને Outlook Triggers/Risks બધામાં)
     combined_low = " ".join([
         en_plain_low, strip_html(gu_html).lower(), strip_html(hi_html).lower(),
         flatten_faqs_text(faqs_en).lower(), flatten_faqs_text(faqs_gu).lower(), flatten_faqs_text(faqs_hi).lower(),
+        flatten_outlook_text(bundle, "en").lower(), flatten_outlook_text(bundle, "gu").lower(), flatten_outlook_text(bundle, "hi").lower(),
     ])
     found_cliches = [p for p in BANNED_AI_PHRASES if p in combined_low]
     if found_cliches:
-        failures.append(f"Banned AI/RSS/unverified-reaction phrases detected: {found_cliches}. Remove completely and stick strictly to verified filing facts.")
+        failures.append(f"Banned AI/SEBI-unsafe/RSS phrases detected: {found_cliches}. Remove completely and stick strictly to neutral, verified filing facts.")
 
     overlaps = find_copyright_overlaps(source_text, en_html, ngram_size=16)
     if overlaps:
@@ -1391,7 +1520,7 @@ def create_local_thumbnail(short_company_name, headline_short, cap_category, sou
     return out_path
 
 
-# ================= SEPARATE ORGANIC MULTILINGUAL PIPELINE (GOOGLE NEWS SAFE) =================
+# ================= SEPARATE ORGANIC MULTILINGUAL PIPELINE (GOOGLE NEWS & SEBI SAFE) =================
 def wrap_tables_for_mobile(html_str):
     """મોબાઈલમાં કોઈ પણ ટેબલ કપાય નહીં તે માટે ઓટોમેટિક સ્ક્રોલ રેપર ઉમેરે છે."""
     return re.sub(
@@ -1404,7 +1533,7 @@ def wrap_tables_for_mobile(html_str):
 
 def step1_write_organic_english(filing_context, company_name, short_company_name, cap_category):
     prompt = f"""
-You are a veteran Mumbai stock market reporter writing original corporate order news for Moneycontrol / Mint, strictly following Google News editorial standards.
+You are a veteran Mumbai stock market reporter writing original corporate order news for Moneycontrol / Mint, strictly following Google News E-E-A-T and SEBI editorial standards.
 Write a 100% HUMAN, natural, original Indian English order-win report based ONLY on the official exchange filing and verified financial snapshot below.
 
 {filing_context}
@@ -1419,17 +1548,18 @@ CRITICAL TABLE RULE:
   6. Related-Party Transaction Disclosure
 - If any detail is genuinely not disclosed in the filing, put ONLY `-` (a single dash) in that cell. NEVER write "Not Disclosed in Initial Filing" or mention RSS/PDF/automated feeds.
 
-STRICT GOOGLE NEWS & FACTUAL ACCURACY RULES:
+STRICT GOOGLE NEWS & SEBI-SAFE RULES:
 1. ZERO FABRICATION & ZERO REPETITION: NEVER invent timestamps, share-price movements, or claims like "investors reacted positively". Mention the financial snapshot metrics (Market Cap, CMP, P/E, ROE, ROCE) AT MOST ONCE in a single concise paragraph — never repeat them.
-2. MANDATORY LENGTH (500 to 650 WORDS in `english_html`, EXCLUDING FAQs): Build rich, story-specific journalism tailored to {company_name} with:
+2. STRICT SEBI COMPLIANCE: NEVER give price targets, stock-price predictions ("stock will rally/surge"), multibagger claims, or Buy/Sell/Hold advice.
+3. MANDATORY LENGTH (500 to 650 WORDS in `english_html`, EXCLUDING FAQs): Build rich, story-specific journalism tailored to {company_name} with:
    - Crisp 2-paragraph news lead (company name, exact ₹ value, client, project scope) + 2-column Order Details HTML Table
    - 2 or 3 UNIQUE, STORY-SPECIFIC `<h2>` headings written fresh for THIS exact company and contract (NEVER use generic template titles like "Project Scope, Client Background & Delivery Schedule" or "Company Profile, Sector Tailwinds & Public Financial Standing").
    - Cover the specific deliverables/client role, {short_company_name}'s business segment & verified public financial numbers (ONCE only), and practical execution checkpoints.
    - DO NOT put FAQs inside `english_html` — put the 3 FAQs strictly in `faqs_en` below so visible FAQs and FAQ Schema match 100%.
-3. NATURAL INDIAN ENGLISH GRAMMAR: Always write "a Rs 472 crore order" or "a ₹472 crore order" — NEVER "an Rs". Avoid AI clichés ("testament to", "paving the way", "game-changer", "delve into", "in conclusion").
-4. ZERO CLICKBAIT & ZERO BUY/SELL ADVICE. Paraphrase all filing text completely in fresh journalistic words.
-5. CLEAN HTML ONLY (`<h2>`, `<p>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<ul>`, `<li>`, `<strong>`). Zero markdown (`**` or `##`).
-6. STRUCTURED TRACKER FIELDS: Also output exact verified English values for `order_value_cr` (pure numeric float in INR Crore, e.g. `472.5` for ₹472.5 Cr or `15.4` for ₹1,540 Lakh; put `0` if undisclosed), `client_name` (exact client or `-`), `execution_timeline` (exact duration e.g. `18 Months` / `By March 2028` or `-`), and `order_nature` (`Domestic` or `International`).
+4. SEBI-SAFE BUSINESS OUTLOOK (TRIGGERS vs. RISKS): Output 2 crisp factual `outlook_triggers_en` (operational/revenue visibility positives of this contract) and 2 crisp factual `outlook_risks_en` (execution timeline, raw-material cost, or working-capital/receivable checkpoints). Keep both strictly educational and neutral.
+5. NATURAL INDIAN ENGLISH GRAMMAR: Always write "a Rs 472 crore order" or "a ₹472 crore order" — NEVER "an Rs". Avoid AI clichés ("testament to", "paving the way", "game-changer", "delve into", "in conclusion").
+6. CLEAN HTML ONLY (`<h2>`, `<p>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<ul>`, `<li>`, `<strong>`). Zero markdown (`**` or `##`).
+7. STRUCTURED TRACKER FIELDS: Output exact verified English values for `order_value_cr` (pure numeric float in INR Crore, e.g. `472.5` for ₹472.5 Cr or `15.4` for ₹1,540 Lakh; put `0` if undisclosed), `client_name` (exact client or `-`), `execution_timeline` (exact duration e.g. `18 Months` / `By March 2028` or `-`), and `order_nature` (`Domestic` or `International`).
 
 Return ONLY valid JSON:
 {{
@@ -1445,6 +1575,8 @@ Return ONLY valid JSON:
   "tags": ["Market News", "Order Win", "{cap_category}", "{short_company_name}", "NSE", "BSE"],
   "impact_en": "1 calm, factual sentence summarizing the order value, client, and scope.",
   "quick_story_en": ["Fact-rich crisp bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
+  "outlook_triggers_en": ["SEBI-safe business/revenue visibility trigger 1", "Operational/sector trigger 2"],
+  "outlook_risks_en": ["Key execution/margin/working-capital risk 1", "Client/timeline checkpoint 2"],
   "english_html": "Complete 500-650 word human-written Indian English HTML article (WITHOUT FAQs; include 2-column table and unique story-specific H2 headings).",
   "faqs_en": [
     {{"q": "Specific question 1 about {short_company_name}'s order value?", "a": "Direct 2-sentence factual answer."}},
@@ -1470,13 +1602,13 @@ def step2_write_native_language(en_data, target_lang_name, lang_code, company_na
     )
     prompt = f"""
 You are a veteran native {target_lang_name} financial journalist writing in the crisp, human newspaper style of {style_ref}.
-Rewrite the verified English order-win report and FAQs below into 100% authentic, fluent, human-sounding {target_lang_name}.
+Rewrite the verified English order-win report, balanced business outlook (triggers & risks), and FAQs below into 100% authentic, fluent, human-sounding {target_lang_name}.
 
 CRITICAL HUMAN & FACTUAL CONSISTENCY RULES:
-1. WRITE EVERY SENTENCE, EVERY UNIQUE `<h2>` HEADING, EVERY TABLE CELL/HEADER, AND EVERY FAQ QUESTION & ANSWER IN NATURAL {target_lang_name} SCRIPT.
+1. WRITE EVERY SENTENCE, EVERY UNIQUE `<h2>` HEADING, EVERY TABLE CELL/HEADER, EVERY OUTLOOK TRIGGER/RISK, AND EVERY FAQ QUESTION & ANSWER IN NATURAL {target_lang_name} SCRIPT.
 2. SOUND 100% HUMAN: Do NOT translate word-for-word from English. Write naturally like a senior {target_lang_name} business desk editor.
 3. {lang_specific}
-4. EXACT TABLE PARITY: Keep EVERY row and EVERY factual value from the English 2-column table. Use `-` ONLY where the English table has `-`.
+4. EXACT TABLE PARITY & SEBI NEUTRALITY: Keep EVERY row and EVERY factual value from the English 2-column table. Use `-` ONLY where the English table has `-`. Never add price targets or buy/sell tips.
 5. ZERO FABRICATION: Do NOT add any time of day, stock price move, or claim that investors reacted positively unless explicitly stated in the English report.
 6. PRESERVE ENGLISH DIGITS & COMPANY/ACRONYM NAMES ONLY:
    - Keep ALL numbers in English digits (`0-9`, e.g., `₹767.54`).
@@ -1484,18 +1616,22 @@ CRITICAL HUMAN & FACTUAL CONSISTENCY RULES:
 7. DO NOT put FAQs inside `{target_lang_name.lower()}_html` — put the 3 translated FAQs strictly in `faqs_{lang_code}`.
 8. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
 
-VERIFIED ENGLISH REPORT & FAQS:
+VERIFIED ENGLISH REPORT, OUTLOOK & FAQS:
 {json.dumps({
     "impact_en": en_data["impact_en"],
     "quick_story_en": en_data["quick_story_en"],
+    "outlook_triggers_en": en_data.get("outlook_triggers_en", []),
+    "outlook_risks_en": en_data.get("outlook_risks_en", []),
     "english_html": en_data["english_html"],
     "faqs_en": en_data["faqs_en"],
 }, ensure_ascii=False)}
 
-Return ONLY valid JSON with these exact 4 keys:
+Return ONLY valid JSON with these exact 6 keys:
 {{
   "impact_{lang_code}": "1 crisp neutral {target_lang_name} sentence",
   "quick_story_{lang_code}": ["Natural {target_lang_name} bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
+  "outlook_triggers_{lang_code}": ["Natural {target_lang_name} business trigger 1", "Trigger 2"],
+  "outlook_risks_{lang_code}": ["Natural {target_lang_name} execution/sector risk 1", "Risk 2"],
   "{target_lang_name.lower()}_html": "Complete 500-650 word human-written {target_lang_name} HTML article with matching 2-column table and unique {target_lang_name} H2 headings (WITHOUT FAQs).",
   "faqs_{lang_code}": [
     {{"q": "Natural {target_lang_name} Q1?", "a": "Natural {target_lang_name} A1"}},
@@ -1520,12 +1656,12 @@ You are a senior financial desk editor at Mint / Moneycontrol.
 The current English article + FAQs is {cur_en_words} words, which is below our 520+ word Google News depth standard.
 Write ONE fresh, 100% ORIGINAL, company-specific editorial section (~{need_words} to {need_words + 60} words in English, plus equivalent natural Gujarati and Hindi versions) to append cleanly to the article body.
 
-STRICT ANTI-REPETITION RULES:
+STRICT ANTI-REPETITION & SEBI-SAFE RULES:
 - READ THE EXISTING ARTICLE BELOW FIRST. DO NOT REPEAT ANY METRIC OR FACT ALREADY COVERED!
 - SPECIFICALLY: DO NOT mention Market Cap, CMP, 52-Week High/Low, P/E, ROE, or ROCE again (those are already covered in the article and financial snapshot table).
 - Instead, add genuinely NEW, non-repetitive context tailored to {company_name}'s exact sector and this contract:
   1. Operational execution mechanics (supply-chain readiness, milestone billing, working-capital discipline, raw-material cost sensitivity for this type of project).
-  2. Industry policy/demand context relevant to {short_company_name}'s vertical without inventing any numbers, dates, or investor reactions.
+  2. Industry policy/demand context relevant to {short_company_name}'s vertical without inventing any numbers, dates, price targets, or investor reactions.
 - Write a unique, story-specific `<h2>` heading tailored to {short_company_name}.
 - In Hindi, use 'ऑर्डर' or 'कॉन्ट्रैक्ट' (NEVER 'बाजार आदेश') and 'करोड़' (never 'crore'). In Gujarati, keep pure natural Gujarati (no stray English adjectives).
 - ZERO generic boilerplate, ZERO buy/sell tips, ZERO AI clichés, ZERO markdown.
@@ -1559,12 +1695,12 @@ Return ONLY valid JSON:
 def step3_editorial_audit_and_fix(bundle, filing_context, python_failures):
     failure_block = (
         "CRITICAL HARD ERRORS DETECTED BY AUTOMATED CODE GATE (MUST FIX ALL 100%):\n- " + "\n- ".join(python_failures)
-        if python_failures else "Automated Python Gate passed 100/100! Now do a ruthless Google News editorial audit for factual perfection, double-check order_value_cr/client_name/execution_timeline/order_nature against the filing, zero repeated paragraphs/metrics, table parity across all 3 languages, natural Gujarati/Hindi phrasing, and SEBI-neutrality."
+        if python_failures else "Automated Python Gate passed 100/100! Now do a ruthless Google News & SEBI compliance audit for factual perfection, double-check order_value_cr/client_name/execution_timeline/order_nature against the filing, ensure outlook_triggers & outlook_risks are neutral and SEBI-safe, zero repeated paragraphs/metrics, table parity across all 3 languages, and natural Gujarati/Hindi phrasing."
     )
 
     prompt = f"""
 You are the Ruthless Chief Editor & Fact-Checker of 'Market Munafa'.
-Inspect this complete trilingual order-win article JSON against the Official Exchange Filing and FIX EVERY SINGLE ERROR so the article meets strict Google News standards and reads 100% human-written.
+Inspect this complete trilingual order-win article JSON against the Official Exchange Filing and FIX EVERY SINGLE ERROR so the article meets strict Google News & SEBI standards and reads 100% human-written.
 
 {filing_context}
 
@@ -1572,14 +1708,15 @@ Inspect this complete trilingual order-win article JSON against the Official Exc
 
 STRICT 100-POINT EDITORIAL AUDIT CHECKLIST:
 1. DOUBLE-CHECK NUMERIC & TRACKER FIELDS: Verify `order_value_cr` (numeric float in INR Crore, 0 if undisclosed), `client_name`, `execution_timeline`, and `order_nature` (`Domestic` or `International`) match the official filing 100% accurately.
-2. ZERO FABRICATION & ZERO REPETITION: Delete ANY invented timestamps or unverified claims about stock price moves or "investors reacted positively". Ensure Market Cap / CMP / P/E / ROE / ROCE are mentioned AT MOST ONCE in the body text (remove duplicate paragraphs).
-3. MANDATORY 500+ WORD COVERAGE: Ensure `english_html` + `faqs_en` has AT LEAST 520 words (and Gujarati/Hindi are equally thorough).
-4. TABLE & FAQ PARITY ACROSS ALL 3 LANGUAGES: Ensure every row of the 2-column HTML table in Gujarati and Hindi matches the exact facts in the English table, and use clean `-` for undisclosed cells. Keep FAQs strictly in `faqs_en`, `faqs_gu`, `faqs_hi`.
-5. UNIQUE STORY-SPECIFIC H2 HEADINGS & NATURAL LANGUAGE: Ensure H2 headings are unique to this company/order. Fix awkward Gujarati/Hindi translations (never 'formal ઘોષણા', never 'बाजार आदेश', use 'करोड़' in Hindi) and English grammar (never 'an Rs').
-6. ZERO COPYRIGHT OVERLAP & CLEAN HTML: Paraphrase any long verbatim filing sentences cleanly. Zero markdown (`**` or `##`).
-7. STRICT HONEST SCORING: Give `"editor_score": 100` ONLY if every single check is 100% flawless after your fixes.
+2. STRICT SEBI COMPLIANCE: Remove any price targets, buy/sell advice, or speculative stock-price predictions across articles, FAQs, and `outlook_triggers_*` / `outlook_risks_*`.
+3. ZERO FABRICATION & ZERO REPETITION: Delete ANY invented timestamps or unverified claims about stock price moves or "investors reacted positively". Ensure Market Cap / CMP / P/E / ROE / ROCE are mentioned AT MOST ONCE in the body text (remove duplicate paragraphs).
+4. MANDATORY 500+ WORD COVERAGE: Ensure `english_html` + `faqs_en` has AT LEAST 520 words (and Gujarati/Hindi are equally thorough).
+5. TABLE & FAQ PARITY ACROSS ALL 3 LANGUAGES: Ensure every row of the 2-column HTML table in Gujarati and Hindi matches the exact facts in the English table, and use clean `-` for undisclosed cells. Keep FAQs strictly in `faqs_en`, `faqs_gu`, `faqs_hi`.
+6. UNIQUE STORY-SPECIFIC H2 HEADINGS & NATURAL LANGUAGE: Ensure H2 headings are unique to this company/order. Fix awkward Gujarati/Hindi translations (never 'formal ઘોષણા', never 'बाजार आदेश', use 'करोड़' in Hindi) and English grammar (never 'an Rs').
+7. ZERO COPYRIGHT OVERLAP & CLEAN HTML: Paraphrase any long verbatim filing sentences cleanly. Zero markdown (`**` or `##`).
+8. STRICT HONEST SCORING: Give `"editor_score": 100` ONLY if every single check is 100% flawless after your fixes.
 
-Return ONLY valid JSON containing ALL keys of the input bundle (`seo_title_en`, `meta_description`, `company_name`, `short_company_name`, `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, `thumb_headline`, `tags`, `impact_en`, `quick_story_en`, `english_html`, `faqs_en`, `impact_gu`, `quick_story_gu`, `gujarati_html`, `faqs_gu`, `impact_hi`, `quick_story_hi`, `hindi_html`, `faqs_hi`) PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
+Return ONLY valid JSON containing ALL keys of the input bundle (`seo_title_en`, `meta_description`, `company_name`, `short_company_name`, `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, `thumb_headline`, `tags`, `impact_en`, `quick_story_en`, `outlook_triggers_en`, `outlook_risks_en`, `english_html`, `faqs_en`, `impact_gu`, `quick_story_gu`, `outlook_triggers_gu`, `outlook_risks_gu`, `gujarati_html`, `faqs_gu`, `impact_hi`, `quick_story_hi`, `outlook_triggers_hi`, `outlook_risks_hi`, `hindi_html`, `faqs_hi`) PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
 
 CURRENT ARTICLE BUNDLE:
 {json.dumps(bundle, ensure_ascii=False)}
@@ -1620,7 +1757,7 @@ Official Document Full Text:
 {doc_text if doc_text else summary}
 """
 
-    print("   ✍️ Step 1/3: Writing organic English order-win report (500+ words + FAQs)...")
+    print("   ✍️ Step 1/3: Writing organic English order-win report (500+ words + SEBI-Safe Outlook + FAQs)...")
     en_data = step1_write_organic_english(filing_context, company_name, short_company_name, cap_category)
     if "faqs_en" not in en_data and "faqs_schema" in en_data:
         en_data["faqs_en"] = en_data.pop("faqs_schema")
@@ -1643,6 +1780,12 @@ Official Document Full Text:
         "client_name": en_data.get("client_name", "-"),
         "execution_timeline": en_data.get("execution_timeline", "-"),
         "order_nature": en_data.get("order_nature", "Domestic"),
+        "outlook_triggers_en": en_data.get("outlook_triggers_en", []),
+        "outlook_risks_en": en_data.get("outlook_risks_en", []),
+        "outlook_triggers_gu": gu_data.get("outlook_triggers_gu", []),
+        "outlook_risks_gu": gu_data.get("outlook_risks_gu", []),
+        "outlook_triggers_hi": hi_data.get("outlook_triggers_hi", []),
+        "outlook_risks_hi": hi_data.get("outlook_risks_hi", []),
     }
 
     if count_english_words(bundle.get("english_html", ""), bundle.get("faqs_en")) < MIN_ENGLISH_WORDS:
@@ -1716,6 +1859,106 @@ def render_impact_box(label, text, accent_color):
     """
 
 
+def render_sebi_safe_outlook_box(analytics, data, lang_code, short_comp):
+    """SEBI-સેફ Data-Backed Order Impact Meter, 52W Price Zone, Repeat Momentum અને Triggers vs Risks બોક્સ."""
+    triggers = [str(x).strip() for x in (data.get(f"outlook_triggers_{lang_code}") or []) if str(x).strip()]
+    risks = [str(x).strip() for x in (data.get(f"outlook_risks_{lang_code}") or []) if str(x).strip()]
+
+    if lang_code == "gu":
+        box_title = f"Market Munafa ડેટા આઉટલુક: {short_comp} માટે આગળ શું જોવું?"
+        impact_lbl = "ઓર્ડર ઇમ્પેક્ટ મીટર (Order / Market Cap)"
+        zone_lbl = "52-સપ્તાહ પ્રાઈસ ઝોન સ્થિતિ"
+        mom_lbl = "6-મહિનાનું ઓર્ડર મોમેન્ટમ"
+        trig_lbl = "પોઝિટિવ બિઝનેસ ટ્રિગર્સ (Growth Drivers)"
+        risk_lbl = "ધ્યાનમાં રાખવાના મુખ્ય જોખમો (Key Risks)"
+        impact_badge = analytics["impact_level_gu"]
+        note_txt = "નોંધ: આ સંપૂર્ણપણે સત્તાવાર ફાઈલિંગ અને પબ્લિક ડેટા પર આધારિત શૈક્ષણિક વિશ્લેષણ છે — કોઈ શેર પ્રાઈસ ટાર્ગેટ કે ખરીદ-વેચાણની સલાહ નથી."
+        if analytics["from_high_pct"] is not None:
+            zone_val = f"CMP ₹{analytics['cmp']:,.2f} — 52W હાઈ (₹{analytics['high_52w']:,.2f}) થી {analytics['from_high_pct']:.1f}% નીચે | 52W લો (₹{analytics['low_52w']:,.2f}) થી {analytics['from_low_pct']:.1f}% ઉપર"
+        else:
+            zone_val = "-"
+        if analytics["prev_count_6m"] >= 1:
+            mom_val = f"છેલ્લા 6 મહિનામાં આ કંપનીનો {analytics['total_orders_6m']}મો મોટો ઓર્ડર (કુલ અંદાજિત મૂલ્ય: ₹{analytics['total_val_6m']:,.2f} કરોડ)"
+        else:
+            mom_val = "વર્તમાન સાયકલમાં ટ્રેક થયેલો તાજો કોર્પોરેટ ઓર્ડર"
+    elif lang_code == "hi":
+        box_title = f"Market Munafa डेटा आउटलुक: {short_comp} में आगे क्या देखें?"
+        impact_lbl = "ऑर्डर इम्पैक्ट मीटर (Order / Market Cap)"
+        zone_lbl = "52-सप्ताह प्राइस ज़ोन स्थिति"
+        mom_lbl = "6-महीने का ऑर्डर मोमेंटम"
+        trig_lbl = "पॉजिटिव बिजनेस ट्रिगर्स (Growth Drivers)"
+        risk_lbl = "ध्यान रखने योग्य मुख्य जोखिम (Key Risks)"
+        impact_badge = analytics["impact_level_hi"]
+        note_txt = "नोट: यह पूरी तरह से आधिकारिक फाइलिंग और पब्लिक डेटा पर आधारित शैक्षणिक विश्लेषण है — यह कोई प्राइस टारगेट या खरीद-बिक्री की सलाह नहीं है।"
+        if analytics["from_high_pct"] is not None:
+            zone_val = f"CMP ₹{analytics['cmp']:,.2f} — 52W हाई (₹{analytics['high_52w']:,.2f}) से {analytics['from_high_pct']:.1f}% नीचे | 52W लो (₹{analytics['low_52w']:,.2f}) से {analytics['from_low_pct']:.1f}% ऊपर"
+        else:
+            zone_val = "-"
+        if analytics["prev_count_6m"] >= 1:
+            mom_val = f"पिछले 6 महीनों में इस कंपनी का {analytics['total_orders_6m']}वां बड़ा ऑर्डर (कुल संचयी मूल्य: ₹{analytics['total_val_6m']:,.2f} करोड़)"
+        else:
+            mom_val = "वर्तमान चक्र में ट्रैक किया गया ताज़ा कॉर्पोरेट ऑर्डर"
+    else:
+        box_title = f"Market Munafa Data Outlook: Key Checkpoints for {short_comp}"
+        impact_lbl = "Order Impact Meter (Order-to-MCap Ratio)"
+        zone_lbl = "52-Week Price Zone Position"
+        mom_lbl = "6-Month Order Momentum"
+        trig_lbl = "Positive Business Triggers (What to Track)"
+        risk_lbl = "Key Execution Risks (What to Watch)"
+        impact_badge = analytics["impact_level_en"]
+        note_txt = "Note: Purely data-backed educational analysis based on official filings and public market data. Not a price target or buy/sell recommendation."
+        if analytics["from_high_pct"] is not None:
+            zone_val = f"CMP ₹{analytics['cmp']:,.2f} — Trading {analytics['from_high_pct']:.1f}% below 52W High (₹{analytics['high_52w']:,.2f}) and {analytics['from_low_pct']:.1f}% above 52W Low (₹{analytics['low_52w']:,.2f})"
+        else:
+            zone_val = "-"
+        if analytics["prev_count_6m"] >= 1:
+            mom_val = f"Order #{analytics['total_orders_6m']} tracked for this company in the last 6 months (Cumulative tracked value: ₹{analytics['total_val_6m']:,.2f} Cr)"
+        else:
+            mom_val = "Fresh corporate contract addition tracked in the current cycle"
+
+    ratio_html = (
+        f"<strong style='color:#0f172a;'>{analytics['ratio_pct']:.2f}% of Market Cap</strong> "
+        f"<span style='display:inline-block; background:{analytics['impact_color']}; color:#ffffff; font-size:11.5px; font-weight:700; padding:2px 8px; border-radius:4px; margin-left:6px;'>{html.escape(impact_badge)}</span>"
+        if analytics["ratio_pct"] is not None
+        else f"<span style='display:inline-block; background:#475569; color:#ffffff; font-size:11.5px; font-weight:700; padding:2px 8px; border-radius:4px;'>{html.escape(impact_badge)}</span>"
+    )
+
+    trig_li = "".join(f"<li style='margin-bottom:6px;'>{html.escape(t)}</li>" for t in triggers[:2])
+    risk_li = "".join(f"<li style='margin-bottom:6px;'>{html.escape(r)}</li>" for r in risks[:2])
+
+    tr_block = ""
+    if trig_li or risk_li:
+        tr_block = f"""
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin-top:14px;">
+          <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:12px 14px;">
+            <div style="font-size:13.5px; font-weight:800; color:#166534; margin-bottom:7px;">&#9650; {html.escape(trig_lbl)}</div>
+            <ul style="margin:0; padding-left:18px; font-size:13.5px; color:#1e293b; line-height:1.65;">{trig_li}</ul>
+          </div>
+          <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:12px 14px;">
+            <div style="font-size:13.5px; font-weight:800; color:#92400e; margin-bottom:7px;">&#9888; {html.escape(risk_lbl)}</div>
+            <ul style="margin:0; padding-left:18px; font-size:13.5px; color:#1e293b; line-height:1.65;">{risk_li}</ul>
+          </div>
+        </div>
+        """
+
+    return f"""
+    <div style="margin:24px 0 20px 0; background:#ffffff; border:1.5px solid #cbd5e1; border-top:4px solid #0f172a; border-radius:10px; padding:16px 18px; box-shadow:0 2px 8px rgba(15,23,42,0.04);">
+      <div style="font-size:17px; font-weight:800; color:#0f172a; margin-bottom:12px;">{html.escape(box_title)}</div>
+      <div style="display:grid; gap:8px; font-size:14px; color:#334155;">
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:9px 12px;">
+          <span style="color:#64748b; font-weight:700;">{html.escape(impact_lbl)}:</span> {ratio_html}
+        </div>
+        {f'<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:9px 12px;"><span style="color:#64748b; font-weight:700;">{html.escape(zone_lbl)}:</span> <strong style="color:#0f172a;">{html.escape(zone_val)}</strong></div>' if zone_val != '-' else ''}
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:9px 12px;">
+          <span style="color:#64748b; font-weight:700;">{html.escape(mom_lbl)}:</span> <strong style="color:#0f766e;">{html.escape(mom_val)}</strong>
+        </div>
+      </div>
+      {tr_block}
+      <p style="margin:12px 0 0 0; font-size:12px; color:#64748b; line-height:1.5;">{html.escape(note_txt)}</p>
+    </div>
+    """
+
+
 def render_faq_section_html(faqs_list, heading, lang_code, accent_color):
     """પેજ પર દેખાતા FAQs સીધા સ્ટ્રક્ચર્ડ JSON માંથી રેન્ડર કરે છે જેથી FAQPage Schema સાથે 100% મેચ થાય."""
     if not faqs_list:
@@ -1781,7 +2024,7 @@ def render_screener_snapshot(screener_info):
     """
 
 
-def build_article_html(data, source_name, cap_category, screener_info, official_link, related_posts, uid_short):
+def build_article_html(data, source_name, cap_category, screener_info, analytics, official_link, related_posts, uid_short):
     accent_color = "#0f766e"
     event_label = "Order / Contract Filing"
     mcap_cr = screener_info.get("mcap_cr") if screener_info else None
@@ -1861,6 +2104,10 @@ def build_article_html(data, source_name, cap_category, screener_info, official_
     snapshot_html = render_screener_snapshot(screener_info)
     esc_title = html.escape(data["seo_title_en"], quote=True)
 
+    outlook_en_html = render_sebi_safe_outlook_box(analytics, data, "en", short_comp)
+    outlook_gu_html = render_sebi_safe_outlook_box(analytics, data, "gu", short_comp)
+    outlook_hi_html = render_sebi_safe_outlook_box(analytics, data, "hi", short_comp)
+
     faq_en_html = render_faq_section_html(faqs_en, f"Frequently Asked Questions ({short_comp} Order)", "en", accent_color)
     faq_gu_html = render_faq_section_html(faqs_gu, f"{short_comp} ઓર્ડર વિશે વારંવાર પૂછાતા પ્રશ્નો (FAQs)", "gu", accent_color)
     faq_hi_html = render_faq_section_html(faqs_hi, f"{short_comp} ऑर्डर से जुड़े मुख्य सवाल (FAQs)", "hi", accent_color)
@@ -1906,6 +2153,7 @@ def build_article_html(data, source_name, cap_category, screener_info, official_
     {render_impact_box("Order Win Summary", data.get("impact_en", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_en", []), "Order Highlights at a Glance", accent_color)}
     {data['english_html']}
+    {outlook_en_html}
     {faq_en_html}
   </div>
 
@@ -1913,6 +2161,7 @@ def build_article_html(data, source_name, cap_category, screener_info, official_
     {render_impact_box("ઓર્ડરનો મુખ્ય સારાંશ", data.get("impact_gu", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_gu", []), "એક નજરમાં ઓર્ડરની મુખ્ય બાબતો", accent_color)}
     {data['gujarati_html']}
+    {outlook_gu_html}
     {faq_gu_html}
   </div>
 
@@ -1920,6 +2169,7 @@ def build_article_html(data, source_name, cap_category, screener_info, official_
     {render_impact_box("ऑर्डर का मुख्य सारांश", data.get("impact_hi", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_hi", []), "एक नज़र में ऑर्डर की मुख्य बातें", accent_color)}
     {data['hindi_html']}
+    {outlook_hi_html}
     {faq_hi_html}
   </div>
 
@@ -1960,6 +2210,7 @@ def main():
     history_titles = list(history["titles"])
 
     recent_posts = fetch_existing_posts(limit=50)
+    existing_orders = fetch_existing_orders_data()
     published_count = 0
     processed_companies_this_run = set()
 
@@ -2120,6 +2371,20 @@ def main():
                 save_history(history)
                 continue
 
+            # ઓર્ડર રકમ ડબલ-વેરિફાય કરો અને SEBI-સેફ ડેટા એનાલિટિક્સ (Impact Meter, 52W Zone, Momentum) ગણો
+            val_cr, is_num_verified = double_verify_order_value_cr(
+                article_data.get("order_value_cr"),
+                doc_text,
+                article_data.get("english_html", ""),
+                article_data["seo_title_en"],
+            )
+            analytics = compute_sebi_safe_analytics(
+                [article_data["company_name"], short_company_name, raw_company],
+                val_cr,
+                screener_info,
+                existing_orders,
+            )
+
             local_thumb_path = create_local_thumbnail(
                 article_data.get("short_company_name", short_company_name),
                 article_data["thumb_headline"],
@@ -2141,7 +2406,7 @@ def main():
             related_posts = pick_related_internal_links(recent_posts, clean_labels, max_links=3)
             post_html = build_article_html(
                 article_data, source, cap_category,
-                screener_info, link, related_posts, uid[:8]
+                screener_info, analytics, link, related_posts, uid[:8]
             )
 
             meta_desc = article_data.get("meta_description") or article_data.get("impact_en") or article_data["seo_title_en"]
@@ -2153,16 +2418,10 @@ def main():
                 thumb_url="",
                 local_thumb_path=local_thumb_path,
             )
-            print(f"   ✅ Published ORDER WIN on marketmunafa.com (Google News Ready): {post_url}")
+            print(f"   ✅ Published ORDER WIN on marketmunafa.com (Google News & SEBI Ready): {post_url}")
 
             # ================= AUTO-SYNC TO ORDER TRACKER (orders/data.json) =================
             try:
-                val_cr, is_num_verified = double_verify_order_value_cr(
-                    article_data.get("order_value_cr"),
-                    doc_text,
-                    article_data.get("english_html", ""),
-                    article_data["seo_title_en"],
-                )
                 client_final = str(article_data.get("client_name") or "").strip()
                 if not client_final or client_final.lower() in ("undisclosed", "n/a", "none"):
                     client_final = client_short if client_short.lower() not in ("undisclosed", "n/a", "") else "-"
@@ -2175,7 +2434,7 @@ def main():
                 nature_final = "International" if "inter" in nature_raw.lower() or "export" in nature_raw.lower() else "Domestic"
 
                 now_ist = get_ist_now()
-                update_order_tracker({
+                new_order_record = {
                     "id": f"ord_{uid[:10]}",
                     "company_name": article_data["company_name"],
                     "order_value_cr": val_cr,
@@ -2194,10 +2453,13 @@ def main():
                     "article_url": post_url,
                     "filing_url": link,
                     "verified": is_num_verified,
-                })
+                }
+                update_order_tracker(new_order_record)
+                existing_orders.insert(0, new_order_record)
                 print(
                     f"   📌 Synced to Order Tracker (Double-Verified={is_num_verified} | "
-                    f"Debt-Free={bool(screener_info.get('is_debt_free', False))}): ₹{val_cr} Cr | Timeline: {timeline_final}"
+                    f"Impact={analytics['impact_level_en']} | Debt-Free={bool(screener_info.get('is_debt_free', False))}): "
+                    f"₹{val_cr} Cr | Timeline: {timeline_final}"
                 )
             except Exception as ot_err:
                 print(f"   ⚠️ Order Tracker sync warning (post already published): {ot_err}")
