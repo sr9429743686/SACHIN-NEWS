@@ -489,12 +489,20 @@ def is_same_order_posted_recently(company_names, order_value_short, recent_posts
 
 
 def is_duplicate_post(company_name, seo_title, recent_posts, history_titles):
+    """માત્ર એક જ કંપનીનો સરખો ઓર્ડર (75%+ મેચ) અથવા એકદમ સરખું ટાઈટલ (88%+ મેચ) હોય તો જ ડુપ્લિકેટ ગણશે."""
     all_titles = [p.get("title", "") for p in recent_posts] + history_titles
     new_norm = re.sub(r"[^a-z0-9\s]", "", str(seo_title or "").lower()).strip()
+    comp_words = _extract_core_company_words(company_name)
 
     for old_t in all_titles:
         old_norm = re.sub(r"[^a-z0-9\s]", "", str(old_t).lower()).strip()
-        if old_norm and new_norm and difflib.SequenceMatcher(None, new_norm, old_norm).ratio() >= 0.52:
+        if not old_norm or not new_norm:
+            continue
+        ratio = difflib.SequenceMatcher(None, new_norm, old_norm).ratio()
+        same_company = bool(comp_words) and all(w in old_norm for w in comp_words)
+
+        if (same_company and ratio >= 0.75) or ratio >= 0.88:
+            print(f"   ℹ️ Duplicate matched ({ratio:.2f}) with existing title: {old_t}")
             return True
 
     if is_company_posted_today([company_name], recent_posts):
