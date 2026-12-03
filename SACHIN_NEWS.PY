@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from google import genai
 from google.genai import types
 
-from web_publisher import fetch_existing_posts, publish_to_website
+from web_publisher import fetch_existing_posts, publish_to_website, update_order_tracker
 
 # ================= CONFIGURATION =================
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -502,6 +502,50 @@ def is_duplicate_post(company_name, seo_title, recent_posts, history_titles):
     return False
 
 
+# ================= DOUBLE-VERIFICATION FOR ORDER TRACKER NUMBERS =================
+def double_verify_order_value_cr(raw_val_cr, doc_text, english_html, seo_title):
+    """ઓર્ડરની રકમ (₹ Cr) ને ઓફિશિયલ ફાઈલિંગ અને વેરિફાઈડ આર્ટિકલ બંનેમાં બે વાર ક્રોસ-ચેક કરે છે."""
+    v = 0.0
+    try:
+        if raw_val_cr is not None and str(raw_val_cr).strip() != "":
+            cleaned = re.sub(r"[^0-9.]", "", str(raw_val_cr))
+            v = round(float(cleaned), 2) if cleaned else 0.0
+    except Exception:
+        v = 0.0
+
+    article_blob = f"{seo_title} {strip_html(english_html)}"
+    if v <= 0:
+        m_cr = re.search(r"(?:rs\.?|₹|inr)\s*([0-9,]+(?:\.[0-9]+)?)\s*(?:cr|crores?)\b", article_blob, flags=re.I)
+        if m_cr:
+            v = round(float(m_cr.group(1).replace(",", "")), 2)
+        else:
+            m_lk = re.search(r"(?:rs\.?|₹|inr)\s*([0-9,]+(?:\.[0-9]+)?)\s*(?:lakh|lakhs)\b", article_blob, flags=re.I)
+            if m_lk:
+                v = round(float(m_lk.group(1).replace(",", "")) / 100.0, 2)
+
+    if v <= 0:
+        return 0.0, False
+
+    doc_clean = str(doc_text or "").replace(",", "")
+    art_clean = article_blob.replace(",", "")
+
+    candidates = {
+        f"{v:.2f}".rstrip("0").rstrip("."),
+        f"{v:.1f}".rstrip("0").rstrip("."),
+        str(int(round(v))),
+        str(int(v)),
+    }
+    # જો ઓફિશિયલ ફાઈલિંગમાં રકમ લાખ (Lakh) માં આપી હોય તો તેને પણ વેરિફાય કરો
+    lakh_val = v * 100.0
+    if lakh_val >= 10:
+        candidates.add(str(int(round(lakh_val))))
+        candidates.add(f"{lakh_val:.2f}".rstrip("0").rstrip("."))
+
+    in_doc = any(c in doc_clean for c in candidates if len(c) >= 1)
+    in_art = any(c in art_clean for c in candidates if len(c) >= 1)
+    return v, bool(in_doc and in_art)
+
+
 # ================= OFFICIAL DIRECT FETCHER (NSE COOKIES + BSE API FALLBACK + DoH) =================
 def get_official_referer(url):
     low = url.lower()
@@ -639,7 +683,7 @@ def fetch_official_feed(feed_info):
     return []
 
 
-# ================= SCREENER FUNDAMENTAL SNAPSHOT (SMALL CAP >= ₹500 CR) =================
+# ================= SCREENER FUNDAMENTAL & DEBT-FREE SNAPSHOT (SMALL CAP >= ₹500 CR) =================
 def classify_market_cap(mcap_cr):
     if mcap_cr is None:
         return "UNKNOWN"
@@ -666,11 +710,31 @@ def _extract_screener_num(html_text, label_regex):
         return None
 
 
+def _extract_balance_sheet_latest_val(html_text, row_label_regex):
+    """Screener ના Balance Sheet ટેબલમાંથી Borrowings, Reserves અને Equity Capital ની લેટેસ્ટ વેલ્યુ વાંચે છે."""
+    bs_match = re.search(r'id=["\']balance-sheet["\'].*?</section>', html_text, flags=re.I | re.S)
+    section_html = bs_match.group(0) if bs_match else html_text
+    row_match = re.search(r"<tr[^>]*>\s*<td[^>]*>.*?" + row_label_regex + r".*?</tr>", section_html, flags=re.I | re.S)
+    if not row_match:
+        return None
+    tds = re.findall(r"<td[^>]*>(.*?)</td>", row_match.group(0), flags=re.I | re.S)
+    nums = []
+    for cell in tds[1:]:
+        clean_c = strip_html(cell).replace(",", "").strip()
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", clean_c):
+            nums.append(float(clean_c))
+    return nums[-1] if nums else None
+
+
 def get_market_cap_info(company_query):
     clean_q = re.sub(r"\b(limited|ltd|india|private|pvt)\b", "", company_query, flags=re.I)
     clean_q = " ".join(re.sub(r"[^A-Za-z0-9\s&]", " ", clean_q).split()).strip()
     if len(clean_q) < 2:
-        return {"found": False, "mcap_cr": None, "category": "UNKNOWN", "screener_name": ""}
+        return {
+            "found": False, "mcap_cr": None, "cmp": None, "pe": None,
+            "roe": None, "roce": None, "debt_to_equity": None, "is_debt_free": False,
+            "high_52w": None, "low_52w": None, "category": "UNKNOWN", "screener_name": "",
+        }
 
     cache_key = clean_q.lower()
     if cache_key in MARKET_CAP_CACHE:
@@ -678,8 +742,8 @@ def get_market_cap_info(company_query):
 
     result = {
         "found": False, "mcap_cr": None, "cmp": None, "pe": None,
-        "roe": None, "roce": None, "high_52w": None, "low_52w": None,
-        "category": "UNKNOWN", "screener_name": "",
+        "roe": None, "roce": None, "debt_to_equity": None, "is_debt_free": False,
+        "high_52w": None, "low_52w": None, "category": "UNKNOWN", "screener_name": "",
     }
     try:
         search_queries = [clean_q]
@@ -709,6 +773,24 @@ def get_market_cap_info(company_query):
                         txt,
                         flags=re.I | re.S,
                     )
+
+                    # Debt-to-Equity અને Debt-Free ગણતરી (Top Ratios + Balance Sheet બંનેમાંથી)
+                    debt_eq = _extract_screener_num(txt, r"Debt\s+to\s+equity")
+                    borrowings = _extract_balance_sheet_latest_val(txt, r"Borrowings")
+                    eq_cap = _extract_balance_sheet_latest_val(txt, r"Equity\s+Capital|Share\s+Capital")
+                    reserves = _extract_balance_sheet_latest_val(txt, r"Reserves")
+
+                    if debt_eq is None and borrowings is not None:
+                        net_worth = (eq_cap or 0.0) + (reserves or 0.0)
+                        if net_worth > 0:
+                            debt_eq = round(max(0.0, borrowings) / net_worth, 2)
+
+                    is_df = False
+                    if debt_eq is not None:
+                        is_df = debt_eq <= 0.15
+                    elif borrowings is not None and mcap_val:
+                        is_df = (borrowings <= 5.0) or ((borrowings / mcap_val) <= 0.02)
+
                     result = {
                         "found": True,
                         "mcap_cr": mcap_val,
@@ -716,6 +798,8 @@ def get_market_cap_info(company_query):
                         "pe": _extract_screener_num(txt, r"Stock\s*P/E"),
                         "roe": _extract_screener_num(txt, r"\bROE\b"),
                         "roce": _extract_screener_num(txt, r"\bROCE\b"),
+                        "debt_to_equity": debt_eq,
+                        "is_debt_free": is_df,
                         "high_52w": float(hl_match.group(1).replace(",", "")) if hl_match else None,
                         "low_52w": float(hl_match.group(2).replace(",", "")) if hl_match else None,
                         "category": classify_market_cap(mcap_val),
@@ -834,7 +918,7 @@ def _read_pdf_bytes(pdf_bytes):
 
 
 def _read_xbrl_xml_bytes(xml_bytes):
-    """FIX: NSE ની XBRL .xml ફાઈલોમાંથી ઓર્ડરની રકમ, ક્લાયન્ટ, કામનો વ્યાપ અને સમયમર્યાદા સીધા વાંચે છે."""
+    """NSE ની XBRL .xml ફાઈલોમાંથી ઓર્ડરની રકમ, ક્લાયન્ટ, કામનો વ્યાપ અને સમયમર્યાદા સીધા વાંચે છે."""
     ignore_tags = {
         "identifier", "scheme", "instant", "startdate", "enddate", "measure",
         "explicitmember", "typedmember", "context", "unit", "schemaref",
@@ -877,7 +961,6 @@ def extract_filing_document_text(link):
     ct = (content_type or "").lower()
     low_link = link.lower()
     try:
-        # 1. ZIP archive containing PDF or XML
         if content[:2] == b"PK" or low_link.endswith(".zip") or "zip" in ct:
             with zipfile.ZipFile(io.BytesIO(content)) as zf:
                 names = zf.namelist()
@@ -896,11 +979,9 @@ def extract_filing_document_text(link):
                 if all_parts:
                     return "\n".join(all_parts)[:14000]
 
-        # 2. Direct PDF
         if "pdf" in ct or low_link.endswith(".pdf") or content[:4] == b"%PDF":
             return _read_pdf_bytes(content)
 
-        # 3. NSE XBRL XML file
         stripped = content.lstrip()
         if low_link.endswith(".xml") or "xml" in ct or stripped.startswith(b"<?xml") or stripped.startswith(b"<xbrli:"):
             return _read_xbrl_xml_bytes(content)
@@ -1037,7 +1118,6 @@ def run_hard_python_gate(bundle, source_text):
         if "<table" not in val.lower():
             failures.append(f"{field} is missing the structured HTML <table> of verified order details.")
 
-    # ફાઇનાન્શિયલ સ્નેપશોટ રિપીટેશન ચેક (P/E કે ROE બે વાર ન આવવું જોઈએ)
     en_plain_low = strip_html(en_html).lower()
     if len(re.findall(r"\breturn on equity\b|\(roe\)", en_plain_low)) >= 2:
         failures.append("english_html repeats financial snapshot metrics (ROE/ROCE/P/E) multiple times. Mention financial snapshot ONCE only and remove duplicate paragraphs.")
@@ -1100,7 +1180,8 @@ Return ONLY valid JSON:
   "short_company_name": "Clean short display name for thumbnail, max 20 chars",
   "cap_category": "Large Cap or Mid Cap or Small Cap or Micro Cap",
   "order_value_short": "Exact numeric value e.g. Rs 472 Cr or USD 25 Mn, or Undisclosed",
-  "client_name_short": "Client name if disclosed, else Undisclosed"
+  "client_name_short": "Client name if disclosed, else Undisclosed",
+  "execution_timeline_short": "Exact duration e.g. 18 Months or By FY28, else -"
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.1, models=SCREEN_MODELS)
@@ -1288,6 +1369,7 @@ STRICT GOOGLE NEWS & FACTUAL ACCURACY RULES:
 3. NATURAL INDIAN ENGLISH GRAMMAR: Always write "a Rs 472 crore order" or "a ₹472 crore order" — NEVER "an Rs". Avoid AI clichés ("testament to", "paving the way", "game-changer", "delve into", "in conclusion").
 4. ZERO CLICKBAIT & ZERO BUY/SELL ADVICE. Paraphrase all filing text completely in fresh journalistic words.
 5. CLEAN HTML ONLY (`<h2>`, `<p>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<ul>`, `<li>`, `<strong>`). Zero markdown (`**` or `##`).
+6. STRUCTURED TRACKER FIELDS: Also output exact verified English values for `order_value_cr` (pure numeric float in INR Crore, e.g. `472.5` for ₹472.5 Cr or `15.4` for ₹1,540 Lakh; put `0` if undisclosed), `client_name` (exact client or `-`), `execution_timeline` (exact duration e.g. `18 Months` / `By March 2028` or `-`), and `order_nature` (`Domestic` or `International`).
 
 Return ONLY valid JSON:
 {{
@@ -1295,6 +1377,10 @@ Return ONLY valid JSON:
   "meta_description": "Crisp 145-155 char English meta summary with company name, order value, client & scope",
   "company_name": "{company_name}",
   "short_company_name": "{short_company_name}",
+  "order_value_cr": 0.0,
+  "client_name": "Exact client name or -",
+  "execution_timeline": "Exact duration e.g. 18 Months or -",
+  "order_nature": "Domestic or International",
   "thumb_headline": "Short crisp 4-6 word factual English headline with order value for thumbnail",
   "tags": ["Market News", "Order Win", "{cap_category}", "{short_company_name}", "NSE", "BSE"],
   "impact_en": "1 calm, factual sentence summarizing the order value, client, and scope.",
@@ -1413,7 +1499,7 @@ Return ONLY valid JSON:
 def step3_editorial_audit_and_fix(bundle, filing_context, python_failures):
     failure_block = (
         "CRITICAL HARD ERRORS DETECTED BY AUTOMATED CODE GATE (MUST FIX ALL 100%):\n- " + "\n- ".join(python_failures)
-        if python_failures else "Automated Python Gate passed 100/100! Now do a ruthless Google News editorial audit for factual perfection, zero repeated paragraphs/metrics, table parity across all 3 languages, natural Gujarati/Hindi phrasing, and SEBI-neutrality."
+        if python_failures else "Automated Python Gate passed 100/100! Now do a ruthless Google News editorial audit for factual perfection, double-check order_value_cr/client_name/execution_timeline/order_nature against the filing, zero repeated paragraphs/metrics, table parity across all 3 languages, natural Gujarati/Hindi phrasing, and SEBI-neutrality."
     )
 
     prompt = f"""
@@ -1425,14 +1511,15 @@ Inspect this complete trilingual order-win article JSON against the Official Exc
 {failure_block}
 
 STRICT 100-POINT EDITORIAL AUDIT CHECKLIST:
-1. ZERO FABRICATION & ZERO REPETITION: Delete ANY invented timestamps or unverified claims about stock price moves or "investors reacted positively". Ensure Market Cap / CMP / P/E / ROE / ROCE are mentioned AT MOST ONCE in the body text (remove duplicate paragraphs).
-2. MANDATORY 500+ WORD COVERAGE: Ensure `english_html` + `faqs_en` has AT LEAST 520 words (and Gujarati/Hindi are equally thorough).
-3. TABLE & FAQ PARITY ACROSS ALL 3 LANGUAGES: Ensure every row of the 2-column HTML table in Gujarati and Hindi matches the exact facts in the English table, and use clean `-` for undisclosed cells. Keep FAQs strictly in `faqs_en`, `faqs_gu`, `faqs_hi`.
-4. UNIQUE STORY-SPECIFIC H2 HEADINGS & NATURAL LANGUAGE: Ensure H2 headings are unique to this company/order. Fix awkward Gujarati/Hindi translations (never 'formal ઘોષણા', never 'बाजार आदेश', use 'करोड़' in Hindi) and English grammar (never 'an Rs').
-5. ZERO COPYRIGHT OVERLAP & CLEAN HTML: Paraphrase any long verbatim filing sentences cleanly. Zero markdown (`**` or `##`).
-6. STRICT HONEST SCORING: Give `"editor_score": 100` ONLY if every single check is 100% flawless after your fixes.
+1. DOUBLE-CHECK NUMERIC & TRACKER FIELDS: Verify `order_value_cr` (numeric float in INR Crore, 0 if undisclosed), `client_name`, `execution_timeline`, and `order_nature` (`Domestic` or `International`) match the official filing 100% accurately.
+2. ZERO FABRICATION & ZERO REPETITION: Delete ANY invented timestamps or unverified claims about stock price moves or "investors reacted positively". Ensure Market Cap / CMP / P/E / ROE / ROCE are mentioned AT MOST ONCE in the body text (remove duplicate paragraphs).
+3. MANDATORY 500+ WORD COVERAGE: Ensure `english_html` + `faqs_en` has AT LEAST 520 words (and Gujarati/Hindi are equally thorough).
+4. TABLE & FAQ PARITY ACROSS ALL 3 LANGUAGES: Ensure every row of the 2-column HTML table in Gujarati and Hindi matches the exact facts in the English table, and use clean `-` for undisclosed cells. Keep FAQs strictly in `faqs_en`, `faqs_gu`, `faqs_hi`.
+5. UNIQUE STORY-SPECIFIC H2 HEADINGS & NATURAL LANGUAGE: Ensure H2 headings are unique to this company/order. Fix awkward Gujarati/Hindi translations (never 'formal ઘોષણા', never 'बाजार आदेश', use 'करोड़' in Hindi) and English grammar (never 'an Rs').
+6. ZERO COPYRIGHT OVERLAP & CLEAN HTML: Paraphrase any long verbatim filing sentences cleanly. Zero markdown (`**` or `##`).
+7. STRICT HONEST SCORING: Give `"editor_score": 100` ONLY if every single check is 100% flawless after your fixes.
 
-Return ONLY valid JSON containing ALL keys of the input bundle (`seo_title_en`, `meta_description`, `company_name`, `short_company_name`, `thumb_headline`, `tags`, `impact_en`, `quick_story_en`, `english_html`, `faqs_en`, `impact_gu`, `quick_story_gu`, `gujarati_html`, `faqs_gu`, `impact_hi`, `quick_story_hi`, `hindi_html`, `faqs_hi`) PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
+Return ONLY valid JSON containing ALL keys of the input bundle (`seo_title_en`, `meta_description`, `company_name`, `short_company_name`, `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, `thumb_headline`, `tags`, `impact_en`, `quick_story_en`, `english_html`, `faqs_en`, `impact_gu`, `quick_story_gu`, `gujarati_html`, `faqs_gu`, `impact_hi`, `quick_story_hi`, `hindi_html`, `faqs_hi`) PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
 
 CURRENT ARTICLE BUNDLE:
 {json.dumps(bundle, ensure_ascii=False)}
@@ -1457,6 +1544,8 @@ def generate_and_verify_200_percent(source, title, summary, doc_text, company_na
             snap_bits.append(f"ROE: {screener_info['roe']:.1f}%")
         if screener_info.get("roce") is not None:
             snap_bits.append(f"ROCE: {screener_info['roce']:.1f}%")
+        if screener_info.get("debt_to_equity") is not None:
+            snap_bits.append(f"Debt/Equity: {screener_info['debt_to_equity']:.2f}")
 
     filing_context = f"""
 Date: {today_str}
@@ -1489,7 +1578,14 @@ Official Document Full Text:
     bundle = clean_grammar_typos(enforce_english_digits(bundle))
     source_blob = f"{summary}\n{doc_text}"
 
-    # જો શરૂઆતી ડ્રાફ્ટમાં જ 500 શબ્દો ખૂટતા હોય તો પહેલા ઓર્ગેનિક નોન-રિપીટેટિવ એક્સપાન્શન કરો
+    # સ્ટ્રક્ચર્ડ ટ્રેકર ફિલ્ડ્સનો બેકઅપ રાખો જેથી કોઈ ઓડિટ રાઉન્ડમાં ડ્રોપ ન થાય
+    tracker_backup = {
+        "order_value_cr": en_data.get("order_value_cr", 0.0),
+        "client_name": en_data.get("client_name", "-"),
+        "execution_timeline": en_data.get("execution_timeline", "-"),
+        "order_nature": en_data.get("order_nature", "Domestic"),
+    }
+
     if count_english_words(bundle.get("english_html", ""), bundle.get("faqs_en")) < MIN_ENGLISH_WORDS:
         bundle = step_expand_short_bundle(bundle, filing_context, company_name, short_company_name)
         time.sleep(1.5)
@@ -1501,6 +1597,9 @@ Official Document Full Text:
 
         audited = step3_editorial_audit_and_fix(bundle, filing_context, py_failures)
         audited = clean_grammar_typos(enforce_english_digits(audited))
+        for tk, tv in tracker_backup.items():
+            if not audited.get(tk):
+                audited[tk] = tv
 
         if count_english_words(audited.get("english_html", ""), audited.get("faqs_en")) < MIN_ENGLISH_WORDS:
             audited = step_expand_short_bundle(audited, filing_context, company_name, short_company_name)
@@ -1602,6 +1701,9 @@ def render_screener_snapshot(screener_info):
         rows.append(("ROE", f"{screener_info['roe']:.1f}%"))
     if screener_info.get("roce") is not None:
         rows.append(("ROCE", f"{screener_info['roce']:.1f}%"))
+    if screener_info.get("debt_to_equity") is not None:
+        df_tag = " (Debt Free)" if screener_info.get("is_debt_free") else ""
+        rows.append(("Debt to Equity", f"{screener_info['debt_to_equity']:.2f}{df_tag}"))
 
     if len(rows) < 2:
         return ""
@@ -1690,6 +1792,7 @@ def build_article_html(data, source_name, cap_category, screener_info, official_
       <div style="font-size:16.5px; font-weight:800; color:#0f172a; margin-bottom:10px;">Also Read on Market Munafa</div>
       <ul style="margin:0; padding-left:20px; line-height:1.7;">
         {links_li}
+        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/orders.html" style="color:#0f766e; font-weight:700; text-decoration:none;">Live Corporate Order Wins Tracker (1M, 3M, 6M, 1Y &amp; Debt-Free)</a></li>
         <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/tools.html#research" style="color:#0f766e; font-weight:700; text-decoration:none;">Free Stock Research Tool &amp; Fundamental Data Check</a></li>
         <li><a href="{BLOG_BASE_URL}/tools.html" style="color:#1d4ed8; font-weight:600; text-decoration:none;">Stock Average, Pivot Point, SIP &amp; Profit/Loss Calculators</a></li>
       </ul>
@@ -1865,7 +1968,8 @@ def main():
         try:
             screener_info = get_market_cap_info(raw_company)
             if screener_info["found"] and screener_info["mcap_cr"] is not None:
-                print(f"   💹 Market Cap: ₹{screener_info['mcap_cr']:,.0f} Cr ({screener_info['category']})")
+                df_txt = " | Debt Free" if screener_info.get("is_debt_free") else ""
+                print(f"   💹 Market Cap: ₹{screener_info['mcap_cr']:,.0f} Cr ({screener_info['category']}{df_txt})")
                 if screener_info["mcap_cr"] < MIN_MARKET_CAP_CR:
                     print(f"   ⏭️ Skipped Micro Cap (< ₹{MIN_MARKET_CAP_CR:.0f} Cr — Small Cap limit).")
                     history_keys.add(uid)
@@ -1882,7 +1986,6 @@ def main():
             doc_text = extract_filing_document_text(link)
             print(f"   📄 Extracted {len(doc_text)} chars from official PDF/ZIP/XML.")
 
-            # FIX: જો PDF/XML ખાલી હોય તો માત્ર સબ-પેરા 4 વાળા ખાલી સારાંશ પર થિન પોસ્ટ ન બનાવો
             if len(doc_text) < 120:
                 print("   ⏭️ Skipped ORDER filing because official PDF/XML document could not be extracted (avoiding thin content).")
                 continue
@@ -1922,7 +2025,6 @@ def main():
                 save_history(history)
                 continue
 
-            # FIX: જો ગઈકાલે PDF માં પબ્લિશ થયેલા એ જ ઓર્ડરનું આજે ફરી XBRL XML ફાઈલિંગ આવ્યું હોય તો રોકો
             if is_same_order_posted_recently([company_name, short_company_name, raw_company], order_val_short, recent_posts, hours_back=48):
                 print(f"   ⏭️ Skipped duplicate XBRL/follow-up filing for already published order ({company_name} | {order_val_short}).")
                 history_keys.add(uid)
@@ -1992,6 +2094,53 @@ def main():
                 local_thumb_path=local_thumb_path,
             )
             print(f"   ✅ Published ORDER WIN on marketmunafa.com (Google News Ready): {post_url}")
+
+            # ================= AUTO-SYNC TO ORDER TRACKER (orders/data.json) =================
+            try:
+                val_cr, is_num_verified = double_verify_order_value_cr(
+                    article_data.get("order_value_cr"),
+                    doc_text,
+                    article_data.get("english_html", ""),
+                    article_data["seo_title_en"],
+                )
+                client_final = str(article_data.get("client_name") or "").strip()
+                if not client_final or client_final.lower() in ("undisclosed", "n/a", "none"):
+                    client_final = client_short if client_short.lower() not in ("undisclosed", "n/a", "") else "-"
+
+                timeline_final = str(article_data.get("execution_timeline") or screen.get("execution_timeline_short") or "-").strip()
+                if not timeline_final or timeline_final.lower() in ("undisclosed", "n/a", "none"):
+                    timeline_final = "-"
+
+                nature_raw = str(article_data.get("order_nature") or "Domestic").strip()
+                nature_final = "International" if "inter" in nature_raw.lower() or "export" in nature_raw.lower() else "Domestic"
+
+                now_ist = get_ist_now()
+                update_order_tracker({
+                    "id": f"ord_{uid[:10]}",
+                    "company_name": article_data["company_name"],
+                    "order_value_cr": val_cr,
+                    "order_value_display": f"₹{val_cr:,.2f} Cr" if val_cr > 0 else "Undisclosed",
+                    "client_name": client_final,
+                    "execution_timeline": timeline_final,
+                    "order_nature": nature_final,
+                    "scope_summary": str(article_data.get("impact_en") or article_data["seo_title_en"]).strip()[:220],
+                    "cap_category": cap_category,
+                    "market_cap_cr": float(screener_info.get("mcap_cr") or 0),
+                    "cmp": float(screener_info.get("cmp") or 0),
+                    "debt_to_equity": screener_info.get("debt_to_equity"),
+                    "is_debt_free": bool(screener_info.get("is_debt_free", False)),
+                    "date": now_ist.strftime("%d %b %Y"),
+                    "iso_date": now_ist.isoformat(timespec="seconds"),
+                    "article_url": post_url,
+                    "filing_url": link,
+                    "verified": is_num_verified,
+                })
+                print(
+                    f"   📌 Synced to Order Tracker (Double-Verified={is_num_verified} | "
+                    f"Debt-Free={bool(screener_info.get('is_debt_free', False))}): ₹{val_cr} Cr | Timeline: {timeline_final}"
+                )
+            except Exception as ot_err:
+                print(f"   ⚠️ Order Tracker sync warning (post already published): {ot_err}")
 
             recent_posts.insert(0, {
                 "title": article_data["seo_title_en"],
