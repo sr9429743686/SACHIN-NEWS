@@ -13,6 +13,7 @@ import requests
 IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 PRIMARY_INDEX_PATH = "posts/index.json"
 BACKUP_INDEX_PATH = "posts.json"
+ORDERS_DATA_PATH = "orders/data.json"
 AUTHOR_NAME = os.getenv("AUTHOR_NAME", "Sachin Patel").strip('"\' ')
 
 
@@ -323,6 +324,7 @@ class WebPublisher:
     <nav>
       <a href="{self.site_base_url}/">Home</a>
       <a href="{self.site_base_url}/results.html">Quarterly Results</a>
+      <a href="{self.site_base_url}/orders.html">Order Tracker</a>
       <a href="{self.site_base_url}/tools.html">Free Tools</a>
       <a href="{self.site_base_url}/about.html">About</a>
       <a href="{self.site_base_url}/contact.html">Contact</a>
@@ -395,6 +397,53 @@ class WebPublisher:
 
         self._run_with_conflict_retry(_do_update)
 
+    def upsert_order_tracker_entry(self, order_entry: dict, max_items: int = 1000) -> None:
+        """orders/data.json માં ડુપ્લિકેટ વગર નવો વેરિફાઈડ ઓર્ડર ઉમેરે છે."""
+        def _norm_comp(s: str) -> str:
+            s = re.sub(r"\b(limited|ltd|india|ind|private|pvt|corporation|corp)\b", "", str(s or "").lower())
+            return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+        def _safe_round_val(val) -> int:
+            try:
+                return round(float(val or 0))
+            except Exception:
+                return 0
+
+        def _do_update():
+            existing = self._read_json_list(ORDERS_DATA_PATH)
+            merged = []
+            seen_urls = set()
+            seen_fps = set()
+
+            for raw in [order_entry] + existing:
+                if not isinstance(raw, dict) or not raw.get("company_name"):
+                    continue
+                u = str(raw.get("article_url") or "").strip().lower()
+                c_key = _norm_comp(raw.get("company_name", ""))
+                val_round = _safe_round_val(raw.get("order_value_cr"))
+                day_key = str(raw.get("iso_date") or "")[:10]
+                fp = f"{c_key}|{val_round}|{day_key}"
+
+                if u and u in seen_urls:
+                    continue
+                if val_round > 0 and fp in seen_fps:
+                    continue
+                if u:
+                    seen_urls.add(u)
+                if val_round > 0:
+                    seen_fps.add(fp)
+                merged.append(raw)
+
+            merged.sort(key=lambda x: str(x.get("iso_date") or ""), reverse=True)
+            encoded = json.dumps(merged[:max_items], ensure_ascii=False, indent=2).encode("utf-8")
+            self._put_file(
+                ORDERS_DATA_PATH,
+                encoded,
+                f"Update {ORDERS_DATA_PATH}: {str(order_entry.get('company_name', 'order'))[:40]}",
+            )
+
+        self._run_with_conflict_retry(_do_update)
+
     def update_sitemap(self, new_url: str, lastmod: str | None = None) -> None:
         today = lastmod or datetime.datetime.now(IST_TZ).strftime("%Y-%m-%d")
         if not new_url.startswith(self.site_base_url):
@@ -425,6 +474,7 @@ class WebPublisher:
                 base_urls = [
                     f"{self.site_base_url}/",
                     f"{self.site_base_url}/results.html",
+                    f"{self.site_base_url}/orders.html",
                     f"{self.site_base_url}/tools.html",
                     f"{self.site_base_url}/about.html",
                     f"{self.site_base_url}/contact.html",
@@ -656,3 +706,7 @@ def publish_to_website(
         local_thumb_path=local_thumb_path,
     )
     return res["url"]
+
+
+def update_order_tracker(order_entry: dict) -> None:
+    _get_publisher().upsert_order_tracker_entry(order_entry)
