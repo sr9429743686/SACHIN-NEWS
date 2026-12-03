@@ -9,6 +9,7 @@ import hashlib
 import zipfile
 import subprocess
 import urllib.parse
+import xml.etree.ElementTree as ET
 from collections import deque
 import requests
 import feedparser
@@ -112,7 +113,7 @@ NON_ORDER_EXCLUDE_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
-# PDF ના શરૂઆતી લખાણમાં ટેક્સ/કોર્ટ/પેનલ્ટી ઓર્ડર પકડવા માટે
+# PDF/XML ના શરૂઆતી લખાણમાં ટેક્સ/કોર્ટ/પેનલ્ટી ઓર્ડર પકડવા માટે
 PDF_NON_BUSINESS_ORDER_PATTERN = re.compile(
     r"\b("
     r"shortfall\s+of\s+independent|composition\s+of\s+(?:the\s+)?board|regulation\s+17\(1\)|"
@@ -126,7 +127,7 @@ PDF_NON_BUSINESS_ORDER_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
-# એકસરખા ટેમ્પલેટ H2 હેડિંગ્સ બ્લોક કરવા માટે (Google News માટે દરેક પોસ્ટમાં યુનિક H2 ફરજિયાત)
+# એકસરખા ટેમ્પલેટ H2 હેડિંગ્સ બ્લોક કરવા માટે
 BANNED_TEMPLATE_HEADINGS = [
     "project scope, client background",
     "company profile, sector tailwinds",
@@ -145,16 +146,14 @@ BANNED_AI_PHRASES = [
     "विकास ऑर्डर", "यह ध्यान देने योग्य है", "यह उल्लेखनीय है कि",
     "निष्कर्ष के तौर पर", "અંતમાં કહીએ તો", "સારાંશમાં કહીએ તો",
     "એ નોંધવું મહત્વપૂર્ણ છે", "નોંધનીય છે કે", "ગેરંટીડ નફો",
-    # RSS / Bot leakage
     "rss", "rss સારાંશ", "શરૂઆતી rss", "પ્રાથમિક નોટિફિકેશન",
     "प्राथमिक नोटिफिकेशन", "आरएसएस", "initial rss", "rss summary",
     "વધુ વિગતવાર ખુલાસાઓની રાહ", "awaiting further details", "not mentioned in rss",
-    # બિન-ચકાસાયેલા માર્કેટ રિએક્શનના ખોટા દાવા
     "investors reacted positively", "investors have responded positively",
     "સકારાત્મક પ્રતિક્રિયા આપી", "मजबूत प्रतिक्रिया दी", "सकारात्मक प्रतिक्रिया दी",
 ]
 
-# AI ક્લિશે અને સામાન્ય ગુજરાતી/હિન્દી ટાઈપો ઓટો-સુધારવા માટે
+# AI ક્લિશે ઓટો-સુધારવા માટે
 AUTO_REPLACE_CLICHES = [
     (r"\btestament to\b", "reflection of"),
     (r"\bpaving the way for\b", "opening opportunities for"),
@@ -296,7 +295,7 @@ def enforce_english_digits(obj):
     return obj
 
 
-def clean_grammar_typos(obj):
+def clean_grammar_typos(obj, lang_hint=""):
     """અંગ્રેજી, ગુજરાતી અને હિન્દીમાં સામાન્ય AI ગ્રામર, ટાઈપો અને ભાષાંતરની ભૂલો ઓટો-સુધારે છે."""
     if isinstance(obj, str):
         s = obj
@@ -312,11 +311,17 @@ def clean_grammar_typos(obj):
         s = s.replace("टिके हुए है", "टिका हुआ है")
         s = s.replace("सेल्फ-प्रोपेलिड", "सेल्फ-प्रोपेल्ड")
         s = s.replace("माइन बूरियर", "माइन बुरियर")
+        s = s.replace("रणनीतिक बाजार आदेश", "रणनीतिक कॉन्ट्रैक्ट")
+        s = s.replace("बाजार आदेश", "नया ऑर्डर")
         s = s.replace("यह ध्यान देने योग्य है कि", "खास बात यह है कि")
         s = s.replace("यह उल्लेखनीय है कि", "गौरतलब है कि")
         s = s.replace("निष्कर्ष के तौर पर", "संक्षेप में")
+        if lang_hint == "hi" or re.search(r"[\u0900-\u097F]", s):
+            s = re.sub(r"(\d[\d,\.]*)\s+crores?\b", r"\1 करोड़", s, flags=re.IGNORECASE)
+            s = re.sub(r"(\d[\d,\.]*)\s+lakhs?\b", r"\1 लाख", s, flags=re.IGNORECASE)
 
         # ગુજરાતી શુદ્ધિ
+        s = s.replace("formal ઘોષણા", "સત્તાવાર જાહેરાત")
         s = s.replace("પ્રજ ઇન્ડસ્ટ્રીઝ", "પ્રાજ ઇન્ડસ્ટ્રીઝ")
         s = s.replace("મેક્રોએકૉમિક", "મેક્રોઇકોનોમિક")
         s = s.replace("લાંબા ગમતા", "લાંબા ગાળાના")
@@ -329,11 +334,18 @@ def clean_grammar_typos(obj):
         s = s.replace("એ નોંધવું મહત્વપૂર્ણ છે કે", "ખાસ વાત એ છે કે")
         s = s.replace("નોંધનીય છે કે", "મહત્વનું છે કે")
         s = re.sub(r"\bપ\s+(પોઝિટિવ)", r"\1", s)
+        if lang_hint == "gu" or re.search(r"[\u0A80-\u0AFF]", s):
+            s = re.sub(r"(\d[\d,\.]*)\s+crores?\b", r"\1 કરોડ", s, flags=re.IGNORECASE)
+            s = re.sub(r"(\d[\d,\.]*)\s+lakhs?\b", r"\1 લાખ", s, flags=re.IGNORECASE)
         return s
     if isinstance(obj, list):
-        return [clean_grammar_typos(x) for x in obj]
+        return [clean_grammar_typos(x, lang_hint=lang_hint) for x in obj]
     if isinstance(obj, dict):
-        return {k: clean_grammar_typos(v) for k, v in obj.items()}
+        cleaned = {}
+        for k, v in obj.items():
+            kh = "hi" if "hi" in k.lower() else ("gu" if "gu" in k.lower() else lang_hint)
+            cleaned[k] = clean_grammar_typos(v, lang_hint=kh)
+        return cleaned
     return obj
 
 
@@ -440,6 +452,38 @@ def is_company_posted_today(company_names, recent_posts):
             is_same_day = (p_iso == today_tag) or (today_disp in p_date)
             p_title_low = str(p.get("title", "")).lower()
             if is_same_day and all(w in p_title_low for w in comp_words):
+                return True
+    return False
+
+
+def is_same_order_posted_recently(company_names, order_value_short, recent_posts, hours_back=48):
+    """જો આગલા દિવસે PDF માં પબ્લિશ થયેલા એ જ ઓર્ડરનું (સરખી રકમનું) બીજા દિવસે XBRL XML ફાઈલિંગ આવે તો ડુપ્લિકેટ રોકે છે."""
+    num_match = re.search(r"(\d[\d,\.]*)", str(order_value_short or ""))
+    if not num_match:
+        return False
+    val_num = num_match.group(1).replace(",", "")
+    if len(val_num) < 2:
+        return False
+    val_int = val_num.split(".")[0]
+
+    cutoff = get_ist_now() - timedelta(hours=hours_back)
+    for cname in company_names:
+        comp_words = _extract_core_company_words(cname)
+        if not comp_words:
+            continue
+        for p in recent_posts:
+            iso_raw = str(p.get("iso_date") or "").strip()
+            if iso_raw:
+                try:
+                    pdt = datetime.fromisoformat(iso_raw)
+                    if pdt.tzinfo is None:
+                        pdt = pdt.replace(tzinfo=IST_TZ)
+                    if pdt < cutoff:
+                        continue
+                except Exception:
+                    pass
+            p_title_low = str(p.get("title", "")).lower().replace(",", "")
+            if all(w in p_title_low for w in comp_words) and (val_num in p_title_low or val_int in p_title_low):
                 return True
     return False
 
@@ -684,7 +728,7 @@ def get_market_cap_info(company_query):
     return result
 
 
-# ================= GEMINI CALLER & NATIVE SCANNED-PDF READER =================
+# ================= GEMINI CALLER & PDF/ZIP/XBRL-XML DOCUMENT READER =================
 def get_gemini_keys():
     raw_keys = [
         os.environ.get("GEMINI_API_KEY_1", ""),
@@ -789,8 +833,40 @@ def _read_pdf_bytes(pdf_bytes):
         return ocr_scanned_pdf_with_gemini(pdf_bytes)
 
 
-def extract_pdf_text(link):
-    """સીધી PDF અથવા NSE ની .zip ફાઈલમાંથી અંદરની PDF કાઢીને વાંચે છે."""
+def _read_xbrl_xml_bytes(xml_bytes):
+    """FIX: NSE ની XBRL .xml ફાઈલોમાંથી ઓર્ડરની રકમ, ક્લાયન્ટ, કામનો વ્યાપ અને સમયમર્યાદા સીધા વાંચે છે."""
+    ignore_tags = {
+        "identifier", "scheme", "instant", "startdate", "enddate", "measure",
+        "explicitmember", "typedmember", "context", "unit", "schemaref",
+    }
+    lines = []
+    try:
+        root = ET.fromstring(xml_bytes)
+        for elem in root.iter():
+            val = (elem.text or "").strip()
+            if not val:
+                continue
+            tag_local = elem.tag.split("}")[-1].strip()
+            if tag_local.lower() in ignore_tags:
+                continue
+            val_clean = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", val)).split())
+            if not val_clean:
+                continue
+            label = re.sub(r"(?<!^)(?=[A-Z])", " ", tag_local)
+            line = f"{label}: {val_clean}"
+            if line not in lines:
+                lines.append(line)
+        full_txt = "\n".join(lines).strip()
+        if full_txt:
+            print(f"   🧾 Parsed NSE XBRL XML filing ({len(full_txt)} chars)!")
+            return full_txt[:14000]
+    except Exception as e:
+        print(f"   ⚠️ XBRL XML parse warning: {e}")
+    return ""
+
+
+def extract_filing_document_text(link):
+    """સીધી PDF, NSE ની .zip ફાઈલ અથવા NSE ની XBRL .xml ફાઈલમાંથી ઓફિશિયલ વિગતો વાંચે છે."""
     if not link:
         return ""
     referer = get_official_referer(link)
@@ -799,22 +875,37 @@ def extract_pdf_text(link):
         return ""
 
     ct = (content_type or "").lower()
+    low_link = link.lower()
     try:
-        if content[:2] == b"PK" or link.lower().endswith(".zip") or "zip" in ct:
+        # 1. ZIP archive containing PDF or XML
+        if content[:2] == b"PK" or low_link.endswith(".zip") or "zip" in ct:
             with zipfile.ZipFile(io.BytesIO(content)) as zf:
-                pdf_names = [n for n in zf.namelist() if n.lower().endswith(".pdf")]
+                names = zf.namelist()
+                pdf_names = [n for n in names if n.lower().endswith(".pdf")]
+                xml_names = [n for n in names if n.lower().endswith(".xml")]
                 all_parts = []
                 for pname in pdf_names[:2]:
                     txt = _read_pdf_bytes(zf.read(pname))
                     if txt:
                         all_parts.append(txt)
+                if not all_parts:
+                    for xname in xml_names[:2]:
+                        txt = _read_xbrl_xml_bytes(zf.read(xname))
+                        if txt:
+                            all_parts.append(txt)
                 if all_parts:
                     return "\n".join(all_parts)[:14000]
 
-        if "pdf" in ct or link.lower().endswith(".pdf") or content[:4] == b"%PDF":
+        # 2. Direct PDF
+        if "pdf" in ct or low_link.endswith(".pdf") or content[:4] == b"%PDF":
             return _read_pdf_bytes(content)
+
+        # 3. NSE XBRL XML file
+        stripped = content.lstrip()
+        if low_link.endswith(".xml") or "xml" in ct or stripped.startswith(b"<?xml") or stripped.startswith(b"<xbrli:"):
+            return _read_xbrl_xml_bytes(content)
     except Exception as e:
-        print(f"   ⚠️ PDF/ZIP parse warning: {e}")
+        print(f"   ⚠️ Document parse warning: {e}")
     return ""
 
 
@@ -946,10 +1037,15 @@ def run_hard_python_gate(bundle, source_text):
         if "<table" not in val.lower():
             failures.append(f"{field} is missing the structured HTML <table> of verified order details.")
 
+    # ફાઇનાન્શિયલ સ્નેપશોટ રિપીટેશન ચેક (P/E કે ROE બે વાર ન આવવું જોઈએ)
+    en_plain_low = strip_html(en_html).lower()
+    if len(re.findall(r"\breturn on equity\b|\(roe\)", en_plain_low)) >= 2:
+        failures.append("english_html repeats financial snapshot metrics (ROE/ROCE/P/E) multiple times. Mention financial snapshot ONCE only and remove duplicate paragraphs.")
+
     combined_low = " ".join([
-        strip_html(en_html), strip_html(gu_html), strip_html(hi_html),
-        flatten_faqs_text(faqs_en), flatten_faqs_text(faqs_gu), flatten_faqs_text(faqs_hi),
-    ]).lower()
+        en_plain_low, strip_html(gu_html).lower(), strip_html(hi_html).lower(),
+        flatten_faqs_text(faqs_en).lower(), flatten_faqs_text(faqs_gu).lower(), flatten_faqs_text(faqs_hi).lower(),
+    ])
     found_cliches = [p for p in BANNED_AI_PHRASES if p in combined_low]
     if found_cliches:
         failures.append(f"Banned AI/RSS/unverified-reaction phrases detected: {found_cliches}. Remove completely and stick strictly to verified filing facts.")
@@ -975,33 +1071,36 @@ def run_hard_python_gate(bundle, source_text):
     return python_score, failures
 
 
-# ================= STRICT ORDER-ONLY PRE-SCREENING GATE (LARGE, MID & SMALL CAP ONLY) =================
-def pre_screen_order_filing(source, title, summary, pdf_text, screener_info):
+# ================= STRICT ORDER-ONLY PRE-SCREENING GATE (NO THIN/EMPTY ORDERS) =================
+def pre_screen_order_filing(source, title, summary, doc_text, screener_info):
     prompt = f"""
 You are the Strict Order-Desk Managing Editor of a Google News approved Indian financial newspaper.
-This bot publishes ONLY genuine NEW BUSINESS ORDER / WORK ORDER / PURCHASE ORDER / EPC CONTRACT / LoA / L1 BIDDER WINS received by Large Cap, Mid Cap, or Small Cap Indian listed companies (Market Cap >= ₹500 Crore ONLY).
+This bot publishes ONLY genuine, substantive NEW BUSINESS ORDER / WORK ORDER / PURCHASE ORDER / EPC CONTRACT / LoA / L1 BIDDER WINS received by Large Cap, Mid Cap, or Small Cap Indian listed companies (Market Cap >= ₹500 Crore ONLY).
 
 SOURCE: {source}
 TITLE: {title}
 SUMMARY: {summary}
 SCREENER MARKET CAP DATA: {json.dumps(screener_info)}
-PDF EXCERPT:
-{pdf_text[:3500] if pdf_text else "No PDF extracted; rely on official filing summary"}
+OFFICIAL FILING DOCUMENT EXCERPT:
+{doc_text[:4000] if doc_text else "No document text extracted"}
 
 STRICT ELIGIBILITY RULES (REJECT EVERYTHING ELSE):
 1. ACCEPT ONLY IF: The filing discloses a NEW business order, work order, purchase order, supply contract, EPC/O&M contract, Letter of Award (LoA), Letter of Intent (LoI), or L1 bidder selection WON/RECEIVED by the company (or its subsidiary/JV) from a client/customer/government body.
-2. SMALL CAP FLOOR (>= ₹500 CRORE ONLY): Strictly REJECT Micro Cap (< ₹500 Cr Market Cap) and SME/Emerge companies. Accept Large Cap (>= ₹20,000 Cr), Mid Cap (₹5,000-19,999 Cr), and Small Cap (₹500-4,999 Cr) ONLY.
-3. REJECT NON-BUSINESS "ORDERS": Strictly reject GST/Income Tax/Customs demand or assessment orders, Court/High Court/Supreme Court/NCLT/NCLAT/SAT/CCI/SEBI orders, penalties, fines, show cause notices, arbitration orders, or merger/demerger sanction orders.
-4. REJECT ALL OTHER CORPORATE NEWS: Strictly reject quarterly results, dividends, bonus, splits, buybacks, insider trades, promoter stake sales/pledges, board meetings, fund-raising, acquisitions, non-binding MoUs without contract award, order cancellations/terminations, or derivative contract circulars.
+2. CONCRETE DETAILS REQUIRED (ANTI-THIN-CONTENT RULE): REJECT if BOTH the Order Value AND the Awarding Client / Project Scope are missing or "Not Disclosed". At least a concrete Order Value (e.g., ₹25 Cr / USD 5 Mn) OR a clearly named Client + specific Project Scope MUST be present in the document!
+3. SMALL CAP FLOOR (>= ₹500 CRORE ONLY): Strictly REJECT Micro Cap (< ₹500 Cr Market Cap) and SME/Emerge companies. Accept Large Cap (>= ₹20,000 Cr), Mid Cap (₹5,000-19,999 Cr), and Small Cap (₹500-4,999 Cr) ONLY.
+4. REJECT NON-BUSINESS "ORDERS": Strictly reject GST/Income Tax/Customs demand or assessment orders, Court/High Court/Supreme Court/NCLT/NCLAT/SAT/CCI/SEBI orders, penalties, fines, show cause notices, arbitration orders, or merger/demerger sanction orders.
+5. REJECT ALL OTHER CORPORATE NEWS: Strictly reject quarterly results, dividends, bonus, splits, buybacks, insider trades, promoter stake sales/pledges, board meetings, fund-raising, acquisitions, non-binding MoUs without contract award, order cancellations/terminations, or derivative contract circulars.
 
 Return ONLY valid JSON:
 {{
   "is_order_win": true or false,
+  "has_concrete_details": true or false,
   "reject_reason": "Clear short reason if false, else empty",
   "company_name": "Official English Company Name",
   "short_company_name": "Clean short display name for thumbnail, max 20 chars",
   "cap_category": "Large Cap or Mid Cap or Small Cap or Micro Cap",
-  "order_value_short": "e.g. Rs 472 Cr or USD 25 Mn or Undisclosed"
+  "order_value_short": "Exact numeric value e.g. Rs 472 Cr or USD 25 Mn, or Undisclosed",
+  "client_name_short": "Client name if disclosed, else Undisclosed"
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.1, models=SCREEN_MODELS)
@@ -1177,22 +1276,22 @@ CRITICAL TABLE RULE:
   4. Scope of Work / Project Details
   5. Execution Timeline / Period
   6. Related-Party Transaction Disclosure
-- If any detail is genuinely not disclosed in the filing, put ONLY `-` (a single dash) in that cell. NEVER mention RSS, PDF, or automated feeds.
+- If any detail is genuinely not disclosed in the filing, put ONLY `-` (a single dash) in that cell. NEVER write "Not Disclosed in Initial Filing" or mention RSS/PDF/automated feeds.
 
 STRICT GOOGLE NEWS & FACTUAL ACCURACY RULES:
-1. ZERO FABRICATION: NEVER invent timestamps, share-price movements, or claims like "investors reacted positively". Report strictly verified facts from the filing and financial snapshot.
+1. ZERO FABRICATION & ZERO REPETITION: NEVER invent timestamps, share-price movements, or claims like "investors reacted positively". Mention the financial snapshot metrics (Market Cap, CMP, P/E, ROE, ROCE) AT MOST ONCE in a single concise paragraph — never repeat them.
 2. MANDATORY LENGTH (500 to 650 WORDS in `english_html`, EXCLUDING FAQs): Build rich, story-specific journalism tailored to {company_name} with:
    - Crisp 2-paragraph news lead (company name, exact ₹ value, client, project scope) + 2-column Order Details HTML Table
    - 2 or 3 UNIQUE, STORY-SPECIFIC `<h2>` headings written fresh for THIS exact company and contract (NEVER use generic template titles like "Project Scope, Client Background & Delivery Schedule" or "Company Profile, Sector Tailwinds & Public Financial Standing").
-   - Cover the specific deliverables/client role, {short_company_name}'s business segment & verified public financial numbers (Market Cap, CMP, 52W High/Low, P/E, ROE, ROCE if available), and practical execution checkpoints.
-   - DO NOT put FAQs inside `english_html` — put the 3 FAQs strictly in the `faqs_en` JSON array below so visible FAQs and FAQ Schema match 100%.
+   - Cover the specific deliverables/client role, {short_company_name}'s business segment & verified public financial numbers (ONCE only), and practical execution checkpoints.
+   - DO NOT put FAQs inside `english_html` — put the 3 FAQs strictly in `faqs_en` below so visible FAQs and FAQ Schema match 100%.
 3. NATURAL INDIAN ENGLISH GRAMMAR: Always write "a Rs 472 crore order" or "a ₹472 crore order" — NEVER "an Rs". Avoid AI clichés ("testament to", "paving the way", "game-changer", "delve into", "in conclusion").
 4. ZERO CLICKBAIT & ZERO BUY/SELL ADVICE. Paraphrase all filing text completely in fresh journalistic words.
 5. CLEAN HTML ONLY (`<h2>`, `<p>`, `<table>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, `<td>`, `<ul>`, `<li>`, `<strong>`). Zero markdown (`**` or `##`).
 
 Return ONLY valid JSON:
 {{
-  "seo_title_en": "Crisp factual Google News headline (50-76 chars) with company name, Wins/Bags/Secures, order value & the word Order/Contract/LoA",
+  "seo_title_en": "Crisp factual Google News headline (50-76 chars) with company name, Wins/Bags/Secures, exact order value & client/project",
   "meta_description": "Crisp 145-155 char English meta summary with company name, order value, client & scope",
   "company_name": "{company_name}",
   "short_company_name": "{short_company_name}",
@@ -1209,7 +1308,7 @@ Return ONLY valid JSON:
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.35, models=WRITE_MODELS)
-    return clean_grammar_typos(json.loads(raw))
+    return clean_grammar_typos(json.loads(raw), lang_hint="en")
 
 
 def step2_write_native_language(en_data, target_lang_name, lang_code, company_name, short_company_name):
@@ -1219,9 +1318,9 @@ def step2_write_native_language(en_data, target_lang_name, lang_code, company_na
         else "Mint Hindi / Economic Times Hindi (natural fluent Hindi used by Indian market readers today — never literal robotic translation)"
     )
     lang_specific = (
-        "Use natural, typo-free Gujarati financial terms (e.g., સંરક્ષણ મંત્રાલય, કામનો વ્યાપ, મેક્રોઇકોનોમિક, મૂડી ખર્ચની ફાળવણી, લાંબા ગાળાના સંબંધો). Never invent any time or investor reaction."
+        "Use natural, typo-free Gujarati financial terms (e.g., સંરક્ષણ મંત્રાલય, કામનો વ્યાપ, સત્તાવાર જાહેરાત, કરોડ, લાખ). Never leave stray English adjectives like 'formal' inside Gujarati sentences."
         if lang_code == "gu"
-        else "Use accurate, contemporary Hindi financial grammar and natural phrasing. NEVER invent any timestamp, time of day, or investor/stock-price reaction not present in the English report."
+        else "Use accurate, contemporary Hindi financial grammar and terms (use 'ऑर्डर' or 'कॉन्ट्रैक्ट', NEVER 'बाजार आदेश'; write 'करोड़' and 'लाख', not 'crore'). NEVER invent any timestamp or investor reaction not in the English report."
     )
     prompt = f"""
 You are a veteran native {target_lang_name} financial journalist writing in the crisp, human newspaper style of {style_ref}.
@@ -1231,10 +1330,10 @@ CRITICAL HUMAN & FACTUAL CONSISTENCY RULES:
 1. WRITE EVERY SENTENCE, EVERY UNIQUE `<h2>` HEADING, EVERY TABLE CELL/HEADER, AND EVERY FAQ QUESTION & ANSWER IN NATURAL {target_lang_name} SCRIPT.
 2. SOUND 100% HUMAN: Do NOT translate word-for-word from English. Write naturally like a senior {target_lang_name} business desk editor.
 3. {lang_specific}
-4. EXACT TABLE PARITY: Keep EVERY row and EVERY factual value from the English 2-column table (for example, if Related-Party Transaction says "None / Normal course of business", write the equivalent in {target_lang_name} — do NOT replace disclosed values with `-`). Use `-` ONLY where the English table has `-`.
+4. EXACT TABLE PARITY: Keep EVERY row and EVERY factual value from the English 2-column table. Use `-` ONLY where the English table has `-`.
 5. ZERO FABRICATION: Do NOT add any time of day, stock price move, or claim that investors reacted positively unless explicitly stated in the English report.
 6. PRESERVE ENGLISH DIGITS & COMPANY/ACRONYM NAMES ONLY:
-   - Keep ALL numbers in English digits (`0-9`, e.g., `₹767.54 Crore`).
+   - Keep ALL numbers in English digits (`0-9`, e.g., `₹767.54`).
    - Keep company names and standard acronyms in English (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `EPC`, `LoA`, `P/E`, `ROE`, `ROCE`).
 7. DO NOT put FAQs inside `{target_lang_name.lower()}_html` — put the 3 translated FAQs strictly in `faqs_{lang_code}`.
 8. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
@@ -1260,33 +1359,40 @@ Return ONLY valid JSON with these exact 4 keys:
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.3, models=WRITE_MODELS)
-    return clean_grammar_typos(enforce_english_digits(json.loads(raw)))
+    return clean_grammar_typos(enforce_english_digits(json.loads(raw)), lang_hint=lang_code)
 
 
 def step_expand_short_bundle(bundle, filing_context, company_name, short_company_name):
-    """જો શબ્દો 500 થી ઓછા હોય તો AI દ્વારા 100% યુનિક, કંપની-સ્પેસિફિક વિગતો ઉમેરે છે (Google News Safe)."""
+    """જો શબ્દો 500 થી ઓછા હોય તો પહેલેથી લખેલી વિગતો રિપીટ કર્યા વગર નવી ઓપરેશનલ/સેક્ટર વિગતો ઉમેરે છે."""
     cur_en_words = count_english_words(bundle.get("english_html", ""), bundle.get("faqs_en"))
     need_words = max(130, (MIN_ENGLISH_WORDS + 50) - cur_en_words)
-    print(f"   ✍️ Organically expanding unique company-specific context (+{need_words} words) for Google News depth...")
+    existing_en_plain = strip_html(bundle.get("english_html", ""))[:3000]
+    print(f"   ✍️ Organically expanding unique operational context (+{need_words} words, zero repetition)...")
 
     prompt = f"""
 You are a senior financial desk editor at Mint / Moneycontrol.
 The current English article + FAQs is {cur_en_words} words, which is below our 520+ word Google News depth standard.
 Write ONE fresh, 100% ORIGINAL, company-specific editorial section (~{need_words} to {need_words + 60} words in English, plus equivalent natural Gujarati and Hindi versions) to append cleanly to the article body.
 
-FOCUS EXCLUSIVELY ON THIS COMPANY ({company_name}) AND THIS SPECIFIC ORDER:
-- Explain what this specific industry/project type entails operationally for {short_company_name}.
-- Discuss the verified public financial standing from the context (Market Cap, 52W range, P/E, ROE/ROCE if present) neutrally without inventing any new figures, timestamps, or investor reactions.
-- Write a unique, story-specific `<h2>` heading tailored to {short_company_name} (never a generic template title).
+STRICT ANTI-REPETITION RULES:
+- READ THE EXISTING ARTICLE BELOW FIRST. DO NOT REPEAT ANY METRIC OR FACT ALREADY COVERED!
+- SPECIFICALLY: DO NOT mention Market Cap, CMP, 52-Week High/Low, P/E, ROE, or ROCE again (those are already covered in the article and financial snapshot table).
+- Instead, add genuinely NEW, non-repetitive context tailored to {company_name}'s exact sector and this contract:
+  1. Operational execution mechanics (supply-chain readiness, milestone billing, working-capital discipline, raw-material cost sensitivity for this type of project).
+  2. Industry policy/demand context relevant to {short_company_name}'s vertical without inventing any numbers, dates, or investor reactions.
+- Write a unique, story-specific `<h2>` heading tailored to {short_company_name}.
+- In Hindi, use 'ऑर्डर' or 'कॉन्ट्रैक्ट' (NEVER 'बाजार आदेश') and 'करोड़' (never 'crore'). In Gujarati, keep pure natural Gujarati (no stray English adjectives).
 - ZERO generic boilerplate, ZERO buy/sell tips, ZERO AI clichés, ZERO markdown.
-- Use clean HTML (`<h2>` + 2 crisp `<p>` paragraphs).
 
-FILING & COMPANY CONTEXT:
-{filing_context}
+ALREADY WRITTEN ARTICLE (DO NOT REPEAT THESE POINTS OR FINANCIAL RATIOS):
+{existing_en_plain}
+
+FILING CONTEXT:
+{filing_context[:2200]}
 
 Return ONLY valid JSON:
 {{
-  "append_en_html": "<h2>Unique Story-Specific Heading</h2><p>...</p><p>...</p>",
+  "append_en_html": "<h2>Unique Operational/Sector Heading</h2><p>...</p><p>...</p>",
   "append_gu_html": "<h2>કુદરતી ગુજરાતી હેડિંગ</h2><p>...</p><p>...</p>",
   "append_hi_html": "<h2>स्वाभाविक हिंदी हेडिंग</h2><p>...</p><p>...</p>"
 }}
@@ -1307,7 +1413,7 @@ Return ONLY valid JSON:
 def step3_editorial_audit_and_fix(bundle, filing_context, python_failures):
     failure_block = (
         "CRITICAL HARD ERRORS DETECTED BY AUTOMATED CODE GATE (MUST FIX ALL 100%):\n- " + "\n- ".join(python_failures)
-        if python_failures else "Automated Python Gate passed 100/100! Now do a ruthless Google News editorial audit for factual perfection, table parity across all 3 languages, zero fabricated timestamps/reactions, natural Gujarati/Hindi phrasing, and SEBI-neutrality."
+        if python_failures else "Automated Python Gate passed 100/100! Now do a ruthless Google News editorial audit for factual perfection, zero repeated paragraphs/metrics, table parity across all 3 languages, natural Gujarati/Hindi phrasing, and SEBI-neutrality."
     )
 
     prompt = f"""
@@ -1319,10 +1425,10 @@ Inspect this complete trilingual order-win article JSON against the Official Exc
 {failure_block}
 
 STRICT 100-POINT EDITORIAL AUDIT CHECKLIST:
-1. ZERO FABRICATION: Delete ANY invented timestamps (like unverified time of day) or unverified claims about stock price moves or "investors reacted positively". Stick 100% to verified filing facts and public snapshot numbers.
+1. ZERO FABRICATION & ZERO REPETITION: Delete ANY invented timestamps or unverified claims about stock price moves or "investors reacted positively". Ensure Market Cap / CMP / P/E / ROE / ROCE are mentioned AT MOST ONCE in the body text (remove duplicate paragraphs).
 2. MANDATORY 500+ WORD COVERAGE: Ensure `english_html` + `faqs_en` has AT LEAST 520 words (and Gujarati/Hindi are equally thorough).
-3. TABLE & FAQ PARITY ACROSS ALL 3 LANGUAGES: Ensure every row of the 2-column HTML table in Gujarati and Hindi matches the exact facts in the English table (never turn a disclosed value into `-`). Keep FAQs strictly in `faqs_en`, `faqs_gu`, `faqs_hi` (do NOT duplicate FAQs inside the main body HTML).
-4. UNIQUE STORY-SPECIFIC H2 HEADINGS & NATURAL LANGUAGE: Ensure H2 headings are unique to this company/order. Fix awkward Gujarati/Hindi translations and English grammar (never "an Rs").
+3. TABLE & FAQ PARITY ACROSS ALL 3 LANGUAGES: Ensure every row of the 2-column HTML table in Gujarati and Hindi matches the exact facts in the English table, and use clean `-` for undisclosed cells. Keep FAQs strictly in `faqs_en`, `faqs_gu`, `faqs_hi`.
+4. UNIQUE STORY-SPECIFIC H2 HEADINGS & NATURAL LANGUAGE: Ensure H2 headings are unique to this company/order. Fix awkward Gujarati/Hindi translations (never 'formal ઘોષણા', never 'बाजार आदेश', use 'करोड़' in Hindi) and English grammar (never 'an Rs').
 5. ZERO COPYRIGHT OVERLAP & CLEAN HTML: Paraphrase any long verbatim filing sentences cleanly. Zero markdown (`**` or `##`).
 6. STRICT HONEST SCORING: Give `"editor_score": 100` ONLY if every single check is 100% flawless after your fixes.
 
@@ -1335,7 +1441,7 @@ CURRENT ARTICLE BUNDLE:
     return clean_grammar_typos(enforce_english_digits(json.loads(raw)))
 
 
-def generate_and_verify_200_percent(source, title, summary, pdf_text, company_name, short_company_name, cap_category, screener_info):
+def generate_and_verify_200_percent(source, title, summary, doc_text, company_name, short_company_name, cap_category, screener_info):
     mcap_cr = screener_info.get("mcap_cr") if screener_info else None
     mcap_note = f"₹{mcap_cr:,.0f} Crore ({cap_category})" if mcap_cr else cap_category
     today_str = get_ist_now().strftime("%B %d, %Y")
@@ -1362,7 +1468,7 @@ Event Type: ORDER WIN / NEW CONTRACT DISCLOSURE
 Title: {title}
 Summary: {summary}
 Official Document Full Text:
-{pdf_text if pdf_text else summary}
+{doc_text if doc_text else summary}
 """
 
     print("   ✍️ Step 1/3: Writing organic English order-win report (500+ words + FAQs)...")
@@ -1381,9 +1487,9 @@ Official Document Full Text:
 
     bundle = {**en_data, **gu_data, **hi_data}
     bundle = clean_grammar_typos(enforce_english_digits(bundle))
-    source_blob = f"{summary}\n{pdf_text}"
+    source_blob = f"{summary}\n{doc_text}"
 
-    # જો શરૂઆતી ડ્રાફ્ટમાં જ 500 શબ્દો ખૂટતા હોય તો પહેલા ઓર્ગેનિક AI એક્સપાન્શન કરો
+    # જો શરૂઆતી ડ્રાફ્ટમાં જ 500 શબ્દો ખૂટતા હોય તો પહેલા ઓર્ગેનિક નોન-રિપીટેટિવ એક્સપાન્શન કરો
     if count_english_words(bundle.get("english_html", ""), bundle.get("faqs_en")) < MIN_ENGLISH_WORDS:
         bundle = step_expand_short_bundle(bundle, filing_context, company_name, short_company_name)
         time.sleep(1.5)
@@ -1552,7 +1658,6 @@ def build_article_html(data, source_name, cap_category, screener_info, official_
         }
     }, ensure_ascii=False)
 
-    # FIX: FAQPage JSON-LD સીધો faqs_en માંથી જ બને છે, એટલે Schema અને પેજ પરના FAQs 100% એકસરખા રહેશે
     faqs_en = data.get("faqs_en") or data.get("faqs_schema") or []
     faqs_gu = data.get("faqs_gu") or []
     faqs_hi = data.get("faqs_hi") or []
@@ -1774,27 +1879,33 @@ def main():
                     save_history(history)
                     continue
 
-            pdf_text = extract_pdf_text(link)
-            print(f"   📄 Extracted {len(pdf_text)} chars from official PDF/ZIP.")
+            doc_text = extract_filing_document_text(link)
+            print(f"   📄 Extracted {len(doc_text)} chars from official PDF/ZIP/XML.")
 
-            if len(pdf_text) < 120:
-                if len(summary) >= 120:
-                    print("   ℹ️ PDF empty; proceeding with official exchange announcement summary.")
-                    pdf_text = summary
-                else:
-                    print("   ⏭️ Skipped ORDER filing because neither PDF nor announcement summary had sufficient order details.")
-                    continue
+            # FIX: જો PDF/XML ખાલી હોય તો માત્ર સબ-પેરા 4 વાળા ખાલી સારાંશ પર થિન પોસ્ટ ન બનાવો
+            if len(doc_text) < 120:
+                print("   ⏭️ Skipped ORDER filing because official PDF/XML document could not be extracted (avoiding thin content).")
+                continue
 
-            if PDF_NON_BUSINESS_ORDER_PATTERN.search(pdf_text[:3000]):
-                print("   ⏭️ Skipped non-business legal/GST/Tax/NCLT/penalty order detected in PDF.")
+            if PDF_NON_BUSINESS_ORDER_PATTERN.search(doc_text[:3000]):
+                print("   ⏭️ Skipped non-business legal/GST/Tax/NCLT/penalty order detected in filing.")
                 history_keys.add(uid)
                 history["keys"].append(uid)
                 save_history(history)
                 continue
 
-            screen = pre_screen_order_filing(source, title, summary, pdf_text, screener_info)
-            if not screen.get("is_order_win"):
-                print(f"   ⏭️ Skipped by Order-Only Gate: {screen.get('reject_reason', 'Not a genuine business order win')}")
+            screen = pre_screen_order_filing(source, title, summary, doc_text, screener_info)
+            if not screen.get("is_order_win") or not screen.get("has_concrete_details", True):
+                print(f"   ⏭️ Skipped by Order-Only / Anti-Thin Gate: {screen.get('reject_reason', 'Missing concrete order value & client details')}")
+                history_keys.add(uid)
+                history["keys"].append(uid)
+                save_history(history)
+                continue
+
+            order_val_short = str(screen.get("order_value_short") or "Undisclosed").strip()
+            client_short = str(screen.get("client_name_short") or "Undisclosed").strip()
+            if order_val_short.lower() in ("undisclosed", "n/a", "-", "") and client_short.lower() in ("undisclosed", "n/a", "-", ""):
+                print("   ⏭️ Skipped thin filing: both Order Value and Client Name are undisclosed.")
                 history_keys.add(uid)
                 history["keys"].append(uid)
                 save_history(history)
@@ -1806,6 +1917,14 @@ def main():
 
             if cap_category.lower() not in ("large cap", "mid cap", "small cap"):
                 print(f"   ⏭️ Skipped ineligible category ({cap_category} — only Large/Mid/Small Cap allowed).")
+                history_keys.add(uid)
+                history["keys"].append(uid)
+                save_history(history)
+                continue
+
+            # FIX: જો ગઈકાલે PDF માં પબ્લિશ થયેલા એ જ ઓર્ડરનું આજે ફરી XBRL XML ફાઈલિંગ આવ્યું હોય તો રોકો
+            if is_same_order_posted_recently([company_name, short_company_name, raw_company], order_val_short, recent_posts, hours_back=48):
+                print(f"   ⏭️ Skipped duplicate XBRL/follow-up filing for already published order ({company_name} | {order_val_short}).")
                 history_keys.add(uid)
                 history["keys"].append(uid)
                 save_history(history)
@@ -1827,7 +1946,7 @@ def main():
                 continue
 
             article_data = generate_and_verify_200_percent(
-                source, title, summary, pdf_text,
+                source, title, summary, doc_text,
                 company_name, short_company_name, cap_category,
                 screener_info
             )
