@@ -300,6 +300,17 @@ def enforce_english_digits(obj):
     return obj
 
 
+def clean_meta_description(text, max_len=152):
+    """Meta description ને શબ્દ અધવચ્ચે કાપ્યા વગર (word boundary પર) વ્યવસ્થિત ટ્રિમ કરે છે."""
+    s = " ".join(str(text or "").split()).strip()
+    if len(s) <= max_len:
+        return s
+    cut = s[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
+    if cut and cut[-1] not in ".!?":
+        cut += "."
+    return cut
+
+
 def clean_grammar_typos(obj, lang_hint=""):
     """અંગ્રેજી, ગુજરાતી અને હિન્દીમાં સામાન્ય AI ગ્રામર, ટાઈપો અને ભાષાંતરની ભૂલો ઓટો-સુધારે છે."""
     if isinstance(obj, str):
@@ -385,6 +396,21 @@ def extract_company_prefix_from_title(title):
     part = re.split(r"\s[-–—:|]\s", title, maxsplit=1)[0].strip()
     part = re.sub(r"\(.*?\)", "", part).strip()
     return part[:60]
+
+
+def extract_scrip_code_from_text(text, link=""):
+    """ફાઈલિંગ ટેક્સ્ટ અથવા લિંકમાંથી 6-અંકનો BSE Scrip Code (દા.ત. 544335) શોધે છે."""
+    m_url = re.search(r"Scripcode=(\d{6})\b", str(link or ""), flags=re.I)
+    if m_url:
+        return m_url.group(1)
+    m_txt = re.search(
+        r"(?:bse\s*)?(?:scrip|security|stock)\s*(?:code|id|no\.?)?\s*[:\-–]?\s*(\d{6})\b",
+        str(text or "")[:3500],
+        flags=re.I,
+    )
+    if m_txt:
+        return m_txt.group(1)
+    return ""
 
 
 def normalize_company_day_key(company_text, event_type="ORDER"):
@@ -753,7 +779,7 @@ def fetch_official_url_bytes(url, referer=None):
 
 
 def fetch_bse_api_fallback_entries():
-    """BSE ઓફિશિયલ API પરથી પેજ 1-3 ના આજના ફાઈલિંગ્સ લાવે છે (PDF અને CorpXbrlGen.aspx બંને)."""
+    """BSE ઓફિશિયલ API પરથી પેજ 1-3 ના આજના ફાઈલિંગ્સ લાવે છે (PDF અને CorpXbrlGen.aspx બંને + SCRIP_CD)."""
     entries = []
     seen_links = set()
     today_ymd = get_ist_now().strftime("%Y%m%d")
@@ -801,6 +827,7 @@ def fetch_bse_api_fallback_entries():
                     "link": doc_url,
                     "summary": str(item.get("MORE") or subj).strip(),
                     "published": dt_str or get_ist_now().isoformat(),
+                    "scrip_code": scrip_cd,
                 })
         except Exception as e:
             print(f"   ℹ️ BSE API warning (page {page_no}): {e}")
@@ -816,6 +843,14 @@ def fetch_official_feed(feed_info):
     collected = []
     seen_links = set()
 
+    # BSE API માં SCRIP_CD મળે છે, તેથી BSE માટે API પહેલાં લોડ કરીએ
+    if "BSE" in name:
+        for e in fetch_bse_api_fallback_entries():
+            lnk = str(e.get("link", "")).strip()
+            if lnk and lnk not in seen_links:
+                seen_links.add(lnk)
+                collected.append(e)
+
     for url in feed_info["urls"]:
         content, _ = fetch_official_url_bytes(url)
         if content:
@@ -826,19 +861,12 @@ def fetch_official_feed(feed_info):
                     seen_links.add(lnk)
                     collected.append(e)
 
-    if "BSE" in name:
-        for e in fetch_bse_api_fallback_entries():
-            lnk = str(e.get("link", "")).strip()
-            if lnk and lnk not in seen_links:
-                seen_links.add(lnk)
-                collected.append(e)
-
     if not collected:
         print(f"ℹ️ {name} સત્તાવાર ફીડ હાલ ખાલી/અનુપલબ્ધ છે — સ્કિપ કર્યું.")
     return collected
 
 
-# ================= SCREENER FUNDAMENTAL & DEBT-FREE SNAPSHOT (SMALL CAP >= ₹500 CR) =================
+# ================= SCREENER FUNDAMENTAL & DEBT-FREE SNAPSHOT (ACCURATE MATCHING + SAFE PARSING) =================
 def classify_market_cap(mcap_cr):
     if mcap_cr is None:
         return "UNKNOWN"
@@ -851,18 +879,96 @@ def classify_market_cap(mcap_cr):
     return "Micro Cap"
 
 
-def _extract_screener_num(html_text, label_regex):
-    m = re.search(
-        label_regex + r".*?<span\s+class=[\"']number[\"'][^>]*>\s*([-0-9,\.]+)\s*</span>",
-        html_text,
-        flags=re.I | re.S,
-    )
-    if not m:
-        return None
-    try:
-        return float(m.group(1).replace(",", ""))
-    except Exception:
-        return None
+def _parse_screener_top_ratios(html_text):
+    """
+    માત્ર Screener ના <ul id="top-ratios"> ના દરેક <li> માંથી જ રેશિયો વાંચે છે.
+    આનાથી <head> કે બીજા સેક્શનના નંબર (જેમ કે Market Cap) ક્યારેય ROE માં ભળી શકશે નહીં.
+    """
+    ratios = {}
+    ul_match = re.search(r'<ul[^>]*id=["\']top-ratios["\'][^>]*>(.*?)</ul>', html_text, flags=re.I | re.S)
+    if not ul_match:
+        return ratios
+
+    for li in re.findall(r"<li\b[^>]*>(.*?)</li>", ul_match.group(1), flags=re.I | re.S):
+        name_m = re.search(
+            r'<span[^>]*class=["\'][^"\']*\bname\b[^"\']*["\'][^>]*>(.*?)</span>',
+            li,
+            flags=re.I | re.S,
+        )
+        if not name_m:
+            continue
+        label = " ".join(strip_html(name_m.group(1)).lower().split())
+        nums = re.findall(
+            r'<span[^>]*class=["\'][^"\']*\bnumber\b[^"\']*["\'][^>]*>\s*([-0-9,\.]+)\s*</span>',
+            li,
+            flags=re.I | re.S,
+        )
+        parsed_nums = []
+        for n in nums:
+            try:
+                parsed_nums.append(float(n.replace(",", "")))
+            except Exception:
+                pass
+        if parsed_nums:
+            ratios[label] = parsed_nums
+    return ratios
+
+
+def _company_names_match(query_name, candidate_name):
+    """Screener સર્ચ રિઝલ્ટ ખરેખર એ જ કંપનીનું છે કે નહીં તેની સખત ચકાસણી (દા.ત. BR Goyal vs Britannia બ્લોક કરશે)."""
+    legal_stop = {
+        "limited", "ltd", "private", "pvt", "the", "of", "and",
+        "co", "company", "corp", "corporation", "india", "ind",
+    }
+
+    def merge_initials(s):
+        raw = re.sub(r"[^a-z0-9\s]", " ", str(s or "").lower())
+        toks = [w for w in raw.split() if w not in legal_stop]
+        merged, buf = [], ""
+        for t in toks:
+            if len(t) == 1:
+                buf += t
+            else:
+                if buf:
+                    merged.append(buf)
+                    buf = ""
+                merged.append(t)
+        if buf:
+            merged.append(buf)
+        return merged
+
+    qm = merge_initials(query_name)
+    cm = merge_initials(candidate_name)
+    if not qm or not cm:
+        return False
+
+    q_strong = [w for w in qm if len(w) >= 3]
+    c_strong = [w for w in cm if len(w) >= 3]
+
+    if q_strong and c_strong:
+        matched = 0
+        for qw in q_strong:
+            if any(
+                qw == cw or (min(len(qw), len(cw)) >= 4 and (cw.startswith(qw) or qw.startswith(cw)))
+                for cw in c_strong
+            ):
+                matched += 1
+        if matched == 0:
+            return False
+        if len(q_strong) == 1:
+            return matched == 1
+        # 2 કે વધુ મુખ્ય શબ્દો હોય ત્યારે કમ સે કમ 60% મેચ જરૂરી (Tata Power vs Tata Steel અલગ રાખવા)
+        if (matched / len(q_strong)) >= 0.6:
+            return True
+
+    q_compact = "".join(qm)
+    c_compact = "".join(cm)
+    if len(q_compact) >= 4 and len(c_compact) >= 4:
+        if q_compact == c_compact:
+            return True
+        if difflib.SequenceMatcher(None, q_compact, c_compact).ratio() >= 0.80:
+            return True
+    return False
 
 
 def _extract_balance_sheet_latest_val(html_text, row_label_regex):
@@ -881,55 +987,110 @@ def _extract_balance_sheet_latest_val(html_text, row_label_regex):
     return nums[-1] if nums else None
 
 
-def get_market_cap_info(company_query):
-    clean_q = re.sub(r"\b(limited|ltd|india|private|pvt)\b", "", company_query, flags=re.I)
+def get_market_cap_info(company_query, scrip_code=""):
+    clean_q = re.sub(r"\b(limited|ltd|india|private|pvt)\b", "", str(company_query or ""), flags=re.I)
     clean_q = " ".join(re.sub(r"[^A-Za-z0-9\s&]", " ", clean_q).split()).strip()
-    if len(clean_q) < 2:
-        return {
-            "found": False, "mcap_cr": None, "cmp": None, "pe": None,
-            "roe": None, "roce": None, "debt_to_equity": None, "is_debt_free": False,
-            "high_52w": None, "low_52w": None, "category": "UNKNOWN", "screener_name": "",
-        }
+    scrip_code = re.sub(r"\D", "", str(scrip_code or "")).strip()
 
-    cache_key = clean_q.lower()
-    if cache_key in MARKET_CAP_CACHE:
-        return MARKET_CAP_CACHE[cache_key]
-
-    result = {
+    empty_result = {
         "found": False, "mcap_cr": None, "cmp": None, "pe": None,
         "roe": None, "roce": None, "debt_to_equity": None, "is_debt_free": False,
         "high_52w": None, "low_52w": None, "category": "UNKNOWN", "screener_name": "",
     }
-    try:
-        search_queries = [clean_q]
-        words = clean_q.split()
-        if len(words) > 2:
-            search_queries.append(" ".join(words[:2]))
+    if len(clean_q) < 2 and len(scrip_code) != 6:
+        return dict(empty_result)
 
-        comp_item = None
-        for sq in search_queries:
-            s_url = f"https://www.screener.in/api/company/search/?q={urllib.parse.quote(sq)}"
+    cache_key = f"{scrip_code}|{clean_q.lower()}"
+    if cache_key in MARKET_CAP_CACHE:
+        return MARKET_CAP_CACHE[cache_key]
+
+    result = dict(empty_result)
+    try:
+        comp_url_path = ""
+        comp_display_name = clean_q
+
+        # 1. પહેલાં 6-અંકના BSE Scrip Code થી સીધું જ સચોટ મેચ શોધો
+        if len(scrip_code) == 6:
+            s_url = f"https://www.screener.in/api/company/search/?q={scrip_code}"
             r = requests.get(s_url, headers=HEADERS, timeout=10)
             if r.status_code == 200:
                 arr = r.json()
-                if isinstance(arr, list) and arr:
-                    comp_item = arr[0]
+                if isinstance(arr, list) and arr and arr[0].get("url"):
+                    comp_url_path = arr[0]["url"]
+                    comp_display_name = arr[0].get("name", clean_q)
+            if not comp_url_path:
+                comp_url_path = f"/company/{scrip_code}/"
+
+        # 2. Scrip Code ન હોય તો જ નામથી સર્ચ કરો (અને કડક _company_names_match વેરિફિકેશન કરો)
+        if not comp_url_path and len(clean_q) >= 3:
+            search_queries = []
+            # દા.ત. "B.R.Goyal Infrastructure" -> "B R Goyal Infrastructure", "BR Goyal Infrastructure", "Goyal Infrastructure"
+            joined_initials = re.sub(r"\b([A-Za-z])\s+([A-Za-z])\b", r"\1\2", clean_q)
+            for cand_q in [clean_q, joined_initials]:
+                cand_q = " ".join(cand_q.split()).strip()
+                if cand_q and cand_q not in search_queries:
+                    search_queries.append(cand_q)
+
+            # માત્ર લાંબા અને અર્થપૂર્ણ શબ્દો હોય તો જ ટૂંકી ક્વેરી ઉમેરો (ક્યારેય "B R" જેવી ક્વેરી નહીં)
+            meaningful_words = [w for w in clean_q.split() if len(w) >= 3]
+            if len(meaningful_words) >= 2:
+                short_q = " ".join(meaningful_words[:2])
+                if len(short_q) >= 6 and short_q not in search_queries:
+                    search_queries.append(short_q)
+
+            for sq in search_queries:
+                s_url = f"https://www.screener.in/api/company/search/?q={urllib.parse.quote(sq)}"
+                r = requests.get(s_url, headers=HEADERS, timeout=10)
+                if r.status_code == 200:
+                    arr = r.json()
+                    if isinstance(arr, list):
+                        for item in arr[:6]:
+                            if item.get("url") and _company_names_match(company_query, item.get("name", "")):
+                                comp_url_path = item["url"]
+                                comp_display_name = item.get("name", clean_q)
+                                break
+                if comp_url_path:
                     break
 
-        if comp_item and comp_item.get("url"):
-            page_url = f"https://www.screener.in{comp_item['url']}"
+        if comp_url_path:
+            page_url = comp_url_path if comp_url_path.startswith("http") else f"https://www.screener.in{comp_url_path}"
             pr = requests.get(page_url, headers=HEADERS, timeout=12)
             if pr.status_code == 200:
                 txt = pr.text
-                mcap_val = _extract_screener_num(txt, r"Market\s*Cap")
-                if mcap_val is not None:
-                    hl_match = re.search(
-                        r"High\s*/\s*Low.*?<span\s+class=[\"']number[\"'][^>]*>\s*([0-9,\.]+)\s*</span>\s*/\s*<span\s+class=[\"']number[\"'][^>]*>\s*([0-9,\.]+)\s*</span>",
-                        txt,
-                        flags=re.I | re.S,
-                    )
 
-                    debt_eq = _extract_screener_num(txt, r"Debt\s+to\s+equity")
+                # જો સીધો /company/<scrip_code>/ URL ખોલ્યો હોય તો H1 માંથી કંપનીનું સાચું નામ લો
+                h1_m = re.search(r"<h1[^>]*>(.*?)</h1>", txt, flags=re.I | re.S)
+                if h1_m:
+                    h1_name = strip_html(h1_m.group(1)).strip()
+                    if h1_name:
+                        comp_display_name = h1_name
+
+                # ડબલ-ચેક: પેજ પરની કંપનીનું નામ ખરેખર આપણી કંપની સાથે મેચ થાય છે કે નહીં
+                if len(scrip_code) != 6 and not _company_names_match(company_query, comp_display_name):
+                    print(f"   ⚠️ Rejected mismatched Screener page '{comp_display_name}' for '{company_query}'")
+                    MARKET_CAP_CACHE[cache_key] = result
+                    return result
+
+                ratios = _parse_screener_top_ratios(txt)
+                mcap_list = ratios.get("market cap")
+                mcap_val = mcap_list[0] if mcap_list else None
+
+                if mcap_val is not None and mcap_val > 0:
+                    cmp_val = (ratios.get("current price") or [None])[0]
+                    hl_list = ratios.get("high / low") or []
+                    high_52w = hl_list[0] if len(hl_list) >= 2 else None
+                    low_52w = hl_list[1] if len(hl_list) >= 2 else None
+                    pe_val = (ratios.get("stock p/e") or [None])[0]
+                    roe_val = (ratios.get("roe") or [None])[0]
+                    roce_val = (ratios.get("roce") or [None])[0]
+                    debt_eq = (ratios.get("debt to equity") or [None])[0]
+
+                    # એક્સ્ટ્રા સેફ્ટી ગાર્ડ: ROE કે ROCE ક્યારેય Market Cap જેવા અવાસ્તવિક આંકડા ન હોઈ શકે
+                    if roe_val is not None and (roe_val == mcap_val or abs(roe_val) > 500):
+                        roe_val = None
+                    if roce_val is not None and (roce_val == mcap_val or abs(roce_val) > 500):
+                        roce_val = None
+
                     borrowings = _extract_balance_sheet_latest_val(txt, r"Borrowings")
                     eq_cap = _extract_balance_sheet_latest_val(txt, r"Equity\s+Capital|Share\s+Capital")
                     reserves = _extract_balance_sheet_latest_val(txt, r"Reserves")
@@ -948,16 +1109,16 @@ def get_market_cap_info(company_query):
                     result = {
                         "found": True,
                         "mcap_cr": mcap_val,
-                        "cmp": _extract_screener_num(txt, r"Current\s*Price"),
-                        "pe": _extract_screener_num(txt, r"Stock\s*P/E"),
-                        "roe": _extract_screener_num(txt, r"\bROE\b"),
-                        "roce": _extract_screener_num(txt, r"\bROCE\b"),
+                        "cmp": cmp_val,
+                        "pe": pe_val,
+                        "roe": roe_val,
+                        "roce": roce_val,
                         "debt_to_equity": debt_eq,
                         "is_debt_free": is_df,
-                        "high_52w": float(hl_match.group(1).replace(",", "")) if hl_match else None,
-                        "low_52w": float(hl_match.group(2).replace(",", "")) if hl_match else None,
+                        "high_52w": high_52w,
+                        "low_52w": low_52w,
                         "category": classify_market_cap(mcap_val),
-                        "screener_name": comp_item.get("name", clean_q),
+                        "screener_name": comp_display_name,
                     }
     except Exception as e:
         print(f"⚠️ Screener lookup skipped for '{clean_q}': {e}")
@@ -1033,7 +1194,7 @@ def ocr_scanned_pdf_with_gemini(pdf_bytes):
                 model=ACTIVE_MODEL,
                 contents=[
                     types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
-                    "Extract all exact text, order/contract values (INR/USD/EUR/SAR), client/awarding entity names, domestic/international nature, scope of work, execution timelines, related-party disclosure, and dates from this official exchange filing PDF cleanly in plain text."
+                    "Extract all exact text, BSE scrip code, NSE symbol, order/contract values (INR/USD/EUR/SAR), client/awarding entity names, domestic/international nature, scope of work, execution timelines, related-party disclosure, and dates from this official exchange filing PDF cleanly in plain text."
                 ],
                 config=types.GenerateContentConfig(temperature=0.1),
             )
@@ -1217,6 +1378,10 @@ def run_hard_python_gate(bundle, source_text):
     faqs_gu = bundle.get("faqs_gu") or []
     faqs_hi = bundle.get("faqs_hi") or []
 
+    # Meta description word-boundary safety
+    if bundle.get("meta_description"):
+        bundle["meta_description"] = clean_meta_description(bundle["meta_description"], max_len=152)
+
     # ગુજરાતી તપાસ
     gu_imp_c, gu_imp_r = script_stats(bundle.get("impact_gu", ""), r"\u0A80-\u0AFF")
     if gu_imp_c < 18 or gu_imp_r < 0.30:
@@ -1299,7 +1464,7 @@ def run_hard_python_gate(bundle, source_text):
         if "<table" not in val.lower():
             failures.append(f"{field} is missing the structured HTML <table> of verified order details.")
 
-    # FIX: ફાઇનાન્શિયલ સ્નેપશોટ રિપીટેશન ચેક (પેરેગ્રાફ વાઈઝ, જેથી 'Return on Equity (ROE)' ને 2 વાર ન ગણે)
+    # ફાઇનાન્શિયલ સ્નેપશોટ રિપીટેશન ચેક
     en_plain_low = strip_html(en_html).lower()
     en_paras = [strip_html(p).lower() for p in re.findall(r"<p[^>]*>(.*?)</p>", en_html, flags=re.I | re.S)]
     fin_metric_paras = sum(
@@ -1307,9 +1472,9 @@ def run_hard_python_gate(bundle, source_text):
         if re.search(r"\b(return on equity|roe)\b", p) and re.search(r"\b(return on capital employed|roce|p/e|price-to-earnings)\b", p)
     )
     if fin_metric_paras >= 2:
-        failures.append("english_html repeats financial snapshot metrics (ROE/ROCE/P/E) in multiple paragraphs. Mention financial snapshot in ONE paragraph only.")
+        failures.append("english_html repeats financial snapshot metrics (ROE/ROCE/P/E) in multiple paragraphs. Mention financial context concisely at most once.")
 
-    # SEBI & AI-Cliché તપાસ (આર્ટિકલ, FAQs અને Outlook Triggers/Risks બધામાં)
+    # SEBI & AI-Cliché તપાસ
     combined_low = " ".join([
         en_plain_low, strip_html(gu_html).lower(), strip_html(hi_html).lower(),
         flatten_faqs_text(faqs_en).lower(), flatten_faqs_text(faqs_gu).lower(), flatten_faqs_text(faqs_hi).lower(),
@@ -1549,12 +1714,12 @@ CRITICAL TABLE RULE:
 - If any detail is genuinely not disclosed in the filing, put ONLY `-` (a single dash) in that cell. NEVER write "Not Disclosed in Initial Filing" or mention RSS/PDF/automated feeds.
 
 STRICT GOOGLE NEWS & SEBI-SAFE RULES:
-1. ZERO FABRICATION & ZERO REPETITION: NEVER invent timestamps, share-price movements, or claims like "investors reacted positively". Mention the financial snapshot metrics (Market Cap, CMP, P/E, ROE, ROCE) AT MOST ONCE in a single concise paragraph — never repeat them.
+1. ZERO FABRICATION & ZERO REPETITION: NEVER invent timestamps, share-price movements, or claims like "investors reacted positively". Since a dedicated Company Financial Snapshot table is displayed separately on the page, DO NOT robotically recite all ratios (CMP, 52W High/Low, P/E, ROE, ROCE, Debt/Equity) in prose — briefly note the company's market-cap standing and balance-sheet context naturally in 1-2 sentences at most.
 2. STRICT SEBI COMPLIANCE: NEVER give price targets, stock-price predictions ("stock will rally/surge"), multibagger claims, or Buy/Sell/Hold advice.
 3. MANDATORY LENGTH (500 to 650 WORDS in `english_html`, EXCLUDING FAQs): Build rich, story-specific journalism tailored to {company_name} with:
    - Crisp 2-paragraph news lead (company name, exact ₹ value, client, project scope) + 2-column Order Details HTML Table
    - 2 or 3 UNIQUE, STORY-SPECIFIC `<h2>` headings written fresh for THIS exact company and contract (NEVER use generic template titles like "Project Scope, Client Background & Delivery Schedule" or "Company Profile, Sector Tailwinds & Public Financial Standing").
-   - Cover the specific deliverables/client role, {short_company_name}'s business segment & verified public financial numbers (ONCE only), and practical execution checkpoints.
+   - Cover the specific deliverables/client role, {short_company_name}'s business segment & operational context, and practical execution checkpoints.
    - DO NOT put FAQs inside `english_html` — put the 3 FAQs strictly in `faqs_en` below so visible FAQs and FAQ Schema match 100%.
 4. SEBI-SAFE BUSINESS OUTLOOK (TRIGGERS vs. RISKS): Output 2 crisp factual `outlook_triggers_en` (operational/revenue visibility positives of this contract) and 2 crisp factual `outlook_risks_en` (execution timeline, raw-material cost, or working-capital/receivable checkpoints). Keep both strictly educational and neutral.
 5. NATURAL INDIAN ENGLISH GRAMMAR: Always write "a Rs 472 crore order" or "a ₹472 crore order" — NEVER "an Rs". Avoid AI clichés ("testament to", "paving the way", "game-changer", "delve into", "in conclusion").
@@ -1564,7 +1729,7 @@ STRICT GOOGLE NEWS & SEBI-SAFE RULES:
 Return ONLY valid JSON:
 {{
   "seo_title_en": "Crisp factual Google News headline (50-76 chars) with company name, Wins/Bags/Secures, exact order value & client/project",
-  "meta_description": "Crisp 145-155 char English meta summary with company name, order value, client & scope",
+  "meta_description": "Complete 130-148 char English sentence summarizing company name, order value, client & scope (NEVER cut off mid-word)",
   "company_name": "{company_name}",
   "short_company_name": "{short_company_name}",
   "order_value_cr": 0.0,
@@ -1658,7 +1823,7 @@ Write ONE fresh, 100% ORIGINAL, company-specific editorial section (~{need_words
 
 STRICT ANTI-REPETITION & SEBI-SAFE RULES:
 - READ THE EXISTING ARTICLE BELOW FIRST. DO NOT REPEAT ANY METRIC OR FACT ALREADY COVERED!
-- SPECIFICALLY: DO NOT mention Market Cap, CMP, 52-Week High/Low, P/E, ROE, or ROCE again (those are already covered in the article and financial snapshot table).
+- SPECIFICALLY: DO NOT mention Market Cap, CMP, 52-Week High/Low, P/E, ROE, or ROCE again (those are already covered in the financial snapshot table).
 - Instead, add genuinely NEW, non-repetitive context tailored to {company_name}'s exact sector and this contract:
   1. Operational execution mechanics (supply-chain readiness, milestone billing, working-capital discipline, raw-material cost sensitivity for this type of project).
   2. Industry policy/demand context relevant to {short_company_name}'s vertical without inventing any numbers, dates, price targets, or investor reactions.
@@ -1709,12 +1874,13 @@ Inspect this complete trilingual order-win article JSON against the Official Exc
 STRICT 100-POINT EDITORIAL AUDIT CHECKLIST:
 1. DOUBLE-CHECK NUMERIC & TRACKER FIELDS: Verify `order_value_cr` (numeric float in INR Crore, 0 if undisclosed), `client_name`, `execution_timeline`, and `order_nature` (`Domestic` or `International`) match the official filing 100% accurately.
 2. STRICT SEBI COMPLIANCE: Remove any price targets, buy/sell advice, or speculative stock-price predictions across articles, FAQs, and `outlook_triggers_*` / `outlook_risks_*`.
-3. ZERO FABRICATION & ZERO REPETITION: Delete ANY invented timestamps or unverified claims about stock price moves or "investors reacted positively". Ensure Market Cap / CMP / P/E / ROE / ROCE are mentioned AT MOST ONCE in the body text (remove duplicate paragraphs).
+3. ZERO FABRICATION & ZERO REPETITION: Delete ANY invented timestamps or unverified claims about stock price moves or "investors reacted positively". Ensure financial snapshot metrics are NOT repeated across multiple paragraphs.
 4. MANDATORY 500+ WORD COVERAGE: Ensure `english_html` + `faqs_en` has AT LEAST 520 words (and Gujarati/Hindi are equally thorough).
 5. TABLE & FAQ PARITY ACROSS ALL 3 LANGUAGES: Ensure every row of the 2-column HTML table in Gujarati and Hindi matches the exact facts in the English table, and use clean `-` for undisclosed cells. Keep FAQs strictly in `faqs_en`, `faqs_gu`, `faqs_hi`.
 6. UNIQUE STORY-SPECIFIC H2 HEADINGS & NATURAL LANGUAGE: Ensure H2 headings are unique to this company/order. Fix awkward Gujarati/Hindi translations (never 'formal ઘોષણા', never 'बाजार आदेश', use 'करोड़' in Hindi) and English grammar (never 'an Rs').
-7. ZERO COPYRIGHT OVERLAP & CLEAN HTML: Paraphrase any long verbatim filing sentences cleanly. Zero markdown (`**` or `##`).
-8. STRICT HONEST SCORING: Give `"editor_score": 100` ONLY if every single check is 100% flawless after your fixes.
+7. CLEAN META DESCRIPTION: Keep `meta_description` a complete, natural sentence of 130-148 characters (never cut off mid-word).
+8. ZERO COPYRIGHT OVERLAP & CLEAN HTML: Paraphrase any long verbatim filing sentences cleanly. Zero markdown (`**` or `##`).
+9. STRICT HONEST SCORING: Give `"editor_score": 100` ONLY if every single check is 100% flawless after your fixes.
 
 Return ONLY valid JSON containing ALL keys of the input bundle (`seo_title_en`, `meta_description`, `company_name`, `short_company_name`, `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, `thumb_headline`, `tags`, `impact_en`, `quick_story_en`, `outlook_triggers_en`, `outlook_risks_en`, `english_html`, `faqs_en`, `impact_gu`, `quick_story_gu`, `outlook_triggers_gu`, `outlook_risks_gu`, `gujarati_html`, `faqs_gu`, `impact_hi`, `quick_story_hi`, `outlook_triggers_hi`, `outlook_risks_hi`, `hindi_html`, `faqs_hi`) PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
 
@@ -1987,25 +2153,40 @@ def render_faq_section_html(faqs_list, heading, lang_code, accent_color):
     """
 
 
-def render_screener_snapshot(screener_info):
+def render_screener_snapshot(screener_info, lang_code="en"):
+    """ત્રણેય ભાષા (EN, GU, HI) માટે લોકલાઈઝ્ડ ફાઇનાન્શિયલ સ્નેપશોટ ટેબલ રેન્ડર કરે છે."""
     if not screener_info or not screener_info.get("found"):
         return ""
+
+    if lang_code == "gu":
+        title_txt = "કંપનીનો મુખ્ય નાણાકીય સ્નેપશોટ (પબ્લિક ડેટા સંદર્ભ)"
+        th_metric, th_val = "નાણાકીય પેરામીટર", "તાજેતરનો આંકડો"
+        lbls = ("માર્કેટ કેપ", "વર્તમાન ભાવ (CMP)", "52-સપ્તાહ હાઈ / લો", "સ્ટોક P/E", "ROE", "ROCE", "ડેબ્ટ-ટુ-ઇક્વિટી", " (ડેબ્ટ-ફ્રી)", "કરોડ")
+    elif lang_code == "hi":
+        title_txt = "कंपनी का मुख्य फाइनेंशियल स्नैपशॉट (पब्लिक डेटा संदर्भ)"
+        th_metric, th_val = "फाइनेंशियल पैरामीटर", "ताज़ा आंकड़ा"
+        lbls = ("मार्केट कैप", "वर्तमान भाव (CMP)", "52-सप्ताह हाई / लो", "स्टॉक P/E", "ROE", "ROCE", "डेट-टू-इक्विटी", " (डेट-फ्री)", "करोड़")
+    else:
+        title_txt = "Company Key Financial Snapshot (Public Data Reference)"
+        th_metric, th_val = "Metric", "Latest Available Figure"
+        lbls = ("Market Cap", "Current Price (Ref)", "52-Week High / Low", "Stock P/E", "ROE", "ROCE", "Debt to Equity", " (Debt Free)", "Cr")
+
     rows = []
     if screener_info.get("mcap_cr") is not None:
-        rows.append(("Market Cap", f"₹{screener_info['mcap_cr']:,.0f} Cr ({screener_info.get('category', '')})"))
+        rows.append((lbls[0], f"₹{screener_info['mcap_cr']:,.0f} {lbls[8]} ({screener_info.get('category', '')})"))
     if screener_info.get("cmp") is not None:
-        rows.append(("Current Price (Ref)", f"₹{screener_info['cmp']:,.2f}"))
+        rows.append((lbls[1], f"₹{screener_info['cmp']:,.2f}"))
     if screener_info.get("high_52w") is not None and screener_info.get("low_52w") is not None:
-        rows.append(("52-Week High / Low", f"₹{screener_info['high_52w']:,.2f} / ₹{screener_info['low_52w']:,.2f}"))
+        rows.append((lbls[2], f"₹{screener_info['high_52w']:,.2f} / ₹{screener_info['low_52w']:,.2f}"))
     if screener_info.get("pe") is not None:
-        rows.append(("Stock P/E", f"{screener_info['pe']:.1f}"))
+        rows.append((lbls[3], f"{screener_info['pe']:.1f}"))
     if screener_info.get("roe") is not None:
-        rows.append(("ROE", f"{screener_info['roe']:.1f}%"))
+        rows.append((lbls[4], f"{screener_info['roe']:.1f}%"))
     if screener_info.get("roce") is not None:
-        rows.append(("ROCE", f"{screener_info['roce']:.1f}%"))
+        rows.append((lbls[5], f"{screener_info['roce']:.1f}%"))
     if screener_info.get("debt_to_equity") is not None:
-        df_tag = " (Debt Free)" if screener_info.get("is_debt_free") else ""
-        rows.append(("Debt to Equity", f"{screener_info['debt_to_equity']:.2f}{df_tag}"))
+        df_tag = lbls[7] if screener_info.get("is_debt_free") else ""
+        rows.append((lbls[6], f"{screener_info['debt_to_equity']:.2f}{df_tag}"))
 
     if len(rows) < 2:
         return ""
@@ -2013,10 +2194,10 @@ def render_screener_snapshot(screener_info):
     tr_html = "".join(f"<tr><td><strong>{html.escape(k)}</strong></td><td>{html.escape(v)}</td></tr>" for k, v in rows)
     return f"""
     <div style="margin:20px 0 22px 0;">
-      <div style="font-size:15.5px; font-weight:800; color:#0f172a; margin-bottom:8px;">Company Key Financial Snapshot (Public Data Reference)</div>
+      <div style="font-size:15.5px; font-weight:800; color:#0f172a; margin-bottom:8px;">{html.escape(title_txt)}</div>
       <div class="mm-table-wrap">
         <table>
-          <thead><tr><th>Metric</th><th>Latest Available Figure</th></tr></thead>
+          <thead><tr><th>{html.escape(th_metric)}</th><th>{html.escape(th_val)}</th></tr></thead>
           <tbody>{tr_html}</tbody>
         </table>
       </div>
@@ -2036,11 +2217,13 @@ def build_article_html(data, source_name, cap_category, screener_info, analytics
     mcap_text = f"{cap_category} (₹{mcap_cr:,.0f} Cr)" if mcap_cr else cap_category
     hero_placeholder = "__MM_THUMB_URL__"
 
+    clean_desc = clean_meta_description(data.get("meta_description") or data.get("impact_en") or data["seo_title_en"], max_len=152)
+
     news_schema = json.dumps({
         "@context": "https://schema.org",
         "@type": "NewsArticle",
         "headline": data["seo_title_en"][:110],
-        "description": data.get("meta_description", data["seo_title_en"]),
+        "description": clean_desc,
         "keywords": ", ".join(data.get("tags", [])),
         "articleSection": "Indian Stock Market",
         "inLanguage": "en-IN",
@@ -2101,7 +2284,9 @@ def build_article_html(data, source_name, cap_category, screener_info, analytics
     </div>
     """
 
-    snapshot_html = render_screener_snapshot(screener_info)
+    snapshot_en_html = render_screener_snapshot(screener_info, "en")
+    snapshot_gu_html = render_screener_snapshot(screener_info, "gu")
+    snapshot_hi_html = render_screener_snapshot(screener_info, "hi")
     esc_title = html.escape(data["seo_title_en"], quote=True)
 
     outlook_en_html = render_sebi_safe_outlook_box(analytics, data, "en", short_comp)
@@ -2153,6 +2338,7 @@ def build_article_html(data, source_name, cap_category, screener_info, analytics
     {render_impact_box("Order Win Summary", data.get("impact_en", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_en", []), "Order Highlights at a Glance", accent_color)}
     {data['english_html']}
+    {snapshot_en_html}
     {outlook_en_html}
     {faq_en_html}
   </div>
@@ -2161,6 +2347,7 @@ def build_article_html(data, source_name, cap_category, screener_info, analytics
     {render_impact_box("ઓર્ડરનો મુખ્ય સારાંશ", data.get("impact_gu", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_gu", []), "એક નજરમાં ઓર્ડરની મુખ્ય બાબતો", accent_color)}
     {data['gujarati_html']}
+    {snapshot_gu_html}
     {outlook_gu_html}
     {faq_gu_html}
   </div>
@@ -2169,11 +2356,11 @@ def build_article_html(data, source_name, cap_category, screener_info, analytics
     {render_impact_box("ऑर्डर का मुख्य सारांश", data.get("impact_hi", ""), accent_color)}
     {render_quick_story_box(data.get("quick_story_hi", []), "एक नज़र में ऑर्डर की मुख्य बातें", accent_color)}
     {data['hindi_html']}
+    {snapshot_hi_html}
     {outlook_hi_html}
     {faq_hi_html}
   </div>
 
-  {snapshot_html}
   {related_html}
 
   <hr style="margin:24px 0; border:0; border-top:1px solid #e2e8f0;" />
@@ -2229,6 +2416,7 @@ def main():
             title = strip_html(entry.get("title", "")).strip()
             link = str(entry.get("link", "")).strip()
             summary = strip_html(entry.get("summary", "") or entry.get("description", ""))
+            scrip_code = str(entry.get("scrip_code") or "").strip()
 
             if not title or not link or not is_order_win_filing(title, summary):
                 continue
@@ -2242,6 +2430,7 @@ def main():
                 "title": title,
                 "link": link,
                 "summary": summary,
+                "scrip_code": scrip_code,
                 "uid": uid,
                 "dt": get_entry_dt(entry),
             })
@@ -2259,6 +2448,7 @@ def main():
             break
 
         title, link, summary, source, uid = item["title"], item["link"], item["summary"], item["source"], item["uid"]
+        scrip_code = item.get("scrip_code") or extract_scrip_code_from_text(summary, link)
         raw_company = extract_company_prefix_from_title(title)
         prelim_key = normalize_company_day_key(raw_company, "ORDER")
         comp_only_key = normalize_company_day_key(raw_company, "ANY")
@@ -2277,10 +2467,10 @@ def main():
         processed_companies_this_run.add(comp_only_key)
         print(f"\n🔥 Checking ORDER [{source} | {item['dt'].strftime('%I:%M %p IST')}]: {title}")
         try:
-            screener_info = get_market_cap_info(raw_company)
+            screener_info = get_market_cap_info(raw_company, scrip_code=scrip_code)
             if screener_info["found"] and screener_info["mcap_cr"] is not None:
                 df_txt = " | Debt Free" if screener_info.get("is_debt_free") else ""
-                print(f"   💹 Market Cap: ₹{screener_info['mcap_cr']:,.0f} Cr ({screener_info['category']}{df_txt})")
+                print(f"   💹 Market Cap ({screener_info.get('screener_name')}): ₹{screener_info['mcap_cr']:,.0f} Cr ({screener_info['category']}{df_txt})")
                 if screener_info["mcap_cr"] < MIN_MARKET_CAP_CR:
                     print(f"   ⏭️ Skipped Micro Cap (< ₹{MIN_MARKET_CAP_CR:.0f} Cr — Small Cap limit).")
                     history_keys.add(uid)
@@ -2300,6 +2490,20 @@ def main():
             if len(doc_text) < 120:
                 print("   ⏭️ Skipped ORDER filing because official document text could not be extracted (avoiding thin content).")
                 continue
+
+            # જો પહેલાં Screener ડેટા ન મળ્યો હોય, તો PDF માંથી BSE Scrip Code શોધીને ફરી ચેક કરો
+            if not screener_info["found"]:
+                doc_scrip = extract_scrip_code_from_text(doc_text, link)
+                if doc_scrip:
+                    screener_info = get_market_cap_info(raw_company, scrip_code=doc_scrip)
+                    if screener_info["found"] and screener_info["mcap_cr"] is not None:
+                        print(f"   💹 Matched via PDF Scrip Code {doc_scrip} ({screener_info.get('screener_name')}): ₹{screener_info['mcap_cr']:,.0f} Cr ({screener_info['category']})")
+                        if screener_info["mcap_cr"] < MIN_MARKET_CAP_CR:
+                            print(f"   ⏭️ Skipped Micro Cap (< ₹{MIN_MARKET_CAP_CR:.0f} Cr — Small Cap limit).")
+                            history_keys.add(uid)
+                            history["keys"].append(uid)
+                            save_history(history)
+                            continue
 
             if PDF_NON_BUSINESS_ORDER_PATTERN.search(doc_text[:3000]):
                 print("   ⏭️ Skipped non-business legal/GST/Tax/NCLT/penalty order detected in filing.")
@@ -2409,7 +2613,10 @@ def main():
                 screener_info, analytics, link, related_posts, uid[:8]
             )
 
-            meta_desc = article_data.get("meta_description") or article_data.get("impact_en") or article_data["seo_title_en"]
+            meta_desc = clean_meta_description(
+                article_data.get("meta_description") or article_data.get("impact_en") or article_data["seo_title_en"],
+                max_len=152,
+            )
             post_url = publish_to_website(
                 title=article_data["seo_title_en"],
                 article_html=post_html,
