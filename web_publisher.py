@@ -73,6 +73,26 @@ class WebPublisher:
             cut = cut.rsplit("-", 1)[0]
         return cut.strip("-") or text[:max_len].strip("-")
 
+    @staticmethod
+    def _plain_text_from_html(raw_html: str) -> str:
+        """HTML માંથી <script> અને <style> કાઢીને ક્લીન પ્લેન ટેક્સ્ટ આપે છે."""
+        cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", str(raw_html or ""), flags=re.IGNORECASE | re.DOTALL)
+        cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+        return re.sub(r"\s+", " ", html.unescape(cleaned)).strip()
+
+    @staticmethod
+    def truncate_text(text: str, max_len: int = 158) -> str:
+        """ટેક્સ્ટને શબ્દ અધવચ્ચે કાપ્યા વગર (word boundary પર) વ્યવસ્થિત ટ્રિમ કરે છે."""
+        s = re.sub(r"\s+", " ", str(text or "")).strip()
+        if len(s) <= max_len:
+            return s
+        cut = s[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
+        if not cut:
+            cut = s[:max_len].strip()
+        if cut and cut[-1] not in ".!?":
+            cut += "."
+        return cut
+
     def _inject_schema_url(self, body_html: str, post_url: str) -> str:
         """NewsArticle / Article JSON-LD માં mainEntityOfPage, url, isAccessibleForFree અને logo.png ઓટો-ફિક્સ કરે છે."""
         if not body_html or not post_url or "application/ld+json" not in body_html:
@@ -217,8 +237,8 @@ class WebPublisher:
         published_iso: str = "",
     ) -> str:
         safe_title = html.escape(title, quote=True)
-        safe_desc = (description or re.sub(r"<[^>]+>", " ", body_html)).strip()
-        safe_desc = html.escape(re.sub(r"\s+", " ", safe_desc)[:158], quote=True)
+        raw_desc = (description or self._plain_text_from_html(body_html)).strip()
+        safe_desc = html.escape(self.truncate_text(raw_desc, max_len=158), quote=True)
         pub_date = published_iso or datetime.datetime.now(IST_TZ).isoformat(timespec="seconds")
         pub_display = pub_date[:10]
         pub_year = pub_date[:4]
@@ -295,7 +315,7 @@ class WebPublisher:
   <!-- Google Fonts: English (Inter), Gujarati & Hindi (Devanagari) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;600;700;800&family=Noto+Sans+Gujarati:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+Devanagari:wght@400;600;700;800&amp;family=Noto+Sans+Gujarati:wght@400;600;700;800&amp;display=swap" rel="stylesheet" />
 
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
@@ -631,12 +651,17 @@ class WebPublisher:
         body_html = body_html.replace("__MM_POST_URL__", post_url)
         body_html = self._inject_schema_url(body_html, post_url)
 
+        clean_desc = self.truncate_text(
+            description or self._plain_text_from_html(body_html),
+            max_len=158,
+        )
+
         iso_str = now.isoformat(timespec="seconds")
         page_html = self.build_post_html(
             title=title,
             body_html=body_html,
             labels=labels,
-            description=description,
+            description=clean_desc,
             thumb_url=final_thumb_url,
             canonical_url=post_url,
             published_iso=iso_str,
@@ -655,8 +680,8 @@ class WebPublisher:
                 "url": post_url,
                 "labels": labels or ["MARKET NEWS"],
                 "category": (labels[0] if labels else "MARKET NEWS"),
-                "excerpt": description[:160],
-                "description": description[:160],
+                "excerpt": clean_desc,
+                "description": clean_desc,
                 "thumb": final_thumb_url,
                 "thumbnail": final_thumb_url,
                 "date": now.strftime("%d %b %Y"),
