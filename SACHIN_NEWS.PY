@@ -21,7 +21,11 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from google import genai
 from google.genai import types
 
-from web_publisher import fetch_existing_posts, publish_to_website, update_order_tracker
+from web_publisher import (
+    fetch_existing_posts,
+    publish_multilingual_to_website,
+    update_order_tracker,
+)
 
 # ================= CONFIGURATION =================
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -35,10 +39,16 @@ GEMINI_MAX_PER_DAY = int(os.environ.get("GEMINI_MAX_PER_DAY", "499"))
 GEMINI_STATE_FILE = ".gemini_quota_state.json"
 
 REQUIRED_TOTAL_SCORE = 200   # 100 (Hard Python Gate) + 100 (Editorial Audit) — 200/200 વગર પોસ્ટ નહીં થાય
-MAX_FIX_ROUNDS = 5           # ઝીરો-એરર માટે 5 ઓટો-ફિક્સ રાઉન્ડ્સ
+MAX_FIX_ROUNDS = 4           # દરેક ભાષા માટે અલગ ઓટો-ફિક્સ રાઉન્ડ્સ
 MIN_MARKET_CAP_CR = 500.0    # માત્ર Large, Mid અને Small Cap (>= ₹500 Cr); Micro Cap (< ₹500 Cr) બ્લોક
-MIN_ENGLISH_WORDS = 460      # ફાલતુ AI ફિલર વગર 460-600 શબ્દોની ધારદાર ન્યૂઝરૂમ સ્ટોરી
+MIN_ENGLISH_WORDS = 460      # ફાલતુ AI ફિલર વગર 460-590 શબ્દોની ધારદાર ન્યૂઝરૂમ સ્ટોરી
 MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "4"))
+
+ALL_SUPPORTED_LANGS = ("en", "gu", "hi", "ta", "te")
+_env_langs = [x.strip().lower() for x in os.environ.get("PUBLISH_LANGS", "en,gu,hi,ta,te").split(",") if x.strip()]
+ACTIVE_LANGS = tuple(lc for lc in ALL_SUPPORTED_LANGS if lc in _env_langs) or ALL_SUPPORTED_LANGS
+if "en" not in ACTIVE_LANGS:
+    ACTIVE_LANGS = ("en",) + ACTIVE_LANGS
 
 BLOG_BASE_URL = (
     os.environ.get("SITE_BASE_URL")
@@ -52,6 +62,127 @@ SITE_LOGO_URL = os.environ.get(
 ).strip('"\' ')
 
 AUTHOR_NAME = os.environ.get("AUTHOR_NAME", "Sachin Patel").strip('"\' ')
+
+# 5 ભાષાના યુનિકોડ રેન્જ, ફોન્ટ અને UI લેબલ્સ
+SCRIPT_RANGES = {
+    "gu": r"\u0A80-\u0AFF",
+    "hi": r"\u0900-\u097F",
+    "ta": r"\u0B80-\u0BFF",
+    "te": r"\u0C00-\u0C7F",
+}
+
+LANG_DISPLAY = {
+    "en": {
+        "name": "English",
+        "btn": "English",
+        "in_lang": "en-IN",
+        "font_css": "'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "source_lbl": "Source",
+        "cat_lbl": "Category",
+        "type_lbl": "Filing Type",
+        "event_lbl": "Order / Contract Filing",
+        "snapshot_lbl": "Filing Snapshot",
+        "disclosure_lbl": "Official NSE/BSE Corporate Disclosure",
+        "summary_lbl": "Order Win Summary",
+        "highlights_lbl": "Order Highlights at a Glance",
+        "also_read": "Also Read on Market Munafa",
+        "ref_lbl": "Official Reference",
+        "ref_suffix": "Filing Document",
+        "disclaimer_lbl": "Disclaimer",
+        "disclaimer_txt": "This report is based on official exchange disclosures (NSE/BSE) and public financial data for informational and educational purposes only. It is not SEBI-registered investment advice; consult a SEBI-registered advisor before making any investment decision.",
+        "tracker_link": "Live Corporate Order Wins Tracker (1M, 3M, 6M, 1Y & Debt-Free)",
+        "research_link": "Free Stock Research Tool & Fundamental Data Check",
+        "calc_link": "Stock Average, Pivot Point, SIP & Profit/Loss Calculators",
+    },
+    "gu": {
+        "name": "Gujarati",
+        "btn": "ગુજરાતી",
+        "in_lang": "gu-IN",
+        "font_css": "'Noto Sans Gujarati', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "source_lbl": "સ્ત્રોત",
+        "cat_lbl": "કેટેગરી",
+        "type_lbl": "ફાઇલિંગ પ્રકાર",
+        "event_lbl": "ઓર્ડર / કોન્ટ્રાક્ટ ફાઇલિંગ",
+        "snapshot_lbl": "ફાઇલિંગ સમય",
+        "disclosure_lbl": "સત્તાવાર NSE/BSE કોર્પોરેટ જાહેરાત",
+        "summary_lbl": "ઓર્ડરનો મુખ્ય સારાંશ",
+        "highlights_lbl": "એક નજરમાં ઓર્ડરની મુખ્ય બાબતો",
+        "also_read": "Market Munafa પર વધુ વાંચો",
+        "ref_lbl": "સત્તાવાર સંદર્ભ",
+        "ref_suffix": "ફાઇલિંગ દસ્તાવેજ",
+        "disclaimer_lbl": "ડિસ્ક્લેમર",
+        "disclaimer_txt": "આ અહેવાલ માત્ર માહિતી અને શૈક્ષણિક હેતુ માટે સત્તાવાર એક્સચેન્જ ફાઇલિંગ (NSE/BSE) અને પબ્લિક ડેટા પર આધારિત છે. આ કોઈ SEBI-રજિસ્ટર્ડ રોકાણ સલાહ નથી; રોકાણ કરતાં પહેલાં તમારા નાણાકીય સલાહકારની સલાહ લો.",
+        "tracker_link": "લાઈવ કોર્પોરેટ ઓર્ડર ટ્રેકર (1M, 3M, 6M, 1Y અને દેવામુક્ત કંપનીઓ)",
+        "research_link": "ફ્રી સ્ટોક રિસર્ચ ટૂલ અને ફંડામેન્ટલ ડેટા ચેક",
+        "calc_link": "સ્ટોક એવરેજ, પિવોટ પોઈન્ટ, SIP અને પ્રોફિટ/લોસ કેલ્ક્યુલેટર",
+    },
+    "hi": {
+        "name": "Hindi",
+        "btn": "हिन्दी",
+        "in_lang": "hi-IN",
+        "font_css": "'Noto Sans Devanagari', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "source_lbl": "स्रोत",
+        "cat_lbl": "कैटेगरी",
+        "type_lbl": "फाइलिंग प्रकार",
+        "event_lbl": "ऑर्डर / कॉन्ट्रैक्ट फाइलिंग",
+        "snapshot_lbl": "फाइलिंग समय",
+        "disclosure_lbl": "आधिकारिक NSE/BSE कॉर्पोरेट जानकारी",
+        "summary_lbl": "ऑर्डर का मुख्य सारांश",
+        "highlights_lbl": "एक नज़र में ऑर्डर की मुख्य बातें",
+        "also_read": "Market Munafa पर यह भी पढ़ें",
+        "ref_lbl": "आधिकारिक संदर्भ",
+        "ref_suffix": "फाइलिंग दस्तावेज़",
+        "disclaimer_lbl": "डिस्क्लेमर",
+        "disclaimer_txt": "यह रिपोर्ट केवल जानकारी और शैक्षणिक उद्देश्य के लिए आधिकारिक एक्सचेंज फाइलिंग (NSE/BSE) और पब्लिक डेटा पर आधारित है। यह कोई SEBI-रजिस्टर्ड निवेश सलाह नहीं है; निवेश से पहले अपने वित्तीय सलाहकार से परामर्श लें।",
+        "tracker_link": "लाइव कॉर्पोरेट ऑर्डर ट्रैकर (1M, 3M, 6M, 1Y और कर्ज-मुक्त कंपनियां)",
+        "research_link": "फ्री स्टॉक रिसर्च टूल और फंडामेंटल डेटा चेक",
+        "calc_link": "स्टॉक एवरेज, पिवट पॉइंट, SIP और प्रॉफिट/लॉस कैलकुलेटर",
+    },
+    "ta": {
+        "name": "Tamil",
+        "btn": "தமிழ்",
+        "in_lang": "ta-IN",
+        "font_css": "'Noto Sans Tamil', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "source_lbl": "ஆதாரம்",
+        "cat_lbl": "பிரிவு",
+        "type_lbl": "அறிவிப்பு வகை",
+        "event_lbl": "ஆர்டர் / ஒப்பந்த அறிவிப்பு",
+        "snapshot_lbl": "அறிவிப்பு நேரம்",
+        "disclosure_lbl": "அதிகாரப்பூர்வ NSE/BSE பங்குச்சந்தை அறிவிப்பு",
+        "summary_lbl": "ஆர்டர் சுருக்கம்",
+        "highlights_lbl": "ஆர்டரின் முக்கிய அம்சங்கள்",
+        "also_read": "Market Munafa-வில் மேலும் படிக்க",
+        "ref_lbl": "அதிகாரப்பூர்வ ஆவணம்",
+        "ref_suffix": "அறிவிப்பு ஆவணம்",
+        "disclaimer_lbl": "பொறுப்புத் துறப்பு",
+        "disclaimer_txt": "இந்தச் செய்தி அதிகாரப்பூர்வ NSE/BSE பங்குச்சந்தை அறிவிப்புகள் மற்றும் பொது நிதித் தரவுகளின் அடிப்படையில் தகவல் மற்றும் கல்வி நோக்கத்திற்காக மட்டுமே வழங்கப்படுகிறது. இது SEBI பதிவு செய்யப்பட்ட முதலீட்டு ஆலோசனை அல்ல.",
+        "tracker_link": "நேரடி கார்ப்பரேட் ஆர்டர் டிராக்கர் (1M, 3M, 6M, 1Y & கடன் இல்லாத நிறுவனங்கள்)",
+        "research_link": "இலவச பங்கு ஆராய்ச்சி கருவி & அடிப்படைத் தரவு சோதனை",
+        "calc_link": "பங்கு சராசரி, பிவோட் பாயிண்ட், SIP & லாப/நஷ்ட கால்குலேட்டர்கள்",
+    },
+    "te": {
+        "name": "Telugu",
+        "btn": "తెలుగు",
+        "in_lang": "te-IN",
+        "font_css": "'Noto Sans Telugu', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "source_lbl": "మూలం",
+        "cat_lbl": "వర్గం",
+        "type_lbl": "ఫైలింగ్ రకం",
+        "event_lbl": "ఆర్డర్ / కాంట్రాక్ట్ ఫైలింగ్",
+        "snapshot_lbl": "ఫైలింగ్ సమయం",
+        "disclosure_lbl": "అధికారిక NSE/BSE కార్పొరేట్ ప్రకటన",
+        "summary_lbl": "ఆర్డర్ ముఖ్య సారాంశం",
+        "highlights_lbl": "ఒక్క చూపులో ఆర్డర్ ముఖ్యాంశాలు",
+        "also_read": "Market Munafa లో మరిన్ని వార్తలు",
+        "ref_lbl": "అధికారిక ఆధారం",
+        "ref_suffix": "ఫైలింగ్ పత్రం",
+        "disclaimer_lbl": "గమనిక (Disclaimer)",
+        "disclaimer_txt": "ఈ నివేదిక అధికారిక NSE/BSE ఎక్స్ఛేంజ్ ప్రకటనలు మరియు పబ్లిక్ డేటా ఆధారంగా కేవలం సమాచారం మరియు అవగాహన కోసం మాత్రమే రూపొందించబడింది. ఇది SEBI-నమోదిత పెట్టుబడి సలహా కాదు.",
+        "tracker_link": "లైవ్ కార్పొరేట్ ఆర్డర్ ట్రాకర్ (1M, 3M, 6M, 1Y & రుణ రహిత కంపెనీలు)",
+        "research_link": "ఉచిత స్టాక్ రీసెర్చ్ టూల్ & ఫండమెంటల్ డేటా చెక్",
+        "calc_link": "స్టాక్ యావరేజ్, పివోట్ పాయింట్, SIP & లాభ/నష్ట కాలిక్యులేటర్లు",
+    },
+}
 
 # માત્ર NSE અને BSE Corporate Announcements
 FEEDS = [
@@ -167,7 +298,7 @@ BANNED_AI_PHRASES = [
     "guaranteed profit", "guaranteed return", "buy now", "strong buy", "sell now",
     "target price", "price target", "multibagger", "will surge", "will rally",
     "buy recommendation", "should buy", "must buy",
-    "(false)", "(true)", "(ખોટું)", "(સાચું)", "(गलत)", "(सही)",
+    "(false)", "(true)", "(ખોટું)", "(સાચું)", "(गलत)", "(सही)", "(தவறு)", "(తప్పు)",
     "ટાર્ગેટ પ્રાઇસ", "શેર વધશે", "મલ્ટીબેગર", "ખરીદી કરો",
     "टारगेट प्राइस", "शेयर भागेगा", "मल्टीबैगर", "खरीदारी करें",
     "विकास ऑर्डर", "बाजार आदेश", "पॉड ऐश", "पॉड एश",
@@ -183,6 +314,8 @@ BANNED_AI_PHRASES = [
     "આ કાઉન્ટર પર નજર રાખતા", "ઓપરેશનલ દ્રશ્યતા", "આદેશનો અમલ", "ઈ-ઓક્શનની આવર્તન",
     "બૌર્સીસ", "વિંડોઝમાં", "રિયલૅઝેશન", "રોકડ પ્રવાહનું ઉત્પાદન", "નૂર ફુગાવા",
     "મૂડી-સઘન", "ઓપરેશનલ ગુણોત્તર",
+    "முடிவாக கூறினால்", "குறிப்பிடத்தக்கது என்னவென்றால்",
+    "ముగింపులో", "గమనించదగిన విషయం ఏమిటంటే",
     "rss", "rss સારાંશ", "શરૂઆતી rss", "પ્રાથમિક નોટિફિકેશન",
     "प्राथमिक नोटिफिकेशन", "आरएसएस", "initial rss", "rss summary",
     "વધુ વિગતવાર ખુલાસાઓની રાહ", "awaiting further details", "not mentioned in rss",
@@ -190,7 +323,7 @@ BANNED_AI_PHRASES = [
     "સકારાત્મક પ્રતિક્રિયા આપી", "मजबूत प्रतिक्रिया दी", "सकारात्मक प्रतिक्रिया दी",
 ]
 
-# ગુજરાતી/હિન્દી લખાણમાં ભૂલથી રહી જતા અંગ્રેજી શબ્દો અને શહેરોના નામો પકડવા માટે
+# ભારતીય ભાષાઓમાં ભૂલથી રહી જતા અંગ્રેજી શબ્દો અને શહેરોના નામો પકડવા માટે
 LEAKED_ENGLISH_IN_INDIC_WORDS = {
     "parameter", "details", "domestic", "international", "awarding", "entity", "entities",
     "formal", "extendable", "disclosure", "transaction", "promoter", "interest", "nature",
@@ -242,13 +375,14 @@ LEGAL_WHITELIST_PHRASES = [
     "from the date of", "within months from the", "pumped storage",
 ]
 
-# અન્ય ભાષાની લિપિ (Arabic/Urdu, Bengali, Gurmukhi, South Indian, CJK, Cyrillic વગેરે)
+# અન્ય બિન-સપોર્ટેડ લિપિ (Arabic/Urdu, Bengali, Gurmukhi, Odia, Kannada, Malayalam, Cyrillic, CJK)
 ARABIC_URDU_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
-OTHER_FOREIGN_SCRIPT_RE = re.compile(r"[\u0980-\u0A7F\u0B00-\u0D7F\u0400-\u04FF\u4E00-\u9FFF]")
+UNSUPPORTED_SCRIPT_RE = re.compile(r"[\u0980-\u0A7F\u0B00-\u0B7F\u0C80-\u0D7F\u0400-\u04FF\u4E00-\u9FFF]")
 
+# Devanagari, Gujarati, Tamil, Telugu અંકોને English (0-9) માં ફેરવવા માટે
 INDIC_DIGIT_TRANS = str.maketrans({
     chr(base + d): str(d)
-    for base in [0x0966, 0x0AE6]
+    for base in [0x0966, 0x0AE6, 0x0BE6, 0x0C66]
     for d in range(10)
 })
 
@@ -304,11 +438,11 @@ class GeminiRateLimiter:
             self._save_state()
         return max(0, self.max_per_day - int(self.state.get("count", 0)))
 
-    def can_call(self):
-        return self.remaining_today() > 0
+    def can_call(self, min_needed=1):
+        return self.remaining_today() >= min_needed
 
     def wait_and_record(self):
-        if not self.can_call():
+        if not self.can_call(1):
             return False
 
         now = time.monotonic()
@@ -343,22 +477,21 @@ def get_ist_now():
     return datetime.now(IST_TZ)
 
 
-def format_gujarati_ordinal(n):
-    """ગુજરાતીમાં સાચા ક્રમાંક (પહેલો, બીજો, ત્રીજો, ચોથો, પાંચમો, છઠ્ઠો, 7મો...) આપે છે."""
+def format_ordinal(n, lang_code):
+    """5 ભાષાઓ માટે વ્યાકરણ મુજબ સાચા ક્રમાંક (Ordinal) આપે છે."""
     n = int(n)
-    special = {1: "પહેલો", 2: "બીજો", 3: "ત્રીજો", 4: "ચોથો", 5: "પાંચમો", 6: "છઠ્ઠો"}
-    return special.get(n, f"{n}મો")
-
-
-def format_hindi_ordinal(n):
-    """હિન્દીમાં સાચા ક્રમાંક (पहला, दूसरा, तीसरा, चौथा, पांचवां, छठा, 7वां...) આપે છે."""
-    n = int(n)
-    special = {1: "पहला", 2: "दूसरा", 3: "तीसरा", 4: "चौथा", 5: "पांचवां", 6: "छठा"}
-    return special.get(n, f"{n}वां")
+    if lang_code == "gu":
+        return {1: "પહેલો", 2: "બીજો", 3: "ત્રીજો", 4: "ચોથો", 5: "પાંચમો", 6: "છઠ્ઠો"}.get(n, f"{n}મો")
+    if lang_code == "hi":
+        return {1: "पहला", 2: "दूसरा", 3: "तीसरा", 4: "चौथा", 5: "पांचवां", 6: "छठा"}.get(n, f"{n}वां")
+    if lang_code == "ta":
+        return "முதல்" if n == 1 else f"{n}-வது"
+    if lang_code == "te":
+        return "మొదటి" if n == 1 else f"{n}వ"
+    return f"#{n}"
 
 
 def parse_prelim_order_value_cr(order_value_short):
-    """પ્રી-સ્ક્રીનમાંથી આવેલી રકમ (દા.ત. Rs 251.84 Cr અથવા Rs 450 Lakh) ને અંદાજિત કરોડમાં ફેરવે છે."""
     s = str(order_value_short or "").strip()
     if not s or s.lower() in ("undisclosed", "n/a", "-"):
         return 0.0
@@ -390,7 +523,7 @@ def build_dynamic_editorial_angle(prelim_analytics, screener_info):
         return (
             f"HIGH-IMPACT DEAL ANGLE: This single contract equals roughly {ratio:.2f}% of the company's market cap — "
             "meaningful enough to move the revenue needle over its execution cycle. Lead with the scale of the deal "
-            "relative to the company's size, then break down delivery milestones and margin execution."
+            "relative to the company's size, then break down delivery milestones and execution details."
         )
     if prev_6m >= 1:
         return (
@@ -425,37 +558,41 @@ def enforce_english_digits(obj):
     return obj
 
 
-def clean_meta_description(text, max_len=155):
-    """Meta description ને સ્વચ્છ કરે છે (શબ્દ કે વાક્ય અધૂરું ન કપાય તેની ખાતરી સાથે)."""
+def clean_meta_description(text, max_len=155, lang_code="en"):
+    """Meta description ને શબ્દ કે વાક્ય અધવચ્ચે કાપ્યા વગર સ્વચ્છ કરે છે."""
     s = " ".join(str(text or "").split()).strip()
+    end_punct = "।" if lang_code == "hi" else "."
     if len(s) <= max_len:
-        if s and s[-1] not in ".!?":
-            s += "."
+        if s and s[-1] not in ".!?।":
+            s += end_punct
         return s
     cut = s[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
-    dangling = {"for", "of", "the", "a", "an", "to", "in", "on", "at", "by", "from", "with", "and", "or", "worth", "under", "as"}
-    parts = cut.split()
-    while parts and parts[-1].lower().strip(".,;:") in dangling:
-        parts.pop()
-    cut = " ".join(parts).rstrip(" ,;:-–—")
-    if cut and cut[-1] not in ".!?":
-        cut += "."
+    if lang_code == "en":
+        dangling = {"for", "of", "the", "a", "an", "to", "in", "on", "at", "by", "from", "with", "and", "or", "worth", "under", "as"}
+        parts = cut.split()
+        while parts and parts[-1].lower().strip(".,;:") in dangling:
+            parts.pop()
+        cut = " ".join(parts).rstrip(" ,;:-–—")
+    if cut and cut[-1] not in ".!?।":
+        cut += end_punct
     return cut
 
 
 def clean_grammar_typos(obj, lang_hint=""):
-    """અંગ્રેજી, ગુજરાતી અને હિન્દીમાં AI ગ્રામર, ટાઈપો, XBRL (False)/(ખોટું), કોમા અને શાબ્દિક અનુવાદની ભૂલો ઓટો-સુધારે છે."""
+    """5 ભાષાઓમાં AI ગ્રામર, ટાઈપો, XBRL (False)/(ખોટું), ભારતીય કોમા અને શાબ્દિક અનુવાદની ભૂલો ઓટો-સુધારે છે."""
     if isinstance(obj, str):
         s = obj
-        # ભારતીય કોમા સિસ્ટમ સુધારો (દા.ત. ₹251,84,36,541 -> ₹2,51,84,36,541)
+        # ભારતીય કોમા સિસ્ટમ સુધારો (₹251,84,36,541 -> ₹2,51,84,36,541)
         s = re.sub(r"(₹|Rs\.?\s*)(\d)(\d{2}),(\d{2}),(\d{2}),(\d{3})\b", r"\1\2,\3,\4,\5,\6", s)
 
-        # XBRL raw boolean (False)/(True)/(ખોટું) ક્લીનઅપ
+        # XBRL raw boolean ક્લીનઅપ
         s = re.sub(r"\bNo\s*\(\s*False\s*\)", "No (Arm's length; no promoter interest)", s, flags=re.I)
         s = s.replace("ના (ખોટું)", "ના (કોઈ પ્રમોટર હિત નથી)")
         s = s.replace("नहीं (False)", "नहीं (कोई प्रमोटर हित नहीं)")
         s = s.replace("नहीं (गलत)", "नहीं (कोई प्रमोटर हित नहीं)")
-        s = re.sub(r"\s*\(\s*(?:False|True|ખોટું|સાચું|गलत|सही)\s*\)", "", s, flags=re.I)
+        s = s.replace("இல்லை (தவறு)", "இல்லை (புரொமோட்டர் தொடர்பு இல்லை)")
+        s = s.replace("కాదు (తప్పు)", "కాదు (ప్రమోటర్ ఆసక్తి లేదు)")
+        s = re.sub(r"\s*\(\s*(?:False|True|ખોટું|સાચું|गलत|सही|தவறு|తప్పు)\s*\)", "", s, flags=re.I)
 
         # અંગ્રેજી શુદ્ધિ
         s = re.sub(r"\ban\s+(Rs\.?|₹)", r"a \1", s)
@@ -464,99 +601,95 @@ def clean_grammar_typos(obj, lang_hint=""):
             s = re.sub(pat, rep, s, flags=re.IGNORECASE)
 
         # હિન્દી શુદ્ધિ
-        s = re.sub(r"का\s+कुल\s+वित्तीय\s+मूल्य\s+इसमें\s+लागू", "के कुल मूल्य में लागू", s)
-        s = s.replace("ई-नीलामी वास्तुकला", "ई-नीलामी सिस्टम")
-        s = s.replace("वास्तुकला को तैनात", "सिस्टम को तैनात")
-        s = s.replace("अनुसूचित इवेंट्स", "निर्धारित इवेंट्स")
-        s = s.replace("अनुसूचित ई-नीलामी", "निर्धारित ई-नीलामी")
-        s = s.replace("परिचालन दृश्यता", "कामकाज में स्थिरता")
-        s = s.replace("परिचालन अनुपात", "ऑपरेटिंग मार्जिन")
-        s = s.replace("पॉड ऐश", "पॉन्ड ऐश")
-        s = s.replace("पॉड एश", "पॉन्ड ऐश")
-        s = s.replace("तार्किक चुनौती", "लॉजिस्टिक्स से जुड़ी चुनौती")
-        s = s.replace("तार्किक चुनौतियां", "लॉजिस्टिक्स से जुड़ी चुनौतियां")
-        s = s.replace("तार्किक चुनौतियाँ", "लॉजिस्टिक्स से जुड़ी चुनौतियाँ")
-        s = s.replace("मजबूत बैलेंस शीट लचीलेपन", "मजबूत बैलेंस शीट")
-        s = s.replace("विद्युत ग्रिड एकीकरण", "इलेक्ट्रिकल सिस्टम")
-        s = s.replace("अग्नि सुरक्षा प्रणालियों", "फायर सेफ्टी सिस्टम")
-        s = s.replace("एचवीएसी डक्टिंग", "HVAC सिस्टम")
-        s = s.replace("की वास्तविकताओं</h2>", "की जमीनी चुनौतियां</h2>")
-        s = s.replace("दोपहर 4:00 PM IST", "शाम 4:00 बजे IST")
-        s = s.replace("दोपहर 4:00 PM", "शाम 4:00 बजे")
-        s = s.replace("दोपहर 4 बजे", "शाम 4 बजे")
-        s = s.replace("टिके हुए है", "टिका हुआ है")
-        s = s.replace("सेल्फ-प्रोपेलिड", "सेल्फ-प्रोपेल्ड")
-        s = s.replace("माइन बूरियर", "माइन बुरियर")
-        s = s.replace("रणनीतिक बाजार आदेश", "रणनीतिक कॉन्ट्रैक्ट")
-        s = s.replace("बाजार आदेश", "नया ऑर्डर")
-        s = s.replace("यह ध्यान देने योग्य है कि", "खास बात यह है कि")
-        s = s.replace("यह उल्लेखनीय है कि", "गौरतलब है कि")
-        s = s.replace("निष्कर्ष के तौर पर", "संक्षेप में")
-        s = s.replace("परिचालन पदचिह्न", "कारोबारी विस्तार")
-        s = s.replace("निष्पादन रोडमैप", "कामकाज की योजना")
-        s = s.replace("त्रैमासिक", "तिमाही")
         if lang_hint == "hi" or re.search(r"[\u0900-\u097F]", s):
+            s = re.sub(r"का\s+कुल\s+वित्तीय\s+मूल्य\s+इसमें\s+लागू", "के कुल मूल्य में लागू", s)
+            s = s.replace("ई-नीलामी वास्तुकला", "ई-नीलामी सिस्टम")
+            s = s.replace("वास्तुकला को तैनात", "सिस्टम को तैनात")
+            s = s.replace("अनुसूचित इवेंट्स", "निर्धारित इवेंट्स")
+            s = s.replace("अनुसूचित ई-नीलामी", "निर्धारित ई-नीलामी")
+            s = s.replace("परिचालन दृश्यता", "कामकाज में स्थिरता")
+            s = s.replace("परिचालन अनुपात", "ऑपरेटिंग मार्जिन")
+            s = s.replace("पॉड ऐश", "पॉन्ड ऐश")
+            s = s.replace("पॉड एश", "पॉन्ड ऐश")
+            s = s.replace("तार्किक चुनौती", "लॉजिस्टिक्स से जुड़ी चुनौती")
+            s = s.replace("तार्किक चुनौतियां", "लॉजिस्टिक्स से जुड़ी चुनौतियां")
+            s = s.replace("तार्किक चुनौतियाँ", "लॉजिस्टिक्स से जुड़ी चुनौतियाँ")
+            s = s.replace("मजबूत बैलेंस शीट लचीलेपन", "मजबूत बैलेंस शीट")
+            s = s.replace("विद्युत ग्रिड एकीकरण", "इलेक्ट्रिकल सिस्टम")
+            s = s.replace("अग्नि सुरक्षा प्रणालियों", "फायर सेफ्टी सिस्टम")
+            s = s.replace("एचवीएसी डक्टिंग", "HVAC सिस्टम")
+            s = s.replace("की वास्तविकताओं</h2>", "की जमीनी चुनौतियां</h2>")
+            s = s.replace("रणनीतिक बाजार आदेश", "रणनीतिक कॉन्ट्रैक्ट")
+            s = s.replace("बाजार आदेश", "नया ऑर्डर")
+            s = s.replace("यह ध्यान देने योग्य है कि", "खास बात यह है कि")
+            s = s.replace("यह उल्लेखनीय है कि", "गौरतलब है कि")
+            s = s.replace("निष्कर्ष के तौर पर", "संक्षेप में")
+            s = s.replace("परिचालन पदचिह्न", "कारोबारी विस्तार")
+            s = s.replace("निष्पादन रोडमैप", "कामकाज की योजना")
+            s = s.replace("त्रैमासिक", "तिमाही")
             s = re.sub(r"(\d[\d,\.]*)\s+crores?\b", r"\1 करोड़", s, flags=re.IGNORECASE)
             s = re.sub(r"(\d[\d,\.]*)\s+lakhs?\b", r"\1 लाख", s, flags=re.IGNORECASE)
 
         # ગુજરાતી શુદ્ધિ
-        s = s.replace("સ્થિર ઓપરેશનલ દ્રશ્યતા", "કામગીરીમાં સ્થિરતા")
-        s = s.replace("ઓપરેશનલ દ્રશ્યતા", "કામગીરીમાં સ્થિરતા")
-        s = s.replace("ઓપરેશનલ ગુણોત્તર", "ઓપરેટિંગ માર્જિન")
-        s = s.replace("મૂડી-સઘન", "વધુ મૂડીની જરૂરિયાતવાળા")
-        s = s.replace("આદેશનો અમલ", "કરારનો અમલ")
-        s = s.replace("ઈ-ઓક્શનની આવર્તન", "ઈ-ઓક્શનની નિયમિતતા")
-        s = s.replace("આવર્તન પર આધાર", "નિયમિતતા પર આધાર")
-        s = s.replace("બૌર્સીસ પર", "શેરબજારમાં")
-        s = s.replace("બૌર્સીસ", "શેરબજાર")
-        s = s.replace("મહિનાની વિંડોઝમાં", "મહિનાના સમયગાળામાં")
-        s = s.replace("વિંડોઝમાં", "સમયગાળામાં")
-        s = s.replace("રોકડ પ્રવાહનું ઉત્પાદન", "રોકડ પ્રવાહ (કેશ ફ્લો)")
-        s = s.replace("નૂર ફુગાવા અને ટ્રાન્સફર વિલંબ", "માલવહન ખર્ચમાં વધારા અને પરિવહન વિલંબ")
-        s = s.replace("નૂર ફુગાવા", "માલવહન ખર્ચમાં વધારા")
-        s = s.replace("રિયલૅઝેશન", "વસૂલાત")
-        s = s.replace("જીવવામાં આવેલા", "મેળવેલા")
-        s = s.replace("કરવાનો સમયમર્યાદા", "કરવાની સમયમર્યાદા")
-        s = s.replace("કરવાનો સમયપત્રક છે", "કરવાનું આયોજન છે")
-        s = s.replace("સમયપત્રક છે", "આયોજન છે")
-        s = s.replace("શૂન્ય દેવા-ઇક્વિટીની સ્થિતિ", "લગભગ દેવામુક્ત સ્થિતિ")
-        s = s.replace("શૂન્ય દેવા-ઇક્વિટી", "લગભગ દેવામુક્ત")
-        s = s.replace("ઓર્ડર બુક રિપ્લેનિશમેન્ટથી", "ઓર્ડર બુકમાં વધારાથી")
-        s = s.replace("ઓર્ડર બુક રિપ્લેનિશમેન્ટ", "ઓર્ડર બુકમાં વધારો")
-        s = s.replace("લેબર ડિપ્લોયમેન્ટ", "કામદારોની ઉપલબ્ધતા")
-        s = s.replace("મજબૂત બેલેન્સ શીટ ફ્લેક્સિબિલિટી", "મજબૂત બેલેન્સ શીટ")
-        s = s.replace("બેલેન્સ શીટ ફ્લેક્સિબિલિટી", "મજબૂત બેલેન્સ શીટ")
-        s = s.replace("અર્બન બિલ્ડિંગ પોર્ટફોલિયો", "શહેરી બાંધકામ પોર્ટફોલિયો")
-        s = s.replace("formal ઘોષણા", "સત્તાવાર જાહેરાત")
-        s = s.replace("પ્રમોટર ગ્રુપની entities", "પ્રમોટર ગ્રુપની કંપનીઓ")
-        s = s.replace("થયેલું વ્યવહાર", "થયેલો વ્યવહાર")
-        s = s.replace("સંચિત મહત્તમ", "કુલ મહત્તમ")
-        s = s.replace("ઓપરેશનલ ફૂટપ્રિન્ટ", "બિઝનેસ વિસ્તાર")
-        s = s.replace("એક્ઝિક્યુશન રોડમેપ", "કામગીરીની રૂપરેખા")
-        s = s.replace("પ્રજ ઇન્ડસ્ટ્રીઝ", "પ્રાજ ઇન્ડસ્ટ્રીઝ")
-        s = s.replace("મેક્રોએકૉમિક", "મેક્રોઇકોનોમિક")
-        s = s.replace("લાંબા ગમતા", "લાંબા ગાળાના")
-        s = s.replace("મૂડી ખર્ચ (Capex) ના આઉટલેટ્સ", "મૂડી ખર્ચની ફાળવણી")
-        s = s.replace("કામનું અવકાશ", "કામનો વ્યાપ")
-        s = s.replace("રક્ષણ મંત્રાલય", "સંરક્ષણ મંત્રાલય")
-        s = s.replace("અંગેનો ખુલાસા", "અંગેનો ખુલાસો")
-        s = s.replace("અંતમાં કહીએ તો", "ટૂંકમાં")
-        s = s.replace("સારાંશમાં કહીએ તો", "ટૂંકમાં")
-        s = s.replace("એ નોંધવું મહત્વપૂર્ણ છે કે", "ખાસ વાત એ છે કે")
-        s = s.replace("નોંધનીય છે કે", "મહત્વનું છે કે")
-        s = re.sub(r"\bપ\s+(પોઝિટિવ)", r"\1", s)
         if lang_hint == "gu" or re.search(r"[\u0A80-\u0AFF]", s):
+            s = s.replace("સ્થિર ઓપરેશનલ દ્રશ્યતા", "કામગીરીમાં સ્થિરતા")
+            s = s.replace("ઓપરેશનલ દ્રશ્યતા", "કામગીરીમાં સ્થિરતા")
+            s = s.replace("ઓપરેશનલ ગુણોત્તર", "ઓપરેટિંગ માર્જિન")
+            s = s.replace("મૂડી-સઘન", "વધુ મૂડીની જરૂરિયાતવાળા")
+            s = s.replace("આદેશનો અમલ", "કરારનો અમલ")
+            s = s.replace("ઈ-ઓક્શનની આવર્તન", "ઈ-ઓક્શનની નિયમિતતા")
+            s = s.replace("આવર્તન પર આધાર", "નિયમિતતા પર આધાર")
+            s = s.replace("બૌર્સીસ પર", "શેરબજારમાં")
+            s = s.replace("બૌર્સીસ", "શેરબજાર")
+            s = s.replace("મહિનાની વિંડોઝમાં", "મહિનાના સમયગાળામાં")
+            s = s.replace("વિંડોઝમાં", "સમયગાળામાં")
+            s = s.replace("રોકડ પ્રવાહનું ઉત્પાદન", "રોકડ પ્રવાહ (કેશ ફ્લો)")
+            s = s.replace("નૂર ફુગાવા અને ટ્રાન્સફર વિલંબ", "માલવહન ખર્ચમાં વધારા અને પરિવહન વિલંબ")
+            s = s.replace("નૂર ફુગાવા", "માલવહન ખર્ચમાં વધારા")
+            s = s.replace("રિયલૅઝેશન", "વસૂલાત")
+            s = s.replace("જીવવામાં આવેલા", "મેળવેલા")
+            s = s.replace("કરવાનો સમયમર્યાદા", "કરવાની સમયમર્યાદા")
+            s = s.replace("કરવાનો સમયપત્રક છે", "કરવાનું આયોજન છે")
+            s = s.replace("સમયપત્રક છે", "આયોજન છે")
+            s = s.replace("શૂન્ય દેવા-ઇક્વિટીની સ્થિતિ", "લગભગ દેવામુક્ત સ્થિતિ")
+            s = s.replace("શૂન્ય દેવા-ઇક્વિટી", "લગભગ દેવામુક્ત")
+            s = s.replace("ઓર્ડર બુક રિપ્લેનિશમેન્ટથી", "ઓર્ડર બુકમાં વધારાથી")
+            s = s.replace("ઓર્ડર બુક રિપ્લેનિશમેન્ટ", "ઓર્ડર બુકમાં વધારો")
+            s = s.replace("લેબર ડિપ્લોયમેન્ટ", "કામદારોની ઉપલબ્ધતા")
+            s = s.replace("મજબૂત બેલેન્સ શીટ ફ્લેક્સિબિલિટી", "મજબૂત બેલેન્સ શીટ")
+            s = s.replace("બેલેન્સ શીટ ફ્લેક્સિબિલિટી", "મજબૂત બેલેન્સ શીટ")
+            s = s.replace("અર્બન બિલ્ડિંગ પોર્ટફોલિયો", "શહેરી બાંધકામ પોર્ટફોલિયો")
+            s = s.replace("formal ઘોષણા", "સત્તાવાર જાહેરાત")
+            s = s.replace("પ્રમોટર ગ્રુપની entities", "પ્રમોટર ગ્રુપની કંપનીઓ")
+            s = s.replace("થયેલું વ્યવહાર", "થયેલો વ્યવહાર")
+            s = s.replace("સંચિત મહત્તમ", "કુલ મહત્તમ")
+            s = s.replace("ઓપરેશનલ ફૂટપ્રિન્ટ", "બિઝનેસ વિસ્તાર")
+            s = s.replace("એક્ઝિક્યુશન રોડમેપ", "કામગીરીની રૂપરેખા")
+            s = s.replace("કામનું અવકાશ", "કામનો વ્યાપ")
+            s = s.replace("રક્ષણ મંત્રાલય", "સંરક્ષણ મંત્રાલય")
+            s = s.replace("અંગેનો ખુલાસા", "અંગેનો ખુલાસો")
+            s = s.replace("અંતમાં કહીએ તો", "ટૂંકમાં")
+            s = s.replace("સારાંશમાં કહીએ તો", "ટૂંકમાં")
+            s = s.replace("એ નોંધવું મહત્વપૂર્ણ છે કે", "ખાસ વાત એ છે કે")
+            s = s.replace("નોંધનીય છે કે", "મહત્વનું છે કે")
             s = re.sub(r"(\d[\d,\.]*)\s+crores?\b", r"\1 કરોડ", s, flags=re.IGNORECASE)
             s = re.sub(r"(\d[\d,\.]*)\s+lakhs?\b", r"\1 લાખ", s, flags=re.IGNORECASE)
+
+        # તમિલ શુદ્ધિ
+        if lang_hint == "ta" or re.search(r"[\u0B80-\u0BFF]", s):
+            s = re.sub(r"(\d[\d,\.]*)\s+crores?\b", r"\1 கோடி", s, flags=re.IGNORECASE)
+            s = re.sub(r"(\d[\d,\.]*)\s+lakhs?\b", r"\1 லட்சம்", s, flags=re.IGNORECASE)
+
+        # તેલુગુ શુદ્ધિ
+        if lang_hint == "te" or re.search(r"[\u0C00-\u0C7F]", s):
+            s = re.sub(r"(\d[\d,\.]*)\s+crores?\b", r"\1 కోట్లు", s, flags=re.IGNORECASE)
+            s = re.sub(r"(\d[\d,\.]*)\s+lakhs?\b", r"\1 లక్షలు", s, flags=re.IGNORECASE)
+
         return s
     if isinstance(obj, list):
         return [clean_grammar_typos(x, lang_hint=lang_hint) for x in obj]
     if isinstance(obj, dict):
-        cleaned = {}
-        for k, v in obj.items():
-            kh = "hi" if "hi" in k.lower() else ("gu" if "gu" in k.lower() else lang_hint)
-            cleaned[k] = clean_grammar_typos(v, lang_hint=kh)
-        return cleaned
+        return {k: clean_grammar_typos(v, lang_hint=lang_hint) for k, v in obj.items()}
     return obj
 
 
@@ -594,7 +727,6 @@ def extract_company_prefix_from_title(title):
 
 
 def extract_scrip_code_from_text(text, link=""):
-    """ફાઈલિંગ ટેક્સ્ટ અથવા લિંકમાંથી 6-અંકનો BSE Scrip Code (દા.ત. 544335) શોધે છે."""
     m_url = re.search(r"Scripcode=(\d{6})\b", str(link or ""), flags=re.I)
     if m_url:
         return m_url.group(1)
@@ -643,7 +775,6 @@ def get_entry_dt(entry):
 
 
 def is_order_win_filing(title, summary):
-    """માત્ર કંપનીને મળતા બિઝનેસ ઓર્ડર/કોન્ટ્રેક્ટ/LoA/L1 ફાઈલિંગને જ આગળ વધવા દે છે."""
     text = f"{title} {summary}"
     if NON_ORDER_EXCLUDE_PATTERN.search(text):
         return False
@@ -754,27 +885,43 @@ def compute_sebi_safe_analytics(company_names, order_val_cr, screener_info, exis
     low_52w = (screener_info or {}).get("low_52w")
 
     ratio_pct = None
-    impact_level_en = "Not Quantified"
-    impact_level_gu = "રકમ મુજબ મૂલ્યાંકન"
-    impact_level_hi = "आंकड़ों पर आधारित"
+    impact_levels = {
+        "en": "Not Quantified",
+        "gu": "રકમ મુજબ મૂલ્યાંકન",
+        "hi": "आंकड़ों पर आधारित",
+        "ta": "தரவு அடிப்படையிலானது",
+        "te": "డేటా ఆధారితం",
+    }
     impact_color = "#475569"
 
     if order_val_cr > 0 and mcap_cr > 0:
         ratio_pct = round((order_val_cr / mcap_cr) * 100.0, 2)
         if ratio_pct >= 5.0:
-            impact_level_en = "High Revenue Impact"
-            impact_level_gu = "ઊંચી રેવન્યુ અસર (High Impact)"
-            impact_level_hi = "उच्च रेवेन्यू प्रभाव (High Impact)"
+            impact_levels = {
+                "en": "High Revenue Impact",
+                "gu": "ઊંચી રેવન્યુ અસર (High Impact)",
+                "hi": "उच्च रेवेन्यू प्रभाव (High Impact)",
+                "ta": "அதிக வருவாய் தாக்கம் (High Impact)",
+                "te": "అధిక ఆదాయ ప్రభావం (High Impact)",
+            }
             impact_color = "#059669"
         elif ratio_pct >= 1.0:
-            impact_level_en = "Moderate Business Impact"
-            impact_level_gu = "મધ્યમ બિઝનેસ અસર (Moderate)"
-            impact_level_hi = "मध्यम बिजनेस प्रभाव (Moderate)"
+            impact_levels = {
+                "en": "Moderate Business Impact",
+                "gu": "મધ્યમ બિઝનેસ અસર (Moderate)",
+                "hi": "मध्यम बिजनेस प्रभाव (Moderate)",
+                "ta": "மிதமான வணிகத் தாக்கம் (Moderate)",
+                "te": "మధ్యస్థ వ్యాపార ప్రభావం (Moderate)",
+            }
             impact_color = "#0284c7"
         else:
-            impact_level_en = "Routine Order Addition"
-            impact_level_gu = "નિયમિત ઓર્ડર ઉમેરો (Routine)"
-            impact_level_hi = "नियमित ऑर्डर वृद्धि (Routine)"
+            impact_levels = {
+                "en": "Routine Order Addition",
+                "gu": "નિયમિત ઓર્ડર ઉમેરો (Routine)",
+                "hi": "नियमित ऑर्डर वृद्धि (Routine)",
+                "ta": "வழக்கமான ஆர்டர் சேர்க்கை (Routine)",
+                "te": "సాధారణ ఆర్డర్ జోడింపు (Routine)",
+            }
             impact_color = "#475569"
 
     from_high_pct = None
@@ -824,9 +971,8 @@ def compute_sebi_safe_analytics(company_names, order_val_cr, screener_info, exis
         "order_val_cr": order_val_cr,
         "mcap_cr": mcap_cr,
         "ratio_pct": ratio_pct,
-        "impact_level_en": impact_level_en,
-        "impact_level_gu": impact_level_gu,
-        "impact_level_hi": impact_level_hi,
+        "impact_levels": impact_levels,
+        "impact_level_en": impact_levels["en"],
         "impact_color": impact_color,
         "cmp": cmp_val,
         "high_52w": high_52w,
@@ -1492,15 +1638,9 @@ def extract_filing_document_text(link):
     return ""
 
 
-# ================= ZERO-TOLERANCE PYTHON VALIDATORS =================
+# ================= ZERO-TOLERANCE PER-LANGUAGE PYTHON VALIDATORS =================
 def flatten_faqs_text(faq_list):
     return " ".join(f"{f.get('q', '')} {f.get('a', '')}" for f in (faq_list or []) if isinstance(f, dict))
-
-
-def flatten_outlook_text(bundle, lang_code):
-    trig = bundle.get(f"outlook_triggers_{lang_code}") or []
-    risk = bundle.get(f"outlook_risks_{lang_code}") or []
-    return " ".join(str(x) for x in (trig + risk))
 
 
 def count_english_words(html_str, faqs_en=None):
@@ -1517,41 +1657,45 @@ def script_stats(text, unicode_range):
     return target_chars, ratio
 
 
-def check_cross_script_contamination(text, expected_lang):
-    """ગુજરાતીમાં હિન્દી/ઉર્દૂ, હિન્દીમાં ગુજરાતી/ઉર્દૂ કે અંગ્રેજીમાં કોઈ પણ અન્ય લિપિના અક્ષરો પકડે છે."""
+def check_cross_script_contamination(text, lang_code):
+    """5 ભાષાઓમાં એકબીજાની લિપિ કે ઉર્દૂ/અરબી/અન્ય લિપિના અક્ષરો ભળવા પર સખત બ્લોક."""
     plain = strip_html(text)
+    lang_name = LANG_DISPLAY[lang_code]["name"]
     errs = []
 
     if ARABIC_URDU_RE.search(plain):
         sample = ARABIC_URDU_RE.findall(plain)[:6]
-        errs.append(f"{expected_lang} text contains Arabic/Urdu script characters ({''.join(sample)}). Rewrite strictly in {expected_lang} script.")
+        errs.append(f"{lang_name} text contains Arabic/Urdu script characters ({''.join(sample)}). Rewrite strictly in {lang_name} script.")
 
-    if OTHER_FOREIGN_SCRIPT_RE.search(plain):
-        sample = OTHER_FOREIGN_SCRIPT_RE.findall(plain)[:6]
-        errs.append(f"{expected_lang} text contains foreign script characters ({''.join(sample)}).")
+    if UNSUPPORTED_SCRIPT_RE.search(plain):
+        sample = UNSUPPORTED_SCRIPT_RE.findall(plain)[:6]
+        errs.append(f"{lang_name} text contains unsupported foreign script characters ({''.join(sample)}).")
 
-    if expected_lang == "Gujarati":
-        dev_hits = re.findall(r"[\u0900-\u097F]+", plain)
-        if dev_hits:
-            errs.append(f"Gujarati text leaked Hindi/Devanagari words: {dev_hits[:5]}. Replace with pure Gujarati script.")
-    elif expected_lang == "Hindi":
-        gu_hits = re.findall(r"[\u0A80-\u0AFF]+", plain)
-        if gu_hits:
-            errs.append(f"Hindi text leaked Gujarati words: {gu_hits[:5]}. Replace with pure Hindi Devanagari script.")
-    elif expected_lang == "English":
-        indic_hits = re.findall(r"[\u0900-\u0D7F]+", plain)
-        if indic_hits:
-            errs.append(f"English text contains non-English Indic characters: {indic_hits[:5]}.")
+    if lang_code == "en":
+        for other_code, rng in SCRIPT_RANGES.items():
+            hits = re.findall(f"[{rng}]+", plain)
+            if hits:
+                errs.append(f"English text contains non-English ({other_code}) script characters: {hits[:4]}.")
+    else:
+        for other_code, rng in SCRIPT_RANGES.items():
+            if other_code == lang_code:
+                continue
+            hits = re.findall(f"[{rng}]+", plain)
+            if hits:
+                other_name = LANG_DISPLAY[other_code]["name"]
+                errs.append(f"{lang_name} text leaked {other_name} script words: {hits[:5]}. Use pure {lang_name} script only.")
 
     return errs
 
 
-def check_indic_table_localization(html_str, unicode_range, lang_label):
-    """ગુજરાતી અને હિન્દીના HTML <table> ના <th> અને <td> ખરેખર તે જ ભાષામાં છે કે નહીં તેની કડક તપાસ."""
+def check_indic_table_localization(html_str, lang_code):
+    """ગુજરાતી, હિન્દી, તમિલ અને તેલુગુના HTML <table> ના <th> અને <td> પૂરેપૂરા તે જ ભાષામાં છે કે નહીં તેની તપાસ."""
+    unicode_range = SCRIPT_RANGES[lang_code]
+    lang_label = LANG_DISPLAY[lang_code]["name"]
     errs = []
     tables = re.findall(r"<table\b.*?</table>", str(html_str or ""), flags=re.I | re.S)
     if not tables:
-        return [f"{lang_label} is missing the structured HTML <table> of verified order details."]
+        return [f"{lang_label} article is missing the structured HTML <table> of verified order details."]
 
     for t_idx, tbl in enumerate(tables, 1):
         ths = re.findall(r"<th\b[^>]*>(.*?)</th>", tbl, flags=re.I | re.S)
@@ -1564,13 +1708,12 @@ def check_indic_table_localization(html_str, unicode_range, lang_label):
             errs.append(f"{lang_label} table #{t_idx} headers (<th>) are NOT translated into {lang_label}: '{th_text}'.")
 
         td_c, td_r = script_stats(td_text, unicode_range)
-        if td_c < 25 or td_r < 0.40:
+        if td_c < 22 or td_r < 0.38:
             errs.append(f"{lang_label} table #{t_idx} cells (<td>) leaked into English (native_ratio={td_r:.2f}). Translate ALL labels and descriptions into {lang_label}.")
     return errs
 
 
 def detect_leaked_english_words(text, allowed_entity_words):
-    """ગુજરાતી/હિન્દી લખાણમાં ભૂલથી રહી ગયેલા રોજિંદા અંગ્રેજી શબ્દો કે શહેરોના નામો પકડે છે."""
     plain = strip_html(text)
     found = []
     for w in re.findall(r"\b[A-Za-z]{4,}\b", plain):
@@ -1582,28 +1725,33 @@ def detect_leaked_english_words(text, allowed_entity_words):
     return found
 
 
-def check_unverified_headquarters(en_html, gu_html, hi_html, source_text):
-    """ફાઈલિંગમાં રજિસ્ટર્ડ/હેડ ઓફિસનો ઉલ્લેખ ન હોય તો અંદાજથી લખાયેલું હેડક્વાર્ટર પકડે છે."""
-    errs = []
+def check_unverified_headquarters_single(html_str, lang_code, source_text):
+    """ફાઈલિંગમાં રજિસ્ટર્ડ/હેડ ઓફિસ ન હોય તો અંદાજથી લખાયેલું હેડક્વાર્ટર પકડે છે."""
     src_low = str(source_text or "").lower()
-    has_office_in_src = bool(re.search(r"\b(registered\s+office|head\s+office|corporate\s+office|headquarter)", src_low))
-
-    en_plain = strip_html(en_html)
-    hq_en = re.search(r"\b([A-Za-z]+)-headquartered\b|\bheadquartered\s+in\s+([A-Za-z\s]{3,25})|\b([A-Za-z]+)-based\s+(?:company|firm|player|builder|contractor|developer)", en_plain, flags=re.I)
-    if hq_en and not has_office_in_src:
-        errs.append(f"Unverified headquarters claim '{hq_en.group(0)}' in english_html (official filing does not state company headquarters). Remove it completely — NEVER guess company HQ from project location.")
-
-    gu_plain = strip_html(gu_html)
-    hq_gu = re.search(r"(મુંબઈ|દિલ્હી|અમદાવાદ|પુણે|બેંગલુરુ|ચેન્નાઈ|હૈદરાબાદ|કોલકાતા)\s+સ્થિત\s+(?:આ\s+)?(?:સ્મોલ-કેપ|મિડ-કેપ|લાર્જ-કેપ|કંપની|બાંધકામ|કન્સ્ટ્રક્શન)", gu_plain)
-    if hq_gu and not has_office_in_src:
-        errs.append(f"Unverified headquarters claim '{hq_gu.group(0)}' in gujarati_html. Remove it unless explicitly printed in the filing.")
-
-    hi_plain = strip_html(hi_html)
-    hq_hi = re.search(r"(मुंबई|दिल्ली|अहमदाबाद|पुणे|बेंगलुरु|चेन्नई|हैदराबाद|कोलकाता)\s+स्थित\s+(?:इस\s+|यह\s+)?(?:स्मॉल-कैप|मिड-कैप|लार्ज-कैप|कंपनी|निर्माण|कंस्ट्रक्शन)", hi_plain)
-    if hq_hi and not has_office_in_src:
-        errs.append(f"Unverified headquarters claim '{hq_hi.group(0)}' in hindi_html. Remove it unless explicitly printed in the filing.")
-
-    return errs
+    if re.search(r"\b(registered\s+office|head\s+office|corporate\s+office|headquarter)", src_low):
+        return []
+    plain = strip_html(html_str)
+    if lang_code == "en":
+        m = re.search(r"\b([A-Za-z]+)-headquartered\b|\bheadquartered\s+in\s+([A-Za-z\s]{3,25})|\b([A-Za-z]+)-based\s+(?:company|firm|player|builder|contractor|developer)", plain, flags=re.I)
+        if m:
+            return [f"Unverified headquarters claim '{m.group(0)}' in English article (not printed in filing). Remove it completely."]
+    elif lang_code == "gu":
+        m = re.search(r"(મુંબઈ|દિલ્હી|અમદાવાદ|પુણે|બેંગલુરુ|ચેન્નાઈ|હૈદરાબાદ|કોલકાતા)\s+સ્થિત\s+(?:આ\s+)?(?:સ્મોલ-કેપ|મિડ-કેપ|લાર્જ-કેપ|કંપની|બાંધકામ|કન્સ્ટ્રક્શન)", plain)
+        if m:
+            return [f"Unverified headquarters claim '{m.group(0)}' in Gujarati article. Remove it."]
+    elif lang_code == "hi":
+        m = re.search(r"(मुंबई|दिल्ली|अहमदाबाद|पुणे|बेंगलुरु|चेन्नई|हैदराबाद|कोलकाता)\s+स्थित\s+(?:इस\s+|यह\s+)?(?:स्मॉल-कैप|मिड-कैप|लार्ज-कैप|कंपनी|निर्माण|कंस्ट्रक्शन)", plain)
+        if m:
+            return [f"Unverified headquarters claim '{m.group(0)}' in Hindi article. Remove it."]
+    elif lang_code == "ta":
+        m = re.search(r"(மும்பை|டெல்லி|சென்னை|பெங்களூரு|ஹைதராபாத்|புனே|கொல்கத்தா|அகமதாபாத்)\s*(?:யை|ஐ)?\s*தலைமையிடமாக", plain)
+        if m:
+            return [f"Unverified headquarters claim '{m.group(0)}' in Tamil article. Remove it."]
+    elif lang_code == "te":
+        m = re.search(r"(ముంబై|ఢిల్లీ|చెన్నై|బెంగళూరు|హైదరాబాద్|పుణె|కోల్‌కతా|అహ్మదాబాద్)\s*ప్రధాన\s*కార్యాలయంగా", plain)
+        if m:
+            return [f"Unverified headquarters claim '{m.group(0)}' in Telugu article. Remove it."]
+    return []
 
 
 def find_copyright_overlaps(source_text, article_html, ngram_size=15):
@@ -1626,26 +1774,15 @@ def find_copyright_overlaps(source_text, article_html, ngram_size=15):
     return matches
 
 
-def run_hard_python_gate(bundle, source_text):
+def run_hard_python_gate_en(en_data, source_text):
+    """અંગ્રેજી માસ્ટર લેખ માટે ઝીરો-એરર Python Gate."""
     failures = []
+    faqs_en = en_data.get("faqs_en") or []
+    en_html = str(en_data.get("english_html", "")).strip()
 
-    faqs_en = bundle.get("faqs_en") or bundle.get("faqs_schema") or []
-    faqs_gu = bundle.get("faqs_gu") or []
-    faqs_hi = bundle.get("faqs_hi") or []
-
-    entity_blob = " ".join([
-        str(bundle.get("company_name", "")),
-        str(bundle.get("short_company_name", "")),
-        str(bundle.get("client_name", "")),
-    ])
-    allowed_entity_words = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", entity_blob)}
-
-    # 1. Meta Description સખત તપાસ
-    raw_meta = " ".join(str(bundle.get("meta_description") or "").split()).strip()
+    raw_meta = " ".join(str(en_data.get("meta_description") or "").split()).strip()
     if len(raw_meta) < 110 or len(raw_meta) > 155:
-        failures.append(
-            f"meta_description length ({len(raw_meta)}) must be a COMPLETE sentence between 115 and 152 characters (never cut off mid-thought)."
-        )
+        failures.append(f"meta_description length ({len(raw_meta)}) must be a COMPLETE sentence between 115 and 152 characters.")
     elif raw_meta[-1] not in ".!?":
         failures.append("meta_description must end with a complete period ('.').")
     else:
@@ -1653,254 +1790,222 @@ def run_hard_python_gate(bundle, source_text):
         if last_word in {"for", "of", "the", "to", "in", "on", "at", "by", "from", "with", "and", "or", "worth"}:
             failures.append(f"meta_description ends abruptly ('...{raw_meta[-25:]}'). Rewrite as a complete sentence under 150 chars.")
 
-    # 2. ગુજરાતી સખત તપાસ
-    gu_imp_c, gu_imp_r = script_stats(bundle.get("impact_gu", ""), r"\u0A80-\u0AFF")
-    if gu_imp_c < 20 or gu_imp_r < 0.45:
-        failures.append(f"impact_gu must be in natural Gujarati script (gu_chars={gu_imp_c}, ratio={gu_imp_r:.2f}).")
+    seo_title = str(en_data.get("seo_title_en", "")).strip()
+    if len(seo_title) < 38 or len(seo_title) > 78:
+        failures.append(f"seo_title_en length ({len(seo_title)}) must be between 40 and 76 characters for Google Discover/News CTR.")
+    if not TITLE_ORDER_CHECK_PATTERN.search(seo_title):
+        failures.append("seo_title_en must clearly include an order word (Order, Contract, LoA, L1, Project, or Deal).")
 
-    qs_gu = bundle.get("quick_story_gu", [])
-    if len(qs_gu) < 4:
-        failures.append("quick_story_gu must have 4-5 Gujarati bullet points.")
-    for idx, pt in enumerate(qs_gu, 1):
-        c, r = script_stats(pt, r"\u0A80-\u0AFF")
-        if c < 14 or r < 0.35:
-            failures.append(f"quick_story_gu bullet #{idx} leaked into English.")
-
-    gu_html = bundle.get("gujarati_html", "")
-    gu_all_text = " ".join([
-        gu_html, str(bundle.get("impact_gu", "")), " ".join(qs_gu),
-        flatten_faqs_text(faqs_gu), flatten_outlook_text(bundle, "gu"),
+    all_en_text = " ".join([
+        seo_title, raw_meta, en_html, str(en_data.get("impact_en", "")),
+        " ".join(str(x) for x in (en_data.get("quick_story_en") or [])),
+        flatten_faqs_text(faqs_en),
+        " ".join(str(x) for x in (en_data.get("outlook_triggers_en") or []) + (en_data.get("outlook_risks_en") or [])),
     ])
-    failures.extend(check_cross_script_contamination(gu_all_text, "Gujarati"))
-
-    gu_body_c, gu_body_r = script_stats(gu_html + " " + flatten_faqs_text(faqs_gu), r"\u0A80-\u0AFF")
-    if gu_body_c < 900 or gu_body_r < 0.55:
-        failures.append(f"gujarati_html too short or contains too much English (gu_chars={gu_body_c}, ratio={gu_body_r:.2f}).")
-    failures.extend(check_indic_table_localization(gu_html, r"\u0A80-\u0AFF", "Gujarati"))
-
-    for idx, h2_txt in enumerate(re.findall(r"<h2[^>]*>(.*?)</h2>", gu_html, flags=re.I | re.S), 1):
-        c, r = script_stats(h2_txt, r"\u0A80-\u0AFF")
-        if c < 6 or r < 0.40:
-            failures.append(f"gujarati_html <h2> #{idx} must be in Gujarati script.")
-        if any(tpl in strip_html(h2_txt).lower() for tpl in BANNED_TEMPLATE_HEADINGS):
-            failures.append(f"gujarati_html <h2> #{idx} uses a robotic/template heading.")
-
-    leaked_gu = detect_leaked_english_words(gu_all_text, allowed_entity_words)
-    if leaked_gu:
-        failures.append(f"Gujarati section has untranslated English words/city names: {leaked_gu[:6]}. Write them in natural Gujarati script.")
-
-    if len(faqs_gu) < 3:
-        failures.append("faqs_gu must contain 3 Gujarati FAQ items.")
-    else:
-        for idx, fq in enumerate(faqs_gu, 1):
-            c, r = script_stats(fq.get("q", "") + " " + fq.get("a", ""), r"\u0A80-\u0AFF")
-            if c < 18 or r < 0.45:
-                failures.append(f"faqs_gu item #{idx} must be fully in Gujarati script.")
-
-    # 3. હિન્દી સખત તપાસ
-    hi_imp_c, hi_imp_r = script_stats(bundle.get("impact_hi", ""), r"\u0900-\u097F")
-    if hi_imp_c < 20 or hi_imp_r < 0.45:
-        failures.append(f"impact_hi must be in natural Hindi Devanagari script (hi_chars={hi_imp_c}, ratio={hi_imp_r:.2f}).")
-
-    qs_hi = bundle.get("quick_story_hi", [])
-    if len(qs_hi) < 4:
-        failures.append("quick_story_hi must have 4-5 Hindi bullet points.")
-    for idx, pt in enumerate(qs_hi, 1):
-        c, r = script_stats(pt, r"\u0900-\u097F")
-        if c < 14 or r < 0.35:
-            failures.append(f"quick_story_hi bullet #{idx} leaked into English.")
-
-    hi_html = bundle.get("hindi_html", "")
-    hi_all_text = " ".join([
-        hi_html, str(bundle.get("impact_hi", "")), " ".join(qs_hi),
-        flatten_faqs_text(faqs_hi), flatten_outlook_text(bundle, "hi"),
-    ])
-    failures.extend(check_cross_script_contamination(hi_all_text, "Hindi"))
-
-    if re.search(r"नजर\s+रखेंगे[^।.]{0,120}नजर\s+रखेंगे", strip_html(hi_html)):
-        failures.append("hindi_html has a broken sentence repeating 'नजर रखेंगे' twice in the same sentence. Rewrite cleanly.")
-
-    hi_body_c, hi_body_r = script_stats(hi_html + " " + flatten_faqs_text(faqs_hi), r"\u0900-\u097F")
-    if hi_body_c < 900 or hi_body_r < 0.55:
-        failures.append(f"hindi_html too short or contains too much English (hi_chars={hi_body_c}, ratio={hi_body_r:.2f}).")
-    failures.extend(check_indic_table_localization(hi_html, r"\u0900-\u097F", "Hindi"))
-
-    for idx, h2_txt in enumerate(re.findall(r"<h2[^>]*>(.*?)</h2>", hi_html, flags=re.I | re.S), 1):
-        c, r = script_stats(h2_txt, r"\u0900-\u097F")
-        if c < 6 or r < 0.40:
-            failures.append(f"hindi_html <h2> #{idx} must be in Hindi Devanagari script.")
-        if any(tpl in strip_html(h2_txt).lower() for tpl in BANNED_TEMPLATE_HEADINGS):
-            failures.append(f"hindi_html <h2> #{idx} uses a robotic/grammatically broken heading.")
-
-    leaked_hi = detect_leaked_english_words(hi_all_text, allowed_entity_words)
-    if leaked_hi:
-        failures.append(f"Hindi section has untranslated English words/city names: {leaked_hi[:6]}. Write them in natural Hindi Devanagari script.")
-
-    if len(faqs_hi) < 3:
-        failures.append("faqs_hi must contain 3 Hindi FAQ items.")
-    else:
-        for idx, fq in enumerate(faqs_hi, 1):
-            c, r = script_stats(fq.get("q", "") + " " + fq.get("a", ""), r"\u0900-\u097F")
-            if c < 18 or r < 0.45:
-                failures.append(f"faqs_hi item #{idx} must be fully in Hindi Devanagari script.")
-
-    # 4. અંગ્રેજી, યુનિક હેડિંગ અને હ્યુમન રીડેબિલિટી તપાસ
-    en_html = bundle.get("english_html", "")
-    en_all_text = " ".join([
-        en_html, str(bundle.get("impact_en", "")), flatten_faqs_text(faqs_en), flatten_outlook_text(bundle, "en"),
-    ])
-    failures.extend(check_cross_script_contamination(en_all_text, "English"))
+    failures.extend(check_cross_script_contamination(all_en_text, "en"))
+    failures.extend(check_unverified_headquarters_single(en_html, "en", source_text))
 
     en_words = count_english_words(en_html, faqs_en)
     if en_words < MIN_ENGLISH_WORDS:
-        failures.append(
-            f"English article + FAQs is {en_words} words; add concrete, non-repetitive contract/financial context to reach 480-590 words (minimum {MIN_ENGLISH_WORDS})."
-        )
+        failures.append(f"English article + FAQs is {en_words} words; add concrete, non-filler context to reach 480-590 words (minimum {MIN_ENGLISH_WORDS}).")
+
+    if len(en_data.get("quick_story_en") or []) < 4:
+        failures.append("quick_story_en must have 4 crisp factual bullet points.")
     if len(faqs_en) < 3:
         failures.append("faqs_en must contain 3 factual English FAQ items.")
+    if len(en_data.get("outlook_triggers_en") or []) < 2 or len(en_data.get("outlook_risks_en") or []) < 2:
+        failures.append("outlook_triggers_en and outlook_risks_en must each contain 2 crisp factual points.")
+
+    if re.match(r"^<h[1-3]\b", en_html, flags=re.I):
+        failures.append("english_html starts directly with a heading tag instead of the opening news lead <p>. Remove the leading heading.")
+    if "**" in en_html or "##" in en_html or "|---" in en_html:
+        failures.append("english_html contains raw markdown (** or ##). Use clean HTML tags only.")
+    if "<table" not in en_html.lower():
+        failures.append("english_html is missing the structured HTML <table> of verified order details.")
 
     en_h2s = re.findall(r"<h2[^>]*>(.*?)</h2>", en_html, flags=re.I | re.S)
     if len(en_h2s) < 2:
-        failures.append("english_html must have at least 2 unique, story-specific <h2> headings for SEO readability.")
+        failures.append("english_html must have at least 2 unique, story-specific <h2> headings.")
     for h2_txt in en_h2s:
-        h2_low = strip_html(h2_txt).lower()
-        if any(tpl in h2_low for tpl in BANNED_TEMPLATE_HEADINGS):
-            failures.append(f"Generic/AI template H2 heading detected ('{strip_html(h2_txt)}'). Write a fresh, human news H2 naming the company/project.")
+        if any(tpl in strip_html(h2_txt).lower() for tpl in BANNED_TEMPLATE_HEADINGS):
+            failures.append(f"Generic/AI template H2 heading detected ('{strip_html(h2_txt)}'). Write a fresh story-specific H2.")
 
-    # મોબાઈલ ડિસ્કવર રીડેબિલિટી: કોઈ એક અંગ્રેજી પેરેગ્રાફ 95 શબ્દોથી લાંબો ન હોવો જોઈએ
     en_paras_raw = [strip_html(p) for p in re.findall(r"<p[^>]*>(.*?)</p>", en_html, flags=re.I | re.S)]
     long_paras = [idx for idx, p in enumerate(en_paras_raw, 1) if len(p.split()) > 95]
     if long_paras:
-        failures.append(f"english_html paragraph(s) {long_paras} exceed 95 words. Split long blocks into crisp 2-3 sentence newsroom paragraphs for mobile Google Discover readers.")
+        failures.append(f"english_html paragraph(s) {long_paras} exceed 95 words. Break into crisp 2-3 sentence paragraphs for mobile Discover readers.")
 
-    # લેખની શરૂઆત સીધી <p> થી જ થવી જોઈએ (H1 પછી તરત ડુપ્લિકેટ H2 બ્લોક)
-    for field in ["gujarati_html", "hindi_html", "english_html"]:
-        val = str(bundle.get(field, "")).strip()
-        if re.match(r"^<h[1-3]\b", val, flags=re.I):
-            failures.append(f"{field} starts directly with a heading tag instead of the opening news lead <p>. Remove the leading heading (page already has <h1>).")
-        if "**" in val or "##" in val or "|---" in val:
-            failures.append(f"{field} contains raw markdown (** or ##). Use clean HTML tags only.")
-        if "<table" not in val.lower():
-            failures.append(f"{field} is missing the structured HTML <table> of verified order details.")
-
-    # 5. અંદાજથી લખાયેલું હેડક્વાર્ટર બ્લોક કરો
-    failures.extend(check_unverified_headquarters(en_html, gu_html, hi_html, source_text))
-
-    # 6. ત્રણેય ભાષામાં ઓર્ડર વેલ્યુની એકરૂપતા
-    try:
-        ov_num = float(bundle.get("order_value_cr") or 0)
-    except Exception:
-        ov_num = 0.0
-    if ov_num > 0:
-        num_tokens = {f"{ov_num:.2f}".rstrip("0").rstrip("."), f"{ov_num:.1f}".rstrip("0").rstrip("."), str(int(round(ov_num)))}
-        for lang_k, body_txt in [("english_html", en_html), ("gujarati_html", gu_html), ("hindi_html", hi_html)]:
-            plain_no_comma = strip_html(body_txt).replace(",", "")
-            if not any(tok in plain_no_comma for tok in num_tokens):
-                failures.append(f"Order value ({ov_num} Cr) missing or mismatched inside {lang_k}.")
-
-    # 7. ફાઇનાન્શિયલ સ્નેપશોટ / 52-Week રિપીટેશન ચેક
-    en_plain_low = strip_html(en_html).lower()
-    en_paras = [p.lower() for p in en_paras_raw]
-    if any(re.search(r"\b52[\s-]*week\b|\b52w\b", p) for p in en_paras):
-        failures.append("english_html repeats 52-week high/low stock price inside prose paragraphs (already shown in Financial Snapshot & Price Zone box). Remove 52-week range from prose.")
+    en_paras_low = [p.lower() for p in en_paras_raw]
+    if any(re.search(r"\b52[\s-]*week\b|\b52w\b", p) for p in en_paras_low):
+        failures.append("english_html repeats 52-week high/low stock price in prose (already displayed in widgets). Remove 52-week range from prose.")
     fin_metric_paras = sum(
-        1 for p in en_paras
+        1 for p in en_paras_low
         if re.search(r"\b(return on equity|roe)\b", p) and re.search(r"\b(return on capital employed|roce|p/e|price-to-earnings)\b", p)
     )
     if fin_metric_paras >= 2:
-        failures.append("english_html repeats financial snapshot metrics (ROE/ROCE/P/E) in multiple paragraphs. Mention balance-sheet context concisely at most once.")
+        failures.append("english_html repeats financial snapshot metrics (ROE/ROCE/P/E) in multiple paragraphs.")
 
-    # 8. SEBI, ટાઈપો, XBRL (False), શાબ્દિક અનુવાદ & AI-Cliché તપાસ
-    combined_low = " ".join([
-        en_plain_low, strip_html(gu_html).lower(), strip_html(hi_html).lower(),
-        flatten_faqs_text(faqs_en).lower(), flatten_faqs_text(faqs_gu).lower(), flatten_faqs_text(faqs_hi).lower(),
-        flatten_outlook_text(bundle, "en").lower(), flatten_outlook_text(bundle, "gu").lower(), flatten_outlook_text(bundle, "hi").lower(),
-    ])
-    found_cliches = [p for p in BANNED_AI_PHRASES if p in combined_low]
+    found_cliches = [p for p in BANNED_AI_PHRASES if p in all_en_text.lower()]
     if found_cliches:
-        failures.append(f"Banned AI/SEBI-unsafe/literal-translation phrases detected: {found_cliches}. Rewrite naturally like a human financial reporter.")
+        failures.append(f"Banned AI/SEBI-unsafe phrases in English: {found_cliches}. Rewrite like a human Mumbai business reporter.")
 
     overlaps = find_copyright_overlaps(source_text, en_html, ngram_size=15)
     if overlaps:
         failures.append(f"Copyright overlap (15+ words matched source): {overlaps[:3]}.")
 
-    # 9. SEO ટાઈટલ તપાસ (ગૂગલ ન્યૂઝ & ડિસ્કવર CTR)
-    short_comp = str(bundle.get("short_company_name", "")).strip()
-    if len(short_comp) > 26:
-        bundle["short_company_name"] = short_comp[:24].strip()
-
-    seo_title = str(bundle.get("seo_title_en", "")).strip()
-    if len(seo_title) < 38 or len(seo_title) > 78:
-        failures.append(f"seo_title_en length ({len(seo_title)}) must be between 40 and 76 characters for Google Discover/News #1 CTR.")
-    if not TITLE_ORDER_CHECK_PATTERN.search(seo_title):
-        failures.append("seo_title_en must clearly include an order word (Order, Contract, LoA, L1, Project, or Deal).")
-
-    # 10. Outlook Triggers & Risks ચેક
-    for lc in ("en", "gu", "hi"):
-        if len(bundle.get(f"outlook_triggers_{lc}") or []) < 2 or len(bundle.get(f"outlook_risks_{lc}") or []) < 2:
-            failures.append(f"outlook_triggers_{lc} and outlook_risks_{lc} must each contain 2 crisp factual points.")
-
-    python_score = 100 if not failures else max(0, 100 - (len(failures) * 15))
-    return python_score, failures
+    py_score = 100 if not failures else max(0, 100 - (len(failures) * 15))
+    return py_score, failures
 
 
-def run_final_pre_publish_html_gate(post_html, seo_title, meta_desc):
-    """પબ્લિશ થતા પહેલાં ફાઈનલ બનેલા HTML ની અંતિમ તપાસ — એક પણ ભૂલ હોય તો પોસ્ટ રોકી દેશે."""
+def run_hard_python_gate_native(lang_data, lang_code, en_data, source_text):
+    """ગુજરાતી, હિન્દી, તમિલ અને તેલુગુ — દરેક ભાષા માટે અલગ ઝીરો-એરર Python Gate."""
+    failures = []
+    rng = SCRIPT_RANGES[lang_code]
+    lang_name = LANG_DISPLAY[lang_code]["name"]
+
+    title_l = str(lang_data.get("seo_title") or "").strip()
+    meta_l = str(lang_data.get("meta_description") or "").strip()
+    impact_l = str(lang_data.get("impact") or "").strip()
+    qs_l = lang_data.get("quick_story") or []
+    trig_l = lang_data.get("outlook_triggers") or []
+    risk_l = lang_data.get("outlook_risks") or []
+    html_l = str(lang_data.get("body_html") or "").strip()
+    faqs_l = lang_data.get("faqs") or []
+
+    entity_blob = " ".join([
+        str(en_data.get("company_name", "")),
+        str(en_data.get("short_company_name", "")),
+        str(en_data.get("client_name", "")),
+    ])
+    allowed_entity_words = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", entity_blob)}
+
+    # SEO ટાઈટલ અને Meta Description ચેક
+    t_c, t_r = script_stats(title_l, rng)
+    if len(title_l) < 25 or len(title_l) > 105 or t_c < 10 or t_r < 0.35:
+        failures.append(f"{lang_name} seo_title ('{title_l[:40]}...') must be 30-95 chars and written naturally in {lang_name} script.")
+
+    m_c, m_r = script_stats(meta_l, rng)
+    if len(meta_l) < 75 or len(meta_l) > 165 or m_c < 25 or m_r < 0.45:
+        failures.append(f"{lang_name} meta_description ({len(meta_l)} chars) must be a complete 90-152 char sentence in {lang_name} script.")
+
+    imp_c, imp_r = script_stats(impact_l, rng)
+    if imp_c < 18 or imp_r < 0.45:
+        failures.append(f"{lang_name} impact summary must be written naturally in {lang_name} script.")
+
+    if len(qs_l) < 4:
+        failures.append(f"{lang_name} quick_story must have 4 crisp bullet points.")
+    for idx, pt in enumerate(qs_l, 1):
+        c, r = script_stats(pt, rng)
+        if c < 12 or r < 0.35:
+            failures.append(f"{lang_name} quick_story bullet #{idx} leaked into English.")
+
+    if len(trig_l) < 2 or len(risk_l) < 2:
+        failures.append(f"{lang_name} outlook_triggers and outlook_risks must each have 2 factual points.")
+
+    if len(faqs_l) < 3:
+        failures.append(f"{lang_name} faqs must contain 3 FAQ items.")
+    else:
+        for idx, fq in enumerate(faqs_l, 1):
+            c, r = script_stats(f"{fq.get('q', '')} {fq.get('a', '')}", rng)
+            if c < 18 or r < 0.45:
+                failures.append(f"{lang_name} FAQ #{idx} must be fully in {lang_name} script.")
+
+    # આખા કન્ટેન્ટ પર લિપિ શુદ્ધિ, ટેબલ અને અંગ્રેજી લીકેજ ચેક
+    all_text = " ".join([
+        title_l, meta_l, impact_l, " ".join(str(x) for x in qs_l),
+        html_l, flatten_faqs_text(faqs_l),
+        " ".join(str(x) for x in (trig_l + risk_l)),
+    ])
+    failures.extend(check_cross_script_contamination(all_text, lang_code))
+    failures.extend(check_unverified_headquarters_single(html_l, lang_code, source_text))
+    failures.extend(check_indic_table_localization(html_l, lang_code))
+
+    body_c, body_r = script_stats(html_l + " " + flatten_faqs_text(faqs_l), rng)
+    if body_c < 850 or body_r < 0.55:
+        failures.append(f"{lang_name} body_html too short or contains too much English (chars={body_c}, ratio={body_r:.2f}).")
+
+    if re.match(r"^<h[1-3]\b", html_l, flags=re.I):
+        failures.append(f"{lang_name} body_html starts with a heading instead of opening news lead <p>. Remove leading heading.")
+    if "**" in html_l or "##" in html_l or "|---" in html_l:
+        failures.append(f"{lang_name} body_html contains raw markdown (** or ##). Use clean HTML only.")
+
+    h2s = re.findall(r"<h2[^>]*>(.*?)</h2>", html_l, flags=re.I | re.S)
+    if len(h2s) < 2:
+        failures.append(f"{lang_name} body_html must include at least 2 natural story-specific <h2> headings.")
+    for idx, h2_txt in enumerate(h2s, 1):
+        c, r = script_stats(h2_txt, rng)
+        if c < 6 or r < 0.40:
+            failures.append(f"{lang_name} <h2> #{idx} must be in {lang_name} script.")
+        if any(tpl in strip_html(h2_txt).lower() for tpl in BANNED_TEMPLATE_HEADINGS):
+            failures.append(f"{lang_name} <h2> #{idx} uses a robotic/template heading.")
+
+    leaked_en = detect_leaked_english_words(all_text, allowed_entity_words)
+    if leaked_en:
+        failures.append(f"{lang_name} text has untranslated English words/city names: {leaked_en[:6]}. Write them naturally in {lang_name} script.")
+
+    if lang_code == "hi" and re.search(r"नजर\s+रखेंगे[^।.]{0,120}नजर\s+रखेंगे", strip_html(html_l)):
+        failures.append("Hindi body_html repeats 'नजर रखेंगे' twice in the same sentence. Rewrite cleanly.")
+
+    # ઓર્ડર વેલ્યુ ક્રોસ-ચેક
+    try:
+        ov_num = float(en_data.get("order_value_cr") or 0)
+    except Exception:
+        ov_num = 0.0
+    if ov_num > 0:
+        num_tokens = {f"{ov_num:.2f}".rstrip("0").rstrip("."), f"{ov_num:.1f}".rstrip("0").rstrip("."), str(int(round(ov_num)))}
+        plain_no_comma = strip_html(html_l).replace(",", "")
+        if not any(tok in plain_no_comma for tok in num_tokens):
+            failures.append(f"Order value ({ov_num} Cr) missing or mismatched inside {lang_name} body_html.")
+
+    found_cliches = [p for p in BANNED_AI_PHRASES if p in all_text.lower()]
+    if found_cliches:
+        failures.append(f"Banned AI/SEBI-unsafe/literal-translation phrases in {lang_name}: {found_cliches}. Rewrite naturally.")
+
+    py_score = 100 if not failures else max(0, 100 - (len(failures) * 15))
+    return py_score, failures
+
+
+def run_final_pre_publish_html_gate(lang_payloads):
+    """5 ભાષાના ફાઈનલ HTML બન્યા પછી અપલોડ પહેલાંની અંતિમ તપાસ — એક પણ ભૂલ હોય તો પોસ્ટ અટકી જશે."""
     errors = []
+    for lc, item in lang_payloads.items():
+        post_html = str(item.get("body_html") or "")
+        title = str(item.get("title") or "")
+        meta_desc = str(item.get("description") or "")
 
-    if "'Inter'" not in post_html:
-        errors.append("Missing 'Inter' font-family inside <article> tag.")
+        if re.search(r"<table\b[^>]*(?:border|cellpadding|cellspacing)=", post_html, flags=re.I):
+            errors.append(f"[{lc}] Legacy HTML attributes found on <table> tag.")
+        if ARABIC_URDU_RE.search(post_html):
+            errors.append(f"[{lc}] Arabic/Urdu characters leaked into final HTML.")
 
-    if re.search(r"<table\b[^>]*(?:border|cellpadding|cellspacing)=", post_html, flags=re.I):
-        errors.append("Legacy HTML attributes (border/cellpadding/cellspacing) found on <table> tag.")
+        if lc == "gu" and re.search(r"\b[1234]મો\b", post_html):
+            errors.append("[gu] Broken Gujarati ordinal found in final HTML.")
+        if lc == "hi" and re.search(r"\b[12346]वां\b", post_html):
+            errors.append("[hi] Broken Hindi ordinal found in final HTML.")
 
-    if re.search(r"\b[1234]મો\b", post_html):
-        errors.append("Broken Gujarati ordinal (1મો/2મો/3મો/4મો) found in final HTML.")
-    if re.search(r"\b[12346]वां\b", post_html):
-        errors.append("Broken Hindi ordinal (1वां/2वां/3वां/4वां/6वां) found in final HTML.")
+        if lc != "en":
+            if re.search(r"<th[^>]*>\s*(Parameter|Details)\s*</th>", post_html, flags=re.I):
+                errors.append(f"[{lc}] Untranslated English table header found.")
+            # લિપિ શુદ્ધિ (બટન બાર કાઢીને બાકીના આર્ટિકલ પર ચેક કરો)
+            body_no_bar = re.sub(r'<nav\s+class="mm-langbar".*?</nav>', " ", post_html, flags=re.I | re.S)
+            body_no_ld = re.sub(r'<script[^>]*>.*?</script>', " ", body_no_bar, flags=re.I | re.S)
+            for other_c, rng in SCRIPT_RANGES.items():
+                if other_c != lc and re.search(f"[{rng}]", strip_html(body_no_ld)):
+                    errors.append(f"[{lc}] Cross-script leak from '{other_c}' detected in final HTML.")
 
-    if ARABIC_URDU_RE.search(post_html):
-        errors.append("Arabic/Urdu characters leaked into final HTML.")
+        ld_blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', post_html, flags=re.S)
+        if len(ld_blocks) < 2:
+            errors.append(f"[{lc}] Missing NewsArticle or FAQPage JSON-LD schema.")
+        for idx, blk in enumerate(ld_blocks, 1):
+            try:
+                json.loads(blk)
+            except Exception as je:
+                errors.append(f"[{lc}] Invalid JSON-LD block #{idx}: {je}")
 
-    for bad_tok in [
-        "पॉड ऐश", "पॉड एश", "formal ઘોષણા", "થયેલું વ્યવહાર", "बाजार आदेश",
-        "(False)", "(True)", "(ખોટું)", "(સાચું)", "જીવવામાં આવેલા",
-        "કરવાનો સમયમર્યાદા", "કરવાનો સમયપત્રક", "तार्किक चुनौती",
-        "बाजार के जानकारों का कहना है", "બૌર્સીસ", "વિંડોઝમાં", "રિયલૅઝેશન",
-        "ई-नीलामी वास्तुकला", "अनुसूचित इवेंट्स", "परिचालन दृश्यता",
-        "ઓપરેશનલ દ્રશ્યતા", "આદેશનો અમલ",
-    ]:
-        if bad_tok.lower() in post_html.lower():
-            errors.append(f"Forbidden typo/artifact '{bad_tok}' leaked into final HTML.")
-
-    gu_pane = re.search(r'data-lang="gu".*?data-lang="hi"', post_html, flags=re.S)
-    hi_pane = re.search(r'data-lang="hi".*?<hr ', post_html, flags=re.S)
-    if gu_pane:
-        gu_block = gu_pane.group(0)
-        if re.search(r"<th[^>]*>\s*(Parameter|Details)\s*</th>", gu_block, flags=re.I):
-            errors.append("Untranslated English table header found inside Gujarati pane.")
-        if re.search(r"[\u0900-\u097F]", strip_html(gu_block)):
-            errors.append("Hindi/Devanagari characters leaked inside Gujarati pane.")
-    if hi_pane:
-        hi_block = hi_pane.group(0)
-        if re.search(r"<th[^>]*>\s*(Parameter|Details)\s*</th>", hi_block, flags=re.I):
-            errors.append("Untranslated English table header found inside Hindi pane.")
-        if re.search(r"[\u0A80-\u0AFF]", strip_html(hi_block)):
-            errors.append("Gujarati characters leaked inside Hindi pane.")
-
-    ld_blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', post_html, flags=re.S)
-    if len(ld_blocks) < 2:
-        errors.append("Missing NewsArticle or FAQPage JSON-LD schema.")
-    for idx, blk in enumerate(ld_blocks, 1):
-        try:
-            json.loads(blk)
-        except Exception as je:
-            errors.append(f"Invalid JSON-LD block #{idx}: {je}")
-
-    if len(meta_desc) < 100 or len(meta_desc) > 158:
-        errors.append(f"Final meta_desc length invalid ({len(meta_desc)} chars).")
-    if len(seo_title) < 35 or len(seo_title) > 85:
-        errors.append(f"Final seo_title length invalid ({len(seo_title)} chars).")
+        if len(meta_desc) < 70 or len(meta_desc) > 160:
+            errors.append(f"[{lc}] Invalid meta description length ({len(meta_desc)} chars).")
+        if len(title) < 25 or len(title) > 110:
+            errors.append(f"[{lc}] Invalid title length ({len(title)} chars).")
 
     if errors:
         raise ValueError("FINAL PRE-PUBLISH HTML GATE BLOCKED POST -> " + " | ".join(errors))
@@ -2008,13 +2113,21 @@ def fit_single_or_two_line_title(draw, text, max_width, start_size=50, min_size=
     return fnt, wrap_lines_to_pixel_width(draw, text, fnt, max_width)[:max_lines]
 
 
-def create_local_thumbnail(short_company_name, headline_short, cap_category, source_name, file_hash):
+def create_local_thumbnail(short_company_name, headline_short, cap_category, source_name, file_hash, ratio_pct=None):
+    """ઓર્ડરના પ્રભાવ મુજબ કલર થીમ બદલે છે જેથી Google Discover માં CTR વધે."""
     W, H = 1280, 720
     base = Image.new("RGBA", (W, H), (245, 247, 250, 255))
     draw = ImageDraw.Draw(base)
 
-    badge_text = "ORDER WIN"
-    accent, glow = (15, 118, 110, 255), (20, 184, 166, 55)
+    if ratio_pct is not None and ratio_pct >= 5.0:
+        badge_text = "BIG ORDER WIN"
+        accent, glow = (5, 150, 105, 255), (16, 185, 129, 60)
+    elif ratio_pct is not None and ratio_pct >= 1.0:
+        badge_text = "ORDER WIN"
+        accent, glow = (29, 78, 216, 255), (59, 130, 246, 55)
+    else:
+        badge_text = "ORDER WIN"
+        accent, glow = (15, 118, 110, 255), (20, 184, 166, 55)
 
     draw.ellipse([700, 60, 1250, 610], fill=glow)
 
@@ -2086,9 +2199,8 @@ def create_local_thumbnail(short_company_name, headline_short, cap_category, sou
     return out_path
 
 
-# ================= HUMAN-FIRST & GOOGLE #1 SEO MULTILINGUAL PIPELINE =================
+# ================= HUMAN-FIRST 5-LANGUAGE PIPELINE (PER-LANGUAGE AUDIT) =================
 def wrap_tables_for_mobile(html_str):
-    """જૂના border/cellpadding/style એટ્રિબ્યુટ્સ સાફ કરીને મોબાઈલ-ફ્રેન્ડલી ટેબલ રેપર લગાવે છે."""
     cleaned = re.sub(r"<table\b[^>]*>", "<table>", str(html_str or ""), flags=re.IGNORECASE)
     cleaned = re.sub(
         r'<div\s+class=["\']mm-table-wrap["\']>\s*(<table\b.*?</table>)\s*</div>',
@@ -2116,11 +2228,11 @@ ASSIGNED NEWSROOM ANGLE FOR THIS SPECIFIC STORY (FOLLOW THIS SO EVERY ARTICLE FE
 
 HOW REAL HUMAN BUSINESS JOURNALISTS WRITE (ZERO AI SIGNATURE):
 - START `english_html` DIRECTLY WITH `<p>...</p>` (the opening news lead). NEVER start with an `<h2>` heading!
-- Write short, punchy paragraphs (2 to 3 sentences, ALWAYS under 80 words per `<p>`). Mobile Google Discover readers scan fast.
+- Write short, punchy paragraphs (2 to 3 sentences, ALWAYS under 80 words per `<p>`).
 - Lead with concrete facts in plain active voice: Company name, exact ₹ value, client name, and exact work scope in the first 50 words.
 - Use simple everyday business verbs ("won", "secured", "signed", "will handle", "covers") instead of stiff AI verbs ("bolsters", "reinforces", "underscores", "entails", "navigates").
 - STRICTLY BANNED AI-TELL PHRASES: NEVER write "market participants tracking the counter", "stakeholders and market participants will monitor", "prominent small-cap corporate entity", "robust balance-sheet footing", "steady operational visibility", "predictable service fee inflows", "transparent regulatory disclosures", "capital-intensive sector", "remains to be seen", "testament to", "paving the way", "game-changer", "delve into", "in conclusion".
-- NEVER wrap up with a generic filler closing paragraph ("With clear timelines, the company continues to secure consistent business..."). End on a concrete, story-specific operational detail or milestone.
+- NEVER end with a generic filler wrap-up paragraph. End on a concrete, story-specific operational detail or milestone.
 - ZERO-GUESSING INTEGRITY:
   - NEVER guess company headquarters/city (do NOT write "Mumbai-headquartered" or "Delhi-based") unless explicitly printed in the filing.
   - NEVER invent analyst quotes, timestamps, or stock-price reactions.
@@ -2140,8 +2252,8 @@ CRITICAL TABLE RULE:
 GOOGLE NEWS #1 SEO & SEBI RULES:
 1. NO REPETITION WITH PAGE WIDGETS: A Financial Snapshot table and a 52-Week Price Zone box are shown below the article. NEVER write the 52-week high/low range or recite all ratios in prose — weave at most 1 brief, relevant balance-sheet or order-to-MCap observation naturally.
 2. STRICT SEBI COMPLIANCE: ZERO price targets, ZERO stock-price predictions, ZERO Buy/Sell/Hold advice.
-3. CRISP DEPTH (470 to 590 WORDS in `english_html`, EXCLUDING FAQs): Every sentence must carry real information — zero MBA-textbook padding. Use 2 or 3 fresh, story-specific `<h2>` headings (NEVER generic headings like "Business Model and Market Standing" or "Contract Specifications and Statutory Disclosures").
-4. HIGH-CTR GOOGLE DISCOVER TITLE: 48-72 chars, company name first, exact ₹ value, client/project hook, strictly factual (zero clickbait).
+3. CRISP DEPTH (470 to 580 WORDS in `english_html`, EXCLUDING FAQs): Every sentence must carry real information — zero MBA-textbook padding. Use 2 or 3 fresh, story-specific `<h2>` headings.
+4. HIGH-CTR GOOGLE DISCOVER TITLE: 48-72 chars, company name first, exact ₹ value, client/project hook, strictly factual.
 5. COMPLETE META DESCRIPTION: 120-148 char complete English sentence ending with a period.
 6. Put 3 crisp, high-search-intent FAQs strictly in `faqs_en` (NOT inside `english_html`).
 7. Always write "a Rs 472 crore order" or "a ₹472 crore order" — NEVER "an Rs".
@@ -2164,7 +2276,7 @@ Return ONLY valid JSON:
   "quick_story_en": ["Fact-rich crisp bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
   "outlook_triggers_en": ["SEBI-safe business/revenue visibility trigger 1", "Operational/sector trigger 2"],
   "outlook_risks_en": ["Key execution/margin/working-capital risk 1", "Client/timeline checkpoint 2"],
-  "english_html": "<p>Crisp 2-3 sentence opening lead...</p><p>...</p><h2>Story-Specific Human Heading</h2>...(470-590 words, NO leading H2, NO FAQs).",
+  "english_html": "<p>Crisp 2-3 sentence opening lead...</p><p>...</p><h2>Story-Specific Human Heading</h2>...(470-580 words, NO leading H2, NO FAQs).",
   "faqs_en": [
     {{"q": "What is the exact value of the new order won by {short_company_name}?", "a": "Direct 2-sentence factual answer."}},
     {{"q": "Who awarded the contract to {short_company_name} and what is the scope of work?", "a": "Direct 2-sentence factual answer."}},
@@ -2173,51 +2285,102 @@ Return ONLY valid JSON:
 }}
 """
     raw = call_gemini_json(prompt, temperature=0.4, models=WRITE_MODELS)
-    return clean_grammar_typos(json.loads(raw), lang_hint="en")
+    return clean_grammar_typos(enforce_english_digits(json.loads(raw)), lang_hint="en")
 
 
-def step2_write_native_language(en_data, target_lang_name, lang_code, company_name, short_company_name):
+def audit_and_fix_english(en_data, filing_context, python_failures):
+    failure_block = (
+        "CRITICAL ERRORS FOUND BY PYTHON GATE (MUST FIX 100%):\n- " + "\n- ".join(python_failures)
+        if python_failures else
+        "Automated Python Gate passed 100/100! Now do a ruthless Chief Editor & Human-Voice check. Rewrite any robotic, bloated, or AI-sounding line into sharp Indian business journalism."
+    )
+    prompt = f"""
+You are the Ruthless Chief Editor of 'Market Munafa'. Audit and polish this English order-win JSON against the Official Exchange Filing so it reads 100% HUMAN-WRITTEN, SEBI-safe, and Google News #1 ready.
+
+{filing_context}
+
+{failure_block}
+
+CHECKLIST:
+1. Verify `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, and every number match the filing verbatim.
+2. Delete any guessed company headquarters, fabricated analyst quotes, or stock-price reactions.
+3. Kill ALL AI fluff ("bolsters", "reinforces", "operational visibility", "market participants tracking", generic wrap-ups). Keep paragraphs crisp (2-3 sentences, under 80 words each).
+4. Start `english_html` with `<p>` (NO leading `<h2>`), include plain `<table>` without inline attributes, NO 52-week high/low in prose, NO raw `(False)` booleans, NO 15+ word verbatim copying from the filing.
+5. Ensure `english_html` + `faqs_en` is at least {MIN_ENGLISH_WORDS} words, `seo_title_en` is 45-75 chars, and `meta_description` is a complete 120-148 char sentence.
+6. Give `"editor_score": 100` and `"issues_found": []` ONLY when ZERO errors and ZERO AI-sounding sentences remain.
+
+Return ONLY valid JSON with all keys of the input object PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
+
+CURRENT ENGLISH JSON:
+{json.dumps(en_data, ensure_ascii=False)}
+"""
+    raw = call_gemini_json(prompt, temperature=0.15, models=WRITE_MODELS)
+    return clean_grammar_typos(enforce_english_digits(json.loads(raw)), lang_hint="en")
+
+
+def _get_native_style_instructions(lang_code):
     if lang_code == "gu":
-        style_ref = "Divya Bhaskar Business / Gujarat Samachar Business"
-        lang_rules = (
-            "- PURE GUJARATI SCRIPT ONLY: NEVER mix even ONE Hindi/Devanagari character (`कि`) or ONE Arabic/Urdu character (`مال`) inside Gujarati text!\n"
-            "- START `gujarati_html` DIRECTLY WITH `<p>...</p>` (no leading `<h2>`). Keep paragraphs short (2-3 sentences).\n"
-            "- Write the way a fluent Gujarati business reporter writes today — warm, crisp, direct, ZERO word-for-word English translation.\n"
-            "- Use plain `<table>` with NO inline attributes. EVERY header and cell inside the 2-column HTML `<table>` MUST be in natural Gujarati (`વિગત` | `માહિતી`, `ઓર્ડરનું મૂલ્ય`, `ક્લાયન્ટ / કંપની`, `ઓર્ડરનો પ્રકાર`, `ડોમેસ્ટિક/ઇન્ટરનેશનલ`, `કામની વિગત`, `સમયમર્યાદા`, `સંબંધિત પક્ષકાર ખુલાસો`).\n"
-            "- NEVER write raw booleans like `ના (ખોટું)` or `(False)`. Write `ના (કોઈ પ્રમોટર હિત નથી)`.\n"
-            "- Write ALL Indian city and state names in Gujarati script (`થાણે`, `મુંબઈ`, `મહારાષ્ટ્ર`, `ગુજરાત`).\n"
-            "- AVOID MACHINE-TRANSLATED GUJARATI: Write `કામગીરીમાં સ્થિરતા` (NEVER `ઓપરેશનલ દ્રશ્યતા`), `કરારનો અમલ` (NEVER `આદેશનો અમલ`), `નિયમિતતા`/`સંખ્યા` (NEVER `આવર્તન`), `શેરબજારમાં` (NEVER `બૌર્સીસ પર`), `સમયગાળામાં` (NEVER `વિંડોઝમાં`), `રોકડ પ્રવાહ` (NEVER `રોકડ પ્રવાહનું ઉત્પાદન`), `વધુ મૂડીની જરૂરિયાતવાળા` (NEVER `મૂડી-સઘન`), `ઓપરેટિંગ માર્જિન` (NEVER `ઓપરેશનલ ગુણોત્તર`), `માલવહન ખર્ચમાં વધારા` (NEVER `નૂર ફુગાવા`), `વસૂલાત` (NEVER `રિયલૅઝેશન`), `મેળવેલા` (NEVER `જીવવામાં આવેલા`), `કામ પૂર્ણ કરવાની સમયમર્યાદા`, `થયેલો વ્યવહાર`."
+        return (
+            "Divya Bhaskar Business / Gujarat Samachar Business",
+            "- PURE GUJARATI SCRIPT ONLY: ZERO Hindi/Devanagari (`कि`) or Urdu/Arabic (`مال`) or Tamil/Telugu characters.\n"
+            "- Write like a fluent Gujarati business reporter speaking to Gujarati investors today — crisp, natural, ZERO word-for-word English translation.\n"
+            "- Plain 2-column `<table>` headers & cells 100% in Gujarati (`વિગત` | `માહિતી`, `ઓર્ડરનું મૂલ્ય`, `ક્લાયન્ટ / કંપની`, `ઓર્ડરનો પ્રકાર`, `ડોમેસ્ટિક/ઇન્ટરનેશનલ`, `કામની વિગત`, `સમયમર્યાદા`, `સંબંધિત પક્ષકાર ખુલાસો`).\n"
+            "- Write ALL Indian city/state names in Gujarati (`થાણે`, `મુંબઈ`, `મહારાષ્ટ્ર`, `ગુજરાત`).\n"
+            "- Use natural Gujarati terms: `કામગીરીમાં સ્થિરતા` (NOT `ઓપરેશનલ દ્રશ્યતા`), `કરારનો અમલ` (NOT `આદેશનો અમલ`), `શેરબજારમાં` (NOT `બૌર્સીસ પર`), `સમયગાળામાં` (NOT `વિંડોઝમાં`), `મેળવેલા` (NOT `જીવવામાં આવેલા`), `ના (કોઈ પ્રમોટર હિત નથી)` (NOT `ના (ખોટું)`)."
         )
-    else:
-        style_ref = "Economic Times Hindi / Mint Hindi"
-        lang_rules = (
-            "- PURE HINDI DEVANAGARI SCRIPT ONLY: NEVER mix even ONE Gujarati character or ONE Arabic/Urdu character inside Hindi text!\n"
-            "- START `hindi_html` DIRECTLY WITH `<p>...</p>` (no leading `<h2>`). Keep paragraphs short (2-3 sentences).\n"
-            "- Write like a fluent Hindi business desk journalist — sharp, natural everyday Hindi, ZERO literal translation.\n"
-            "- Use plain `<table>` with NO inline attributes. EVERY header (`<th>`) and cell (`<td>`) inside the 2-column HTML `<table>` MUST be fully in natural Hindi (`विवरण` | `जानकारी`, `ऑर्डर की रकम`, `क्लाइंट / ऑर्डर देने वाली संस्था`, `ऑर्डर का प्रकार`, `घरेलू/अंतरराष्ट्रीय`, `काम का दायरा`, `पूरा करने की अवधि`, `रिलेटेड-पार्टी खुलासा`).\n"
-            "- NEVER write raw booleans like `नहीं (False)` or `नहीं (गलत)`. Write `नहीं (कोई प्रमोटर हित नहीं)`.\n"
-            "- Write ALL Indian city and state names in Hindi Devanagari script (`ठाणे में`, `मुंबई`, `महाराष्ट्र`), NEVER leave English city names like `Thane में`.\n"
-            "- AVOID LITERAL/STIFF HINDI: Write `ई-नीलामी सिस्टम/प्लेटफॉर्म` (NEVER `ई-नीलामी वास्तुकला`), `निर्धारित इवेंट्स` (NEVER `अनुसूचित इवेंट्स`), `कामकाज में स्थिरता` (NEVER `परिचालन दृश्यता`), `ऑपरेटिंग मार्जिन` (NEVER `परिचालन अनुपात`), `कुल मूल्य में लागू GST शामिल है` (NEVER broken `का कुल वित्तीय मूल्य इसमें लागू`), `लॉजिस्टिक्स से जुड़ी चुनौती` (NEVER `तार्किक चुनौती`), `पॉन्ड ऐश` (NEVER `पॉड ऐश`), `तिमाही` (not `त्रैमासिक`), `इलेक्ट्रिकल सिस्टम`, `फायर सेफ्टी सिस्टम`, `मजबूत बैलेंस शीट`, `करोड़` and `लाख`.\n"
-            "- Never end an `<h2>` with broken case endings (`की वास्तविकताओं`). Never repeat `नजर रखेंगे` twice in one sentence. Never invent quotes like `बाजार के जानकारों का कहना है कि`."
+    if lang_code == "hi":
+        return (
+            "Economic Times Hindi / Mint Hindi",
+            "- PURE HINDI DEVANAGARI SCRIPT ONLY: ZERO Gujarati, Urdu/Arabic, Tamil, or Telugu characters.\n"
+            "- Write like a senior Hindi business journalist — crisp everyday financial Hindi, ZERO literal translation.\n"
+            "- Plain 2-column `<table>` headers & cells 100% in Hindi (`विवरण` | `जानकारी`, `ऑर्डर की रकम`, `क्लाइंट / ऑर्डर देने वाली संस्था`, `ऑर्डर का प्रकार`, `घरेलू/अंतरराष्ट्रीय`, `काम का दायरा`, `पूरा करने की अवधि`, `रिलेटेड-पार्टी खुलासा`).\n"
+            "- Write ALL Indian city/state names in Devanagari (`ठाणे`, `मुंबई`, `महाराष्ट्र`).\n"
+            "- Use natural Hindi: `ई-नीलामी सिस्टम` (NOT `वास्तुकला`), `निर्धारित इवेंट्स` (NOT `अनुसूचित इवेंट्स`), `कामकाज में स्थिरता` (NOT `परिचालन दृश्यता`), `लॉजिस्टिक्स से जुड़ी चुनौती` (NOT `तार्किक चुनौती`), `पॉन्ड ऐश` (NOT `पॉड ऐश`), `तिमाही` (NOT `त्रैमासिक`), `नहीं (कोई प्रमोटर हित नहीं)` (NOT `नहीं (False)`)."
         )
+    if lang_code == "ta":
+        return (
+            "Dinamalar Business / Dinamani / Vikatan Business (contemporary spoken-journalism Tamil)",
+            "- PURE TAMIL SCRIPT ONLY: ZERO Hindi, Gujarati, Telugu, or Arabic/Urdu characters.\n"
+            "- Write like a fluent Chennai stock-market journalist for everyday Tamil investors — natural, crisp contemporary Tamil, NEVER robotic word-for-word translation or archaic literary Tamil.\n"
+            "- Use natural contemporary Tamil market terms (`ஆர்டர்`, `ஒப்பந்தம்`, `கோடி`, `லட்சம்`, `பங்குச்சந்தை`, `உள்நாட்டு`, `சர்வதேச`).\n"
+            "- Plain 2-column `<table>` headers & cells 100% in Tamil (`விவரம்` | `தகவல்`, `ஆர்டர் மதிப்பு`, `வாடிக்கையாளர் / நிறுவனம்`, `ஆர்டர் வகை`, `உள்நாட்டு/சர்வதேச`, `பணி விவரம்`, `நிறைவேற்றும் காலம்`, `தொடர்புடைய தரப்பு அறிவிப்பு`).\n"
+            "- Write `இல்லை (புரொமோட்டர் தொடர்பு இல்லை)` — NEVER `(False)` or `(தவறு)`.\n"
+            "- Write ALL Indian city/state names in Tamil script (`மும்பை`, `சென்னை`, `டெல்லி`, `மகாராஷ்டிரா`, `தமிழ்நாடு`)."
+        )
+    return (
+        "Eenadu Business / Sakshi Business (contemporary Telugu financial journalism)",
+        "- PURE TELUGU SCRIPT ONLY: ZERO Hindi, Gujarati, Tamil, or Arabic/Urdu characters.\n"
+        "- Write like a fluent Hyderabad stock-market journalist for everyday Telugu investors — crisp, natural modern Telugu, NEVER robotic literal translation or archaic bookish Telugu.\n"
+        "- Use natural contemporary Telugu market terms (`ఆర్డర్`, `కాంట్రాక్ట్`, `కోట్లు`, `లక్షలు`, `స్టాక్ మార్కెట్`, `దేశీయ`, `అంతర్జాతీయ`).\n"
+        "- Plain 2-column `<table>` headers & cells 100% in Telugu (`వివరం` | `సమాచారం`, `ఆర్డర్ విలువ`, `క్లయింట్ / సంస్థ`, `ఆర్డర్ రకం`, `దేశీయ/అంతర్జాతీయ`, `పని వివరాలు`, `పూర్తి చేసే గడువు`, `సంబంధిత పార్టీ ప్రకటన`).\n"
+        "- Write `కాదు (ప్రమోటర్ ఆసక్తి లేదు)` — NEVER `(False)` or `(తప్పు)`.\n"
+        "- Write ALL Indian city/state names in Telugu script (`హైదరాబాద్`, `ముంబై`, `చెన్నై`, `మహారాష్ట్ర`, `తెలంగాణ`, `ఆంధ్రప్రదేశ్`)."
+    )
+
+
+def write_native_language_article(en_data, lang_code, company_name, short_company_name):
+    lang_name = LANG_DISPLAY[lang_code]["name"]
+    style_ref, lang_rules = _get_native_style_instructions(lang_code)
 
     prompt = f"""
-You are a veteran native {target_lang_name} financial journalist writing in the authentic, human newspaper style of {style_ref}.
-Rewrite the verified English order-win report, outlook checkpoints, and FAQs below into 100% natural, error-free, human-written {target_lang_name}.
+You are a veteran native {lang_name} stock-market journalist writing in the authentic, human newspaper style of {style_ref}.
+Rewrite the verified English order-win report, headline, meta description, outlook checkpoints, and FAQs below into 100% natural, fluent, human-written {lang_name}.
 
-ZERO-ERROR NATIVE LANGUAGE RULES:
-1. 100% PURE {target_lang_name.upper()} SCRIPT EVERYWHERE: Every paragraph, every `<h2>` heading, EVERY `<th>` and `<td>` cell in the 2-column HTML table, every outlook bullet, and every FAQ Q&A MUST be in natural {target_lang_name} script with ZERO foreign/mixed-script characters.
-2. SOUND 100% HUMAN: Do NOT translate word-for-word. Express every fact cleanly the way a fluent native {target_lang_name} business journalist writes today.
+ZERO-ERROR HUMAN-JOURNALISM RULES:
+1. 100% PURE {lang_name.upper()} SCRIPT EVERYWHERE: Headline (`seo_title`), `meta_description`, `impact`, `quick_story`, every paragraph, every `<h2>`, EVERY `<th>` and `<td>` inside the 2-column HTML `<table>`, outlook bullets, and FAQs MUST be in natural {lang_name} script.
+2. SOUND 100% HUMAN: Do NOT translate word-for-word. Start `body_html` directly with `<p>` (NO leading `<h2>`). Keep paragraphs short (2-3 sentences).
 {lang_rules}
-3. EXACT FACT & TABLE PARITY: Keep every number, date, and row from the English report 100% accurate. Use `-` only where English has `-`. Never add price targets, buy/sell advice, or unverified investor reactions.
+3. EXACT FACT & TABLE PARITY: Keep every rupee number, client name, timeline, and fact from English 100% accurate. Use `-` only where English has `-`. Never guess company headquarters, never invent quotes, never add buy/sell advice or price targets.
 4. PRESERVE ENGLISH DIGITS & OFFICIAL COMPANY/ACRONYM NAMES ONLY:
-   - Keep numbers in English digits (`0-9`, e.g., `₹35.62`).
+   - Keep numbers in English digits (`0-9`, e.g., `₹48.96`).
    - Keep official company names and standard acronyms in English (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `PSU`, `GST`, `EPC`, `HVAC`, `CPU`, `LoA`, `P/E`, `ROE`, `ROCE`).
-5. DO NOT put FAQs inside `{target_lang_name.lower()}_html` — put all 3 FAQs strictly in `faqs_{lang_code}`.
-6. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
+5. DO NOT put FAQs inside `body_html` — put all 3 FAQs strictly in `faqs`.
+6. CLEAN HTML ONLY (plain `<table>` with NO `border`/`cellpadding`/`style`). Zero markdown (`**` or `##`).
 
-VERIFIED ENGLISH REPORT, OUTLOOK & FAQS:
+VERIFIED ENGLISH MASTER REPORT:
 {json.dumps({
+    "seo_title_en": en_data["seo_title_en"],
+    "meta_description": en_data["meta_description"],
     "impact_en": en_data["impact_en"],
     "quick_story_en": en_data["quick_story_en"],
     "outlook_triggers_en": en_data.get("outlook_triggers_en", []),
@@ -2226,17 +2389,19 @@ VERIFIED ENGLISH REPORT, OUTLOOK & FAQS:
     "faqs_en": en_data["faqs_en"],
 }, ensure_ascii=False)}
 
-Return ONLY valid JSON with these exact 6 keys:
+Return ONLY valid JSON with these exact 8 keys:
 {{
-  "impact_{lang_code}": "1 crisp neutral {target_lang_name} sentence (cities/states in {target_lang_name} script)",
-  "quick_story_{lang_code}": ["Natural {target_lang_name} bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
-  "outlook_triggers_{lang_code}": ["Natural {target_lang_name} business trigger 1", "Trigger 2"],
-  "outlook_risks_{lang_code}": ["Natural {target_lang_name} execution/sector risk 1", "Risk 2"],
-  "{target_lang_name.lower()}_html": "<p>Opening lead...</p>...(Human-written {target_lang_name} HTML article with FULLY TRANSLATED plain 2-column {target_lang_name} table, NO leading H2, and WITHOUT FAQs).",
-  "faqs_{lang_code}": [
-    {{"q": "Natural {target_lang_name} Q1?", "a": "Natural {target_lang_name} A1"}},
-    {{"q": "Natural {target_lang_name} Q2?", "a": "Natural {target_lang_name} A2"}},
-    {{"q": "Natural {target_lang_name} Q3?", "a": "Natural {target_lang_name} A3"}}
+  "seo_title": "Crisp high-CTR {lang_name} Google News headline (35-85 chars) with {short_company_name}, exact ₹ value & client/project",
+  "meta_description": "Complete 95-148 char {lang_name} summary sentence for Google Search snippet",
+  "impact": "1 crisp neutral {lang_name} summary sentence",
+  "quick_story": ["Natural {lang_name} bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
+  "outlook_triggers": ["Natural {lang_name} business trigger 1", "Trigger 2"],
+  "outlook_risks": ["Natural {lang_name} execution/sector risk 1", "Risk 2"],
+  "body_html": "<p>Opening lead...</p>...(Complete human-written {lang_name} HTML article with FULLY LOCALIZED plain 2-column table, NO leading H2, WITHOUT FAQs).",
+  "faqs": [
+    {{"q": "Natural {lang_name} Q1?", "a": "Natural {lang_name} A1"}},
+    {{"q": "Natural {lang_name} Q2?", "a": "Natural {lang_name} A2"}},
+    {{"q": "Natural {lang_name} Q3?", "a": "Natural {lang_name} A3"}}
   ]
 }}
 """
@@ -2244,91 +2409,128 @@ Return ONLY valid JSON with these exact 6 keys:
     return clean_grammar_typos(enforce_english_digits(json.loads(raw)), lang_hint=lang_code)
 
 
-def step_expand_short_bundle(bundle, filing_context, company_name, short_company_name):
-    cur_en_words = count_english_words(bundle.get("english_html", ""), bundle.get("faqs_en"))
-    need_words = max(90, (MIN_ENGLISH_WORDS + 35) - cur_en_words)
-    existing_en_plain = strip_html(bundle.get("english_html", ""))[:3000]
-    print(f"   ✍️ Adding concrete, non-filler operational context (+{need_words} words)...")
-
-    prompt = f"""
-You are a senior financial desk editor at Mint / Moneycontrol.
-The current English article + FAQs is {cur_en_words} words, just below our {MIN_ENGLISH_WORDS}-word Google News depth standard.
-Write ONE sharp, 100% HUMAN, company-specific section (~{need_words} to {need_words + 45} words in English, plus equally natural Gujarati and Hindi versions) to append cleanly to the article body.
-
-STRICT ANTI-FILLER RULES:
-- READ THE EXISTING ARTICLE BELOW FIRST. DO NOT REPEAT ANY POINT OR RATIO ALREADY COVERED!
-- DO NOT write generic textbook fluff ("execution requires discipline and working capital"). Instead, give specific, practical investor context for THIS exact type of contract and client (e.g., how PSU vs private billing cycles work, what exact inputs/milestones matter for this specific deliverable, and how this fits {short_company_name}'s core vertical — without inventing any unverified numbers, dates, or headquarters).
-- DO NOT mention Market Cap, CMP, 52-Week High/Low, P/E, ROE, or ROCE again.
-- Keep paragraphs short (2-3 sentences each).
-- STRICT SCRIPT PURITY & NATURAL IDIOM: Pure Gujarati script ONLY in `append_gu_html` (zero Hindi/Urdu characters, no literal translations); Pure Hindi Devanagari ONLY in `append_hi_html` (zero Gujarati/Urdu characters, no `वास्तुकला`/`अनुसूचित`/`परिचालन दृश्यता`).
-- ZERO buy/sell advice, ZERO AI clichés, ZERO markdown.
-
-ALREADY WRITTEN ARTICLE (DO NOT REPEAT):
-{existing_en_plain}
-
-FILING CONTEXT:
-{filing_context[:2200]}
-
-Return ONLY valid JSON:
-{{
-  "append_en_html": "<h2>Specific Human News Heading</h2><p>...</p><p>...</p>",
-  "append_gu_html": "<h2>કુદરતી ગુજરાતી હેડિંગ</h2><p>...</p><p>...</p>",
-  "append_hi_html": "<h2>स्वाभाविक हिंदी हेडिंग</h2><p>...</p><p>...</p>"
-}}
-"""
-    try:
-        extra = clean_grammar_typos(enforce_english_digits(json.loads(call_gemini_json(prompt, temperature=0.35, models=WRITE_MODELS))))
-        if extra.get("append_en_html"):
-            bundle["english_html"] = str(bundle.get("english_html", "")) + "\n" + str(extra["append_en_html"])
-        if extra.get("append_gu_html"):
-            bundle["gujarati_html"] = str(bundle.get("gujarati_html", "")) + "\n" + str(extra["append_gu_html"])
-        if extra.get("append_hi_html"):
-            bundle["hindi_html"] = str(bundle.get("hindi_html", "")) + "\n" + str(extra["append_hi_html"])
-    except Exception as e:
-        print(f"   ⚠️ Organic expansion warning: {e}")
-    return bundle
-
-
-def step3_editorial_audit_and_fix(bundle, filing_context, python_failures):
+def audit_and_fix_native(lang_data, lang_code, en_data, python_failures):
+    lang_name = LANG_DISPLAY[lang_code]["name"]
+    style_ref, lang_rules = _get_native_style_instructions(lang_code)
     failure_block = (
-        "CRITICAL HARD ERRORS DETECTED BY AUTOMATED CODE GATE (MUST FIX ALL 100% — ZERO TOLERANCE):\n- " + "\n- ".join(python_failures)
+        "CRITICAL ERRORS FOUND BY PYTHON GATE (MUST FIX 100%):\n- " + "\n- ".join(python_failures)
         if python_failures else
-        "Automated Python Gate passed 100/100! Now perform a RUTHLESS, ZERO-TOLERANCE Chief Editor & Human-Voice audit. Rewrite any sentence that sounds even slightly like AI or literal translation. Check for mixed scripts, guessed headquarters, broken grammar, bloated paragraphs, or generic headings."
+        f"Automated Python Gate passed 100/100! Now do a ruthless native {lang_name} Chief Editor check ({style_ref}). Fix any literal translation, stiff phrasing, awkward grammar, wrong gender/case ending, or untranslated words so it sounds 100% written by a native human journalist."
     )
 
     prompt = f"""
-You are the Ruthless Chief Editor, Fact-Checker & Google Discover Head of 'Market Munafa'.
-ZERO ERRORS AND ZERO AI FEEL ARE ALLOWED. Even if publishing takes longer, do NOT let a single mistake or robotic sentence pass.
-Audit this trilingual order-win article JSON against the Official Exchange Filing, FIX EVERY ISSUE COMPLETELY, and polish all 3 languages so a human reader feels a senior Indian business journalist wrote it.
-
-{filing_context}
+You are the Ruthless Native {lang_name} Chief Editor of 'Market Munafa'.
+ZERO ERRORS AND ZERO MACHINE-TRANSLATION FEEL ARE ALLOWED.
+Audit this {lang_name} article JSON against the Verified English Master Report below and FIX EVERY SINGLE ISSUE.
 
 {failure_block}
 
-RUTHLESS ZERO-TOLERANCE AUDIT CHECKLIST:
-1. 100% HUMAN VOICE (KILL AI FLUFF): Eliminate robotic phrases ("market participants tracking the counter", "operational visibility", "reinforces", "bolsters", "capital-intensive sector", generic closing paragraphs). Keep English paragraphs tight (2-3 sentences, under 80 words each).
-2. ZERO MIXED SCRIPTS: Scan Gujarati word-by-word and remove ANY Hindi/Devanagari (`कि`) or Urdu/Arabic (`مال`) characters. Scan Hindi and remove ANY Gujarati/Urdu characters.
-3. NO LEADING H2 & NO 52-WEEK PROSE REPETITION: Ensure `english_html`, `gujarati_html`, and `hindi_html` ALL start with `<p>` (never `<h2>`). Remove any 52-week high/low range mentions from prose paragraphs.
-4. ZERO HALLUCINATED FACTS OR HEADQUARTERS: Verify `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, and every number match the official filing verbatim. DELETE any guessed company headquarters if not stated in the filing. DELETE any fabricated analyst quotes.
-5. NO RAW XBRL BOOLEANS & CLEAN TABLE TAGS: Replace `No (False)`, `ના (ખોટું)`, `नहीं (False)` with clean human text. Keep plain `<table>` without `border`/`cellpadding`/`cellspacing`.
-6. NATURAL NATIVE GUJARATI & HINDI:
-   - Gujarati: Fix literal translations (`ઓપરેશનલ દ્રશ્યતા` -> `કામગીરીમાં સ્થિરતા`, `આદેશનો અમલ` -> `કરારનો અમલ`, `આવર્તન` -> `નિયમિતતા`, `બૌર્સીસ` -> `શેરબજાર`, `વિંડોઝમાં` -> `સમયગાળામાં`, `મૂડી-સઘન` -> `વધુ મૂડીની જરૂરિયાતવાળા`, `જીવવામાં આવેલા` -> `મેળવેલા`), keep cities in Gujarati script.
-   - Hindi: Fix literal translations (`ई-नीलामी वास्तुकला` -> `ई-नीलामी सिस्टम`, `अनुसूचित इवेंट्स` -> `निर्धारित इवेंट्स`, `परिचालन दृश्यता` -> `कामकाज में स्थिरता`, `तार्किक चुनौती` -> `लॉजिस्टिक्स से जुड़ी चुनौती`, `पॉड ऐश` -> `पॉन्ड ऐश`), fix broken grammar (`का कुल वित्तीय मूल्य इसमें लागू` -> `के कुल मूल्य में लागू`), never repeat `नजर रखेंगे` twice in one sentence, keep ALL cities/states in Devanagari.
-7. FULL TABLE LOCALIZATION IN GUJARATI & HINDI: Verify EVERY `<th>` and `<td>` in Gujarati and Hindi tables is fully localized.
-8. HIGH-CTR TITLE & COMPLETE META DESCRIPTION: `seo_title_en` MUST be 45-76 characters, crisp and factual. `meta_description` MUST be a complete sentence of 120-148 characters ending with a period.
-9. STRICT SEBI COMPLIANCE, DEPTH ({MIN_ENGLISH_WORDS}+ WORDS) & ZERO COPYRIGHT OVERLAP: Zero price targets, zero buy/sell advice, zero 15+ word verbatim copying from the filing.
-10. STRICT HONEST SCORING: Give `"editor_score": 100` AND `"issues_found": []` ONLY when ZERO errors and ZERO AI-sounding lines remain after your fixes.
+STRICT {lang_name.upper()} QUALITY RULES:
+{lang_rules}
+- Ensure `body_html` starts with `<p>` (NO leading `<h2>`), has plain `<table>` (no `border`/`cellpadding`), and EVERY `<th>`/`<td>` is fully in {lang_name}.
+- Ensure ZERO foreign script characters (no mixed Hindi/Gujarati/Tamil/Telugu/Urdu).
+- Ensure `seo_title` (35-85 chars) and `meta_description` (95-148 chars) are natural, complete, high-CTR {lang_name}.
+- Ensure EVERY number, client name, and timeline matches the English Master 100%. Zero guessed HQ, zero buy/sell tips.
+- Give `"editor_score": 100` AND `"issues_found": []` ONLY when ZERO errors and ZERO unnatural lines remain.
 
-Return ONLY valid JSON containing ALL keys of the input bundle (`seo_title_en`, `meta_description`, `company_name`, `short_company_name`, `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, `thumb_headline`, `tags`, `impact_en`, `quick_story_en`, `outlook_triggers_en`, `outlook_risks_en`, `english_html`, `faqs_en`, `impact_gu`, `quick_story_gu`, `outlook_triggers_gu`, `outlook_risks_gu`, `gujarati_html`, `faqs_gu`, `impact_hi`, `quick_story_hi`, `outlook_triggers_hi`, `outlook_risks_hi`, `hindi_html`, `faqs_hi`) PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list of remaining unfixed issues, empty list `[]` if 100% clean).
+VERIFIED ENGLISH MASTER FACTS:
+{json.dumps({
+    "company_name": en_data.get("company_name"),
+    "order_value_cr": en_data.get("order_value_cr"),
+    "client_name": en_data.get("client_name"),
+    "execution_timeline": en_data.get("execution_timeline"),
+    "order_nature": en_data.get("order_nature"),
+    "impact_en": en_data.get("impact_en"),
+}, ensure_ascii=False)}
 
-CURRENT ARTICLE BUNDLE:
-{json.dumps(bundle, ensure_ascii=False)}
+CURRENT {lang_name.upper()} JSON:
+{json.dumps(lang_data, ensure_ascii=False)}
+
+Return ONLY valid JSON containing all 8 keys (`seo_title`, `meta_description`, `impact`, `quick_story`, `outlook_triggers`, `outlook_risks`, `body_html`, `faqs`) PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
 """
     raw = call_gemini_json(prompt, temperature=0.12, models=WRITE_MODELS)
-    return clean_grammar_typos(enforce_english_digits(json.loads(raw)))
+    return clean_grammar_typos(enforce_english_digits(json.loads(raw)), lang_hint=lang_code)
 
 
-def generate_and_verify_200_percent(source, title, summary, doc_text, company_name, short_company_name, cap_category, screener_info, prelim_analytics):
+def generate_and_verify_english_200(filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle):
+    print("   ✍️ [EN] Writing human-first English report (Dynamic Angle + Google Discover SEO)...")
+    en_data = step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, editorial_angle)
+    if "faqs_en" not in en_data and "faqs_schema" in en_data:
+        en_data["faqs_en"] = en_data.pop("faqs_schema")
+    time.sleep(1.2)
+
+    tracker_backup = {
+        "order_value_cr": en_data.get("order_value_cr", 0.0),
+        "client_name": en_data.get("client_name", "-"),
+        "execution_timeline": en_data.get("execution_timeline", "-"),
+        "order_nature": en_data.get("order_nature", "Domestic"),
+        "outlook_triggers_en": en_data.get("outlook_triggers_en", []),
+        "outlook_risks_en": en_data.get("outlook_risks_en", []),
+    }
+
+    last_fails, last_notes = [], []
+    for rnd in range(1, MAX_FIX_ROUNDS + 1):
+        pre_py, pre_fails = run_hard_python_gate_en(en_data, source_blob)
+        audited = audit_and_fix_english(en_data, filing_context, pre_fails)
+        for tk, tv in tracker_backup.items():
+            if not audited.get(tk):
+                audited[tk] = tv
+
+        ed_score = int(audited.get("editor_score", 0))
+        ed_issues = [str(x).strip() for x in (audited.get("issues_found") or []) if str(x).strip()]
+        post_py, post_fails = run_hard_python_gate_en(audited, source_blob)
+        total = post_py + ed_score
+        wc = count_english_words(audited.get("english_html", ""), audited.get("faqs_en"))
+        print(f"   📊 [EN] Round {rnd}/{MAX_FIX_ROUNDS} -> Py: {post_py}/100 + Ed: {ed_score}/100 = {total}/200 (words: {wc})")
+        if post_fails:
+            print(f"      ❌ [EN] Py Errors: {post_fails[:3]}")
+        if ed_issues:
+            print(f"      📝 [EN] Ed Notes: {ed_issues[:3]}")
+
+        last_fails, last_notes = post_fails, ed_issues
+        if total >= REQUIRED_TOTAL_SCORE and post_py == 100 and ed_score == 100 and not post_fails and not ed_issues:
+            audited["english_html"] = wrap_tables_for_mobile(audited["english_html"])
+            return audited
+
+        en_data = {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
+        time.sleep(1.5)
+
+    raise ValueError(f"[EN] REJECTED after {MAX_FIX_ROUNDS} rounds. Py: {last_fails} | Ed: {last_notes}")
+
+
+def generate_and_verify_native_200(en_data, lang_code, source_blob, company_name, short_company_name):
+    lang_name = LANG_DISPLAY[lang_code]["name"]
+    print(f"   ✍️ [{lang_code.upper()}] Writing native {lang_name} report (100% human newsroom tone)...")
+    l_data = write_native_language_article(en_data, lang_code, company_name, short_company_name)
+    time.sleep(1.2)
+
+    last_fails, last_notes = [], []
+    for rnd in range(1, MAX_FIX_ROUNDS + 1):
+        pre_py, pre_fails = run_hard_python_gate_native(l_data, lang_code, en_data, source_blob)
+        audited = audit_and_fix_native(l_data, lang_code, en_data, pre_fails)
+
+        ed_score = int(audited.get("editor_score", 0))
+        ed_issues = [str(x).strip() for x in (audited.get("issues_found") or []) if str(x).strip()]
+        post_py, post_fails = run_hard_python_gate_native(audited, lang_code, en_data, source_blob)
+        total = post_py + ed_score
+        print(f"   📊 [{lang_code.upper()}] Round {rnd}/{MAX_FIX_ROUNDS} -> Py: {post_py}/100 + Ed: {ed_score}/100 = {total}/200")
+        if post_fails:
+            print(f"      ❌ [{lang_code.upper()}] Py Errors: {post_fails[:3]}")
+        if ed_issues:
+            print(f"      📝 [{lang_code.upper()}] Ed Notes: {ed_issues[:3]}")
+
+        last_fails, last_notes = post_fails, ed_issues
+        if total >= REQUIRED_TOTAL_SCORE and post_py == 100 and ed_score == 100 and not post_fails and not ed_issues:
+            audited["body_html"] = wrap_tables_for_mobile(audited["body_html"])
+            return audited
+
+        l_data = {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
+        time.sleep(1.5)
+
+    raise ValueError(f"[{lang_code.upper()}] REJECTED after {MAX_FIX_ROUNDS} rounds. Py: {last_fails} | Ed: {last_notes}")
+
+
+def generate_and_verify_all_5_languages(source, title, summary, doc_text, company_name, short_company_name, cap_category, screener_info, prelim_analytics):
     mcap_cr = screener_info.get("mcap_cr") if screener_info else None
     mcap_note = f"₹{mcap_cr:,.0f} Crore ({cap_category})" if mcap_cr else cap_category
     today_str = get_ist_now().strftime("%B %d, %Y")
@@ -2368,96 +2570,27 @@ Summary: {summary}
 Official Document Full Text:
 {doc_text if doc_text else summary}
 """
-
-    print("   ✍️ Step 1/3: Writing human-first English order-win report (Dynamic Angle + Google Discover SEO)...")
-    en_data = step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, editorial_angle)
-    if "faqs_en" not in en_data and "faqs_schema" in en_data:
-        en_data["faqs_en"] = en_data.pop("faqs_schema")
-    time.sleep(1.5)
-
-    print("   ✍️ Step 2/3: Writing native Gujarati order-win report (human newspaper tone & pure Gujarati script)...")
-    gu_data = step2_write_native_language(en_data, "Gujarati", "gu", company_name, short_company_name)
-    time.sleep(1.5)
-
-    print("   ✍️ Step 3/3: Writing native Hindi order-win report (human newspaper tone & pure Hindi script)...")
-    hi_data = step2_write_native_language(en_data, "Hindi", "hi", company_name, short_company_name)
-    time.sleep(1.5)
-
-    bundle = {**en_data, **gu_data, **hi_data}
-    bundle = clean_grammar_typos(enforce_english_digits(bundle))
     source_blob = f"{summary}\n{doc_text}"
 
-    tracker_backup = {
-        "order_value_cr": en_data.get("order_value_cr", 0.0),
-        "client_name": en_data.get("client_name", "-"),
-        "execution_timeline": en_data.get("execution_timeline", "-"),
-        "order_nature": en_data.get("order_nature", "Domestic"),
-        "outlook_triggers_en": en_data.get("outlook_triggers_en", []),
-        "outlook_risks_en": en_data.get("outlook_risks_en", []),
-        "outlook_triggers_gu": gu_data.get("outlook_triggers_gu", []),
-        "outlook_risks_gu": gu_data.get("outlook_risks_gu", []),
-        "outlook_triggers_hi": hi_data.get("outlook_triggers_hi", []),
-        "outlook_risks_hi": hi_data.get("outlook_risks_hi", []),
-    }
-
-    if count_english_words(bundle.get("english_html", ""), bundle.get("faqs_en")) < MIN_ENGLISH_WORDS:
-        bundle = step_expand_short_bundle(bundle, filing_context, company_name, short_company_name)
-        time.sleep(1.5)
-
-    last_fails = []
-    last_editor_notes = []
-    for rnd in range(1, MAX_FIX_ROUNDS + 1):
-        py_score, py_failures = run_hard_python_gate(bundle, source_blob)
-        print(f"   🔎 Zero-Error Audit Round {rnd}/{MAX_FIX_ROUNDS} | Pre-Fix Python Gate: {py_score}/100 | Failures: {len(py_failures)}")
-
-        audited = step3_editorial_audit_and_fix(bundle, filing_context, py_failures)
-        audited = clean_grammar_typos(enforce_english_digits(audited))
-        for tk, tv in tracker_backup.items():
-            if not audited.get(tk):
-                audited[tk] = tv
-
-        if count_english_words(audited.get("english_html", ""), audited.get("faqs_en")) < MIN_ENGLISH_WORDS:
-            audited = step_expand_short_bundle(audited, filing_context, company_name, short_company_name)
-
-        editor_score = int(audited.get("editor_score", 0))
-        issues_found = [str(x).strip() for x in (audited.get("issues_found") or []) if str(x).strip()]
-
-        post_py_score, post_py_failures = run_hard_python_gate(audited, source_blob)
-        total_score = post_py_score + editor_score
-        en_wc = count_english_words(audited.get("english_html", ""), audited.get("faqs_en"))
-        print(f"   📊 Round {rnd} Result -> Python: {post_py_score}/100 + Editor: {editor_score}/100 = {total_score}/200 (EN words: {en_wc})")
-        if post_py_failures:
-            print(f"      ❌ Remaining Python Errors: {post_py_failures[:4]}")
-        if issues_found:
-            print(f"      📝 Remaining Editor Issues: {issues_found[:4]}")
-
-        last_fails = post_py_failures
-        last_editor_notes = issues_found
-
-        # STRICT ZERO-ERROR GATE: 200/200 + એક પણ Python કે Editor ભૂલ નહીં
-        if (
-            total_score >= REQUIRED_TOTAL_SCORE
-            and post_py_score == 100
-            and editor_score == 100
-            and not post_py_failures
-            and not issues_found
-        ):
-            print("   ✅ PASSED STRICT 200/200 ZERO-ERROR GOOGLE NEWS QUALITY GATE!")
-            audited["english_html"] = wrap_tables_for_mobile(audited["english_html"])
-            audited["gujarati_html"] = wrap_tables_for_mobile(audited["gujarati_html"])
-            audited["hindi_html"] = wrap_tables_for_mobile(audited["hindi_html"])
-            return audited
-
-        bundle = {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
-        time.sleep(2)
-
-    raise ValueError(
-        f"STRICT ZERO-ERROR GATE REJECTED ARTICLE after {MAX_FIX_ROUNDS} rounds (NOT PUBLISHED). "
-        f"Python errors: {last_fails} | Editor notes: {last_editor_notes}"
+    # 1. પહેલાં અંગ્રેજી માસ્ટર 200/200 પાસ કરાવો
+    en_data = generate_and_verify_english_200(
+        filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle
     )
 
+    # 2. હવે બાકીની બધી સક્રિય ભાષાઓ (GU, HI, TA, TE) અલગ-અલગ 200/200 પાસ કરાવો
+    native_bundles = {}
+    for lc in ACTIVE_LANGS:
+        if lc == "en":
+            continue
+        native_bundles[lc] = generate_and_verify_native_200(
+            en_data, lc, source_blob, company_name, short_company_name
+        )
 
-# ================= CLEAN GOOGLE-NEWS READY HTML BUILDER =================
+    print(f"   ✅ ALL {len(ACTIVE_LANGS)} LANGUAGES PASSED 200/200 ZERO-ERROR HUMAN GATE ({'/'.join(x.upper() for x in ACTIVE_LANGS)})!")
+    return en_data, native_bundles
+
+
+# ================= CLEAN STANDALONE MULTILINGUAL HTML BUILDER =================
 def render_quick_story_box(points, heading, accent_color):
     items_html = "".join(f"<li style='margin-bottom:9px; padding-left:4px;'>{html.escape(str(pt))}</li>" for pt in points if pt)
     return f"""
@@ -2476,9 +2609,10 @@ def render_impact_box(label, text, accent_color):
     """
 
 
-def render_sebi_safe_outlook_box(analytics, data, lang_code, short_comp):
-    triggers = [str(x).strip() for x in (data.get(f"outlook_triggers_{lang_code}") or []) if str(x).strip()]
-    risks = [str(x).strip() for x in (data.get(f"outlook_risks_{lang_code}") or []) if str(x).strip()]
+def render_sebi_safe_outlook_box(analytics, triggers, risks, lang_code, short_comp):
+    triggers = [str(x).strip() for x in (triggers or []) if str(x).strip()]
+    risks = [str(x).strip() for x in (risks or []) if str(x).strip()]
+    impact_badge = analytics["impact_levels"].get(lang_code, analytics["impact_level_en"])
 
     if lang_code == "gu":
         box_title = f"Market Munafa ડેટા આઉટલુક: {short_comp} માટે આગળ શું જોવું?"
@@ -2487,17 +2621,15 @@ def render_sebi_safe_outlook_box(analytics, data, lang_code, short_comp):
         mom_lbl = "6-મહિનાનું ઓર્ડર મોમેન્ટમ"
         trig_lbl = "પોઝિટિવ બિઝનેસ ટ્રિગર્સ (Growth Drivers)"
         risk_lbl = "ધ્યાનમાં રાખવાના મુખ્ય જોખમો (Key Risks)"
-        impact_badge = analytics["impact_level_gu"]
         note_txt = "નોંધ: આ સંપૂર્ણપણે સત્તાવાર ફાઈલિંગ અને પબ્લિક ડેટા પર આધારિત શૈક્ષણિક વિશ્લેષણ છે — કોઈ શેર પ્રાઈસ ટાર્ગેટ કે ખરીદ-વેચાણની સલાહ નથી."
-        if analytics["from_high_pct"] is not None:
-            zone_val = f"CMP ₹{analytics['cmp']:,.2f} — 52W હાઈ (₹{analytics['high_52w']:,.2f}) થી {analytics['from_high_pct']:.1f}% નીચે | 52W લો (₹{analytics['low_52w']:,.2f}) થી {analytics['from_low_pct']:.1f}% ઉપર"
-        else:
-            zone_val = "-"
-        if analytics["prev_count_6m"] >= 1:
-            gu_ord = format_gujarati_ordinal(analytics["total_orders_6m"])
-            mom_val = f"છેલ્લા 6 મહિનામાં આ કંપનીનો {gu_ord} મોટો ઓર્ડર (કુલ અંદાજિત મૂલ્ય: ₹{analytics['total_val_6m']:,.2f} કરોડ)"
-        else:
-            mom_val = "વર્તમાન સાયકલમાં ટ્રેક થયેલો તાજો કોર્પોરેટ ઓર્ડર"
+        zone_val = (
+            f"CMP ₹{analytics['cmp']:,.2f} — 52W હાઈ (₹{analytics['high_52w']:,.2f}) થી {analytics['from_high_pct']:.1f}% નીચે | 52W લો (₹{analytics['low_52w']:,.2f}) થી {analytics['from_low_pct']:.1f}% ઉપર"
+            if analytics["from_high_pct"] is not None else "-"
+        )
+        mom_val = (
+            f"છેલ્લા 6 મહિનામાં આ કંપનીનો {format_ordinal(analytics['total_orders_6m'], 'gu')} મોટો ઓર્ડર (કુલ અંદાજિત મૂલ્ય: ₹{analytics['total_val_6m']:,.2f} કરોડ)"
+            if analytics["prev_count_6m"] >= 1 else "વર્તમાન સાયકલમાં ટ્રેક થયેલો તાજો કોર્પોરેટ ઓર્ડર"
+        )
     elif lang_code == "hi":
         box_title = f"Market Munafa डेटा आउटलुक: {short_comp} में आगे क्या देखें?"
         impact_lbl = "ऑर्डर इम्पैक्ट मीटर (Order / Market Cap)"
@@ -2505,17 +2637,47 @@ def render_sebi_safe_outlook_box(analytics, data, lang_code, short_comp):
         mom_lbl = "6-महीने का ऑर्डर मोमेंटम"
         trig_lbl = "पॉजिटिव बिजनेस ट्रिगर्स (Growth Drivers)"
         risk_lbl = "ध्यान रखने योग्य मुख्य जोखिम (Key Risks)"
-        impact_badge = analytics["impact_level_hi"]
         note_txt = "नोट: यह पूरी तरह से आधिकारिक फाइलिंग और पब्लिक डेटा पर आधारित शैक्षणिक विश्लेषण है — यह कोई प्राइस टारगेट या खरीद-बिक्री की सलाह नहीं है।"
-        if analytics["from_high_pct"] is not None:
-            zone_val = f"CMP ₹{analytics['cmp']:,.2f} — 52W हाई (₹{analytics['high_52w']:,.2f}) से {analytics['from_high_pct']:.1f}% नीचे | 52W लो (₹{analytics['low_52w']:,.2f}) से {analytics['from_low_pct']:.1f}% ऊपर"
-        else:
-            zone_val = "-"
-        if analytics["prev_count_6m"] >= 1:
-            hi_ord = format_hindi_ordinal(analytics["total_orders_6m"])
-            mom_val = f"पिछले 6 महीनों में इस कंपनी का {hi_ord} बड़ा ऑर्डर (कुल अनुमानित मूल्य: ₹{analytics['total_val_6m']:,.2f} करोड़)"
-        else:
-            mom_val = "वर्तमान चक्र में ट्रैक किया गया ताज़ा कॉर्पोरेट ऑर्डर"
+        zone_val = (
+            f"CMP ₹{analytics['cmp']:,.2f} — 52W हाई (₹{analytics['high_52w']:,.2f}) से {analytics['from_high_pct']:.1f}% नीचे | 52W लो (₹{analytics['low_52w']:,.2f}) से {analytics['from_low_pct']:.1f}% ऊपर"
+            if analytics["from_high_pct"] is not None else "-"
+        )
+        mom_val = (
+            f"पिछले 6 महीनों में इस कंपनी का {format_ordinal(analytics['total_orders_6m'], 'hi')} बड़ा ऑर्डर (कुल अनुमानित मूल्य: ₹{analytics['total_val_6m']:,.2f} करोड़)"
+            if analytics["prev_count_6m"] >= 1 else "वर्तमान चक्र में ट्रैक किया गया ताज़ा कॉर्पोरेट ऑर्डर"
+        )
+    elif lang_code == "ta":
+        box_title = f"Market Munafa தரவு பார்வை: {short_comp} குறித்த முக்கிய அம்சங்கள்"
+        impact_lbl = "ஆர்டர் தாக்க மீட்டர் (Order / Market Cap)"
+        zone_lbl = "52-வார விலை நிலை"
+        mom_lbl = "6-மாத ஆர்டர் வேகம்"
+        trig_lbl = "நேர்மறை வணிக அம்சங்கள் (Growth Drivers)"
+        risk_lbl = "கவனிக்க வேண்டிய அபாயங்கள் (Key Risks)"
+        note_txt = "குறிப்பு: இது அதிகாரப்பூர்வ அறிவிப்புகள் மற்றும் பொதுத் தரவுகளின் அடிப்படையிலான கல்விப் பகுப்பாய்வு மட்டுமே — பங்கு வாங்க/விற்க ஆலோசனை அல்ல."
+        zone_val = (
+            f"CMP ₹{analytics['cmp']:,.2f} — 52W உச்சம் (₹{analytics['high_52w']:,.2f}) விட {analytics['from_high_pct']:.1f}% குறைவு | 52W தாழ்வு (₹{analytics['low_52w']:,.2f}) விட {analytics['from_low_pct']:.1f}% அதிகம்"
+            if analytics["from_high_pct"] is not None else "-"
+        )
+        mom_val = (
+            f"கடந்த 6 மாதங்களில் இந்த நிறுவனத்தின் {format_ordinal(analytics['total_orders_6m'], 'ta')} பெரிய ஆர்டர் (மொத்த மதிப்பு: ₹{analytics['total_val_6m']:,.2f} கோடி)"
+            if analytics["prev_count_6m"] >= 1 else "தற்போதைய சுழற்சியில் பதிவான புதிய கார்ப்பரேட் ஆர்டர்"
+        )
+    elif lang_code == "te":
+        box_title = f"Market Munafa డేటా అవుట్‌లుక్: {short_comp} లో గమనించాల్సిన అంశాలు"
+        impact_lbl = "ఆర్డర్ ఇంపాక్ట్ మీటర్ (Order / Market Cap)"
+        zone_lbl = "52-వారాల ధర స్థితి"
+        mom_lbl = "6-నెలల ఆర్డర్ వేగం"
+        trig_lbl = "సానుకూల వ్యాపార అంశాలు (Growth Drivers)"
+        risk_lbl = "గమనించాల్సిన ముఖ్య రిస్కులు (Key Risks)"
+        note_txt = "గమనిక: ఇది అధికారిక ఫైలింగ్స్ మరియు పబ్లిక్ డేటా ఆధారంగా చేసిన విద్యాపరమైన విశ్లేషణ మాత్రమే — షేర్ కొనుగోలు/అమ్మకం సలహా కాదు."
+        zone_val = (
+            f"CMP ₹{analytics['cmp']:,.2f} — 52W గరిష్టం (₹{analytics['high_52w']:,.2f}) కంటే {analytics['from_high_pct']:.1f}% తక్కువ | 52W కనిష్టం (₹{analytics['low_52w']:,.2f}) కంటే {analytics['from_low_pct']:.1f}% ఎక్కువ"
+            if analytics["from_high_pct"] is not None else "-"
+        )
+        mom_val = (
+            f"గత 6 నెలల్లో ఈ కంపెనీకి వచ్చిన {format_ordinal(analytics['total_orders_6m'], 'te')} పెద్ద ఆర్డర్ (మొత్తం విలువ: ₹{analytics['total_val_6m']:,.2f} కోట్లు)"
+            if analytics["prev_count_6m"] >= 1 else "ప్రస్తుత సైకిల్‌లో ట్రాక్ చేయబడిన తాజా కార్పొరేట్ ఆర్డర్"
+        )
     else:
         box_title = f"Market Munafa Data Outlook: Key Checkpoints for {short_comp}"
         impact_lbl = "Order Impact Meter (Order-to-MCap Ratio)"
@@ -2523,16 +2685,15 @@ def render_sebi_safe_outlook_box(analytics, data, lang_code, short_comp):
         mom_lbl = "6-Month Order Momentum"
         trig_lbl = "Positive Business Triggers (What to Track)"
         risk_lbl = "Key Execution Risks (What to Watch)"
-        impact_badge = analytics["impact_level_en"]
         note_txt = "Note: Purely data-backed educational analysis based on official filings and public market data. Not a price target or buy/sell recommendation."
-        if analytics["from_high_pct"] is not None:
-            zone_val = f"CMP ₹{analytics['cmp']:,.2f} — Trading {analytics['from_high_pct']:.1f}% below 52W High (₹{analytics['high_52w']:,.2f}) and {analytics['from_low_pct']:.1f}% above 52W Low (₹{analytics['low_52w']:,.2f})"
-        else:
-            zone_val = "-"
-        if analytics["prev_count_6m"] >= 1:
-            mom_val = f"Order #{analytics['total_orders_6m']} tracked for this company in the last 6 months (Cumulative tracked value: ₹{analytics['total_val_6m']:,.2f} Cr)"
-        else:
-            mom_val = "Fresh corporate contract addition tracked in the current cycle"
+        zone_val = (
+            f"CMP ₹{analytics['cmp']:,.2f} — Trading {analytics['from_high_pct']:.1f}% below 52W High (₹{analytics['high_52w']:,.2f}) and {analytics['from_low_pct']:.1f}% above 52W Low (₹{analytics['low_52w']:,.2f})"
+            if analytics["from_high_pct"] is not None else "-"
+        )
+        mom_val = (
+            f"Order #{analytics['total_orders_6m']} tracked for this company in the last 6 months (Cumulative tracked value: ₹{analytics['total_val_6m']:,.2f} Cr)"
+            if analytics["prev_count_6m"] >= 1 else "Fresh corporate contract addition tracked in the current cycle"
+        )
 
     ratio_html = (
         f"<strong style='color:#0f172a;'>{analytics['ratio_pct']:.2f}% of Market Cap</strong> "
@@ -2577,17 +2738,27 @@ def render_sebi_safe_outlook_box(analytics, data, lang_code, short_comp):
     """
 
 
-def render_faq_section_html(faqs_list, heading, lang_code, accent_color):
+def render_faq_section_html(faqs_list, short_comp, lang_code, accent_color):
     if not faqs_list:
         return ""
-    q_prefix = "Q:" if lang_code == "en" else ("પ્ર:" if lang_code == "gu" else "प्र:")
+    headings = {
+        "en": f"Frequently Asked Questions ({short_comp} Order)",
+        "gu": f"{short_comp} ઓર્ડર વિશે વારંવાર પૂછાતા પ્રશ્નો (FAQs)",
+        "hi": f"{short_comp} ऑर्डर से जुड़े मुख्य सवाल (FAQs)",
+        "ta": f"{short_comp} ஆர்டர் குறித்த கேள்விகள் (FAQs)",
+        "te": f"{short_comp} ఆర్డర్‌పై తరచుగా అడిగే ప్రశ్నలు (FAQs)",
+    }
+    prefixes = {"en": "Q:", "gu": "પ્ર:", "hi": "प्र:", "ta": "கே:", "te": "ప్ర:"}
+    q_prefix = prefixes.get(lang_code, "Q:")
+    heading = headings.get(lang_code, headings["en"])
+
     cards = ""
     for item in faqs_list:
         q_raw = str(item.get("q", "")).strip()
         a_raw = str(item.get("a", "")).strip()
         if not q_raw or not a_raw:
             continue
-        q_clean = re.sub(r"^(?:Q|પ્ર|प्र)\s*[:：]\s*", "", q_raw, flags=re.I)
+        q_clean = re.sub(r"^(?:Q|પ્ર|प्र|கே|ప్ర)\s*[:：]\s*", "", q_raw, flags=re.I)
         cards += (
             f"<div style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:13px 15px; margin-bottom:11px;'>"
             f"<h3 style='margin:0 0 6px 0; font-size:15.5px; font-weight:700; color:#0f172a;'>{q_prefix} {html.escape(q_clean)}</h3>"
@@ -2608,18 +2779,19 @@ def render_screener_snapshot(screener_info, lang_code="en"):
     if not screener_info or not screener_info.get("found"):
         return ""
 
-    if lang_code == "gu":
-        title_txt = "કંપનીનો મુખ્ય નાણાકીય સ્નેપશોટ (પબ્લિક ડેટા સંદર્ભ)"
-        th_metric, th_val = "નાણાકીય પેરામીટર", "તાજેતરનો આંકડો"
-        lbls = ("માર્કેટ કેપ", "વર્તમાન ભાવ (CMP)", "52-સપ્તાહ હાઈ / લો", "સ્ટોક P/E", "ROE", "ROCE", "ડેબ્ટ-ટુ-ઇક્વિટી", " (લગભગ દેવામુક્ત)", "કરોડ")
-    elif lang_code == "hi":
-        title_txt = "कंपनी का मुख्य फाइनेंशियल स्नैपशॉट (पब्लिक डेटा संदर्भ)"
-        th_metric, th_val = "फाइनेंशियल पैरामीटर", "ताज़ा आंकड़ा"
-        lbls = ("मार्केट कैप", "वर्तमान भाव (CMP)", "52-सप्ताह हाई / लो", "स्टॉक P/E", "ROE", "ROCE", "डेट-टू-इक्विटी", " (लगभग कर्ज-मुक्त)", "करोड़")
-    else:
-        title_txt = "Company Key Financial Snapshot (Public Data Reference)"
-        th_metric, th_val = "Metric", "Latest Available Figure"
-        lbls = ("Market Cap", "Current Price (Ref)", "52-Week High / Low", "Stock P/E", "ROE", "ROCE", "Debt to Equity", " (Nearly Debt Free)", "Cr")
+    cfg = {
+        "gu": ("કંપનીનો મુખ્ય નાણાકીય સ્નેપશોટ (પબ્લિક ડેટા સંદર્ભ)", "નાણાકીય પેરામીટર", "તાજેતરનો આંકડો",
+               ("માર્કેટ કેપ", "વર્તમાન ભાવ (CMP)", "52-સપ્તાહ હાઈ / લો", "સ્ટોક P/E", "ROE", "ROCE", "ડેબ્ટ-ટુ-ઇક્વિટી", " (લગભગ દેવામુક્ત)", "કરોડ")),
+        "hi": ("कंपनी का मुख्य फाइनेंशियल स्नैपशॉट (पब्लिक डेटा संदर्भ)", "फाइनेंशियल पैरामीटर", "ताज़ा आंकड़ा",
+               ("मार्केट कैप", "वर्तमान भाव (CMP)", "52-सप्ताह हाई / लो", "स्टॉक P/E", "ROE", "ROCE", "डेट-टू-इक्विटी", " (लगभग कर्ज-मुक्त)", "करोड़")),
+        "ta": ("நிறுவனத்தின் முக்கிய நிதித் தரவுகள் (பொதுத் தரவு)", "நிதி அளவுகோல்", "சமீபத்திய மதிப்பு",
+               ("சந்தை மதிப்பு (Market Cap)", "தற்போதைய விலை (CMP)", "52-வார உச்சம் / தாழ்வு", "பங்கு P/E", "ROE", "ROCE", "கடன்-பங்கு விகிதம்", " (குறைந்த கடன்)", "கோடி")),
+        "te": ("కంపెనీ ముఖ్య ఆర్థిక గణాంకాలు (పబ్లిక్ డేటా)", "ఆర్థిక అంశం", "తాజా విలువ",
+               ("మార్కెట్ క్యాప్", "ప్రస్తుత ధర (CMP)", "52-వారాల గరిష్టం / కనిష్టం", "స్టాక్ P/E", "ROE", "ROCE", "డెట్-టు-ఈక్విటీ", " (తక్కువ రుణం)", "కోట్లు")),
+        "en": ("Company Key Financial Snapshot (Public Data Reference)", "Metric", "Latest Available Figure",
+               ("Market Cap", "Current Price (Ref)", "52-Week High / Low", "Stock P/E", "ROE", "ROCE", "Debt to Equity", " (Nearly Debt Free)", "Cr")),
+    }
+    title_txt, th_metric, th_val, lbls = cfg.get(lang_code, cfg["en"])
 
     rows = []
     if screener_info.get("mcap_cr") is not None:
@@ -2655,28 +2827,46 @@ def render_screener_snapshot(screener_info, lang_code="en"):
     """
 
 
-def build_article_html(data, source_name, cap_category, screener_info, analytics, official_link, related_posts, uid_short):
+def build_single_lang_article_html(
+    lang_code,
+    title_text,
+    meta_desc,
+    impact_text,
+    quick_story,
+    body_html,
+    triggers,
+    risks,
+    faqs_list,
+    tags,
+    short_comp,
+    source_name,
+    cap_category,
+    screener_info,
+    analytics,
+    official_link,
+    related_posts,
+    uid_short,
+    now_ist,
+):
+    """એક ભાષાનું સંપૂર્ણ સ્ટેન્ડઅલોન SEO પેજ બોડી (પોતાની ભાષાના સ્કીમા અને 5-ભાષા ડાયરેક્ટ લિંક સ્વિચર સાથે)."""
     accent_color = "#0f766e"
-    event_label = "Order / Contract Filing"
+    ui = LANG_DISPLAY[lang_code]
     mcap_cr = screener_info.get("mcap_cr") if screener_info else None
-    short_comp = data.get("short_company_name") or data.get("company_name") or "Company"
-
-    now_ist = get_ist_now()
     now_iso = now_ist.isoformat(timespec="seconds")
     ist_display = now_ist.strftime("%B %d, %Y, %I:%M %p IST")
     mcap_text = f"{cap_category} (₹{mcap_cr:,.0f} Cr)" if mcap_cr else cap_category
     hero_placeholder = "__MM_THUMB_URL__"
 
-    clean_desc = clean_meta_description(data.get("meta_description") or data.get("impact_en") or data["seo_title_en"], max_len=155)
+    clean_desc = clean_meta_description(meta_desc or impact_text or title_text, max_len=155, lang_code=lang_code)
 
     news_schema = json.dumps({
         "@context": "https://schema.org",
         "@type": "NewsArticle",
-        "headline": data["seo_title_en"][:110],
+        "headline": title_text[:110],
         "description": clean_desc,
-        "keywords": ", ".join(data.get("tags", [])),
+        "keywords": ", ".join(tags or []),
         "articleSection": "Indian Stock Market",
-        "inLanguage": "en-IN",
+        "inLanguage": ui["in_lang"],
         "isAccessibleForFree": True,
         "image": [hero_placeholder],
         "datePublished": now_iso,
@@ -2685,80 +2875,89 @@ def build_article_html(data, source_name, cap_category, screener_info, analytics
             "@type": "Person",
             "name": AUTHOR_NAME,
             "url": f"{BLOG_BASE_URL}/about.html",
-            "jobTitle": "Founder & Financial Editor, Market Munafa"
+            "jobTitle": "Founder & Financial Editor, Market Munafa",
         },
         "publisher": {
             "@type": "Organization",
             "name": "Market Munafa",
             "url": BLOG_BASE_URL,
-            "logo": {"@type": "ImageObject", "url": SITE_LOGO_URL}
-        }
+            "logo": {"@type": "ImageObject", "url": SITE_LOGO_URL},
+        },
     }, ensure_ascii=False)
 
-    faqs_en = data.get("faqs_en") or data.get("faqs_schema") or []
-    faqs_gu = data.get("faqs_gu") or []
-    faqs_hi = data.get("faqs_hi") or []
-
     faq_schema_tag = ""
-    if faqs_en:
+    if faqs_list:
         faq_schema = json.dumps({
             "@context": "https://schema.org",
             "@type": "FAQPage",
             "mainEntity": [
                 {
                     "@type": "Question",
-                    "name": re.sub(r"^Q\s*[:：]\s*", "", str(f.get("q", "")).strip(), flags=re.I),
-                    "acceptedAnswer": {"@type": "Answer", "text": str(f.get("a", "")).strip()}
+                    "name": re.sub(r"^(?:Q|પ્ર|प्र|கே|ప్ర)\s*[:：]\s*", "", str(f.get("q", "")).strip(), flags=re.I),
+                    "acceptedAnswer": {"@type": "Answer", "text": str(f.get("a", "")).strip()},
                 }
-                for f in faqs_en if f.get("q") and f.get("a")
-            ]
+                for f in faqs_list if f.get("q") and f.get("a")
+            ],
         }, ensure_ascii=False)
         faq_schema_tag = f'<script type="application/ld+json">{faq_schema}</script>'
 
+    # 5 ભાષાના ડાયરેક્ટ SEO લિંક સ્વિચર (કોઈ છુપાયેલા JS ટેબ નહીં)
+    lang_links_html = []
+    for code in ACTIVE_LANGS:
+        btn_lbl = LANG_DISPLAY[code]["btn"]
+        url_ph = f"__MM_URL_{code.upper()}__"
+        if code == lang_code:
+            lang_links_html.append(
+                f'<span aria-current="page" style="padding:8px 16px; border:1px solid #0f172a; border-radius:6px; background:#0f172a; color:#ffffff; font-weight:700; font-size:14px;">{html.escape(btn_lbl)}</span>'
+            )
+        else:
+            lang_links_html.append(
+                f'<a href="{url_ph}" hreflang="{LANG_DISPLAY[code]["in_lang"]}" style="padding:8px 16px; border:1px solid #cbd5e1; border-radius:6px; background:#ffffff; color:#0f172a; font-weight:700; font-size:14px; text-decoration:none;">{html.escape(btn_lbl)}</a>'
+            )
+    lang_bar_html = "".join(lang_links_html)
+
+    # Related posts: જો તે પોસ્ટમાં આ ભાષાનું અલગ URL હોય તો સીધી એ જ ભાષાની લિંક આપો
     links_li = ""
     for rp in (related_posts or [])[:3]:
-        rp_url = rp.get("url", "")
+        rp_langs = rp.get("langs") if isinstance(rp.get("langs"), dict) else {}
+        rp_loc = rp_langs.get(lang_code) if isinstance(rp_langs.get(lang_code), dict) else {}
+        rp_url = rp_loc.get("url") or rp.get("url", "")
+        rp_title = rp_loc.get("title") or rp.get("title", "")
         if rp_url.startswith("/"):
             rp_url = f"{BLOG_BASE_URL}{rp_url}"
-        links_li += f"<li style='margin-bottom:8px;'><a href='{html.escape(rp_url, quote=True)}' style='color:#1d4ed8; font-weight:600; text-decoration:none;'>{html.escape(rp.get('title', ''))}</a></li>"
+        if rp_url and rp_title:
+            links_li += f"<li style='margin-bottom:8px;'><a href='{html.escape(rp_url, quote=True)}' style='color:#1d4ed8; font-weight:600; text-decoration:none;'>{html.escape(rp_title)}</a></li>"
 
     related_html = f"""
     <div style="margin-top:26px; padding:16px 18px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
-      <div style="font-size:16.5px; font-weight:800; color:#0f172a; margin-bottom:10px;">Also Read on Market Munafa</div>
+      <div style="font-size:16.5px; font-weight:800; color:#0f172a; margin-bottom:10px;">{html.escape(ui['also_read'])}</div>
       <ul style="margin:0; padding-left:20px; line-height:1.7;">
         {links_li}
-        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/orders.html" style="color:#0f766e; font-weight:700; text-decoration:none;">Live Corporate Order Wins Tracker (1M, 3M, 6M, 1Y &amp; Debt-Free)</a></li>
-        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/tools.html#research" style="color:#0f766e; font-weight:700; text-decoration:none;">Free Stock Research Tool &amp; Fundamental Data Check</a></li>
-        <li><a href="{BLOG_BASE_URL}/tools.html" style="color:#1d4ed8; font-weight:600; text-decoration:none;">Stock Average, Pivot Point, SIP &amp; Profit/Loss Calculators</a></li>
+        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/orders.html" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['tracker_link'])}</a></li>
+        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/tools.html#research" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['research_link'])}</a></li>
+        <li><a href="{BLOG_BASE_URL}/tools.html" style="color:#1d4ed8; font-weight:600; text-decoration:none;">{html.escape(ui['calc_link'])}</a></li>
       </ul>
     </div>
     """
 
-    snapshot_en_html = render_screener_snapshot(screener_info, "en")
-    snapshot_gu_html = render_screener_snapshot(screener_info, "gu")
-    snapshot_hi_html = render_screener_snapshot(screener_info, "hi")
-    esc_title = html.escape(data["seo_title_en"], quote=True)
-
-    outlook_en_html = render_sebi_safe_outlook_box(analytics, data, "en", short_comp)
-    outlook_gu_html = render_sebi_safe_outlook_box(analytics, data, "gu", short_comp)
-    outlook_hi_html = render_sebi_safe_outlook_box(analytics, data, "hi", short_comp)
-
-    faq_en_html = render_faq_section_html(faqs_en, f"Frequently Asked Questions ({short_comp} Order)", "en", accent_color)
-    faq_gu_html = render_faq_section_html(faqs_gu, f"{short_comp} ઓર્ડર વિશે વારંવાર પૂછાતા પ્રશ્નો (FAQs)", "gu", accent_color)
-    faq_hi_html = render_faq_section_html(faqs_hi, f"{short_comp} ऑर्डर से जुड़े मुख्य सवाल (FAQs)", "hi", accent_color)
+    esc_title = html.escape(title_text, quote=True)
+    snapshot_html = render_screener_snapshot(screener_info, lang_code)
+    outlook_html = render_sebi_safe_outlook_box(analytics, triggers, risks, lang_code, short_comp)
+    faq_html = render_faq_section_html(faqs_list, short_comp, lang_code, accent_color)
 
     return f"""
 <script type="application/ld+json">{news_schema}</script>
 {faq_schema_tag}
 
-<article id="mm-post-{uid_short}" style="font-family: 'Inter', 'Noto Sans Gujarati', 'Noto Sans Devanagari', 'Segoe UI', Roboto, Arial, sans-serif; line-height: 1.85; color: #1e293b;">
+<article id="mm-post-{uid_short}-{lang_code}" style="font-family: {ui['font_css']}; line-height: 1.85; color: #1e293b;">
   <style>
-    #mm-post-{uid_short} .mm-table-wrap {{ width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; margin:16px 0 22px 0; border-radius:8px; border:1px solid #cbd5e1; }}
-    #mm-post-{uid_short} table {{ width:100%; border-collapse:collapse; margin:0; font-size:14.5px; table-layout:auto; }}
-    #mm-post-{uid_short} th {{ background:#0f172a; color:#ffffff; padding:10px 12px; border:1px solid #cbd5e1; text-align:left; font-weight:600; }}
-    #mm-post-{uid_short} td {{ padding:10px 12px; border:1px solid #cbd5e1; background:#ffffff; word-break:break-word; }}
-    #mm-post-{uid_short} tr:nth-child(even) td {{ background:#f8fafc; }}
-    #mm-post-{uid_short} h2 {{ color:#0f172a; font-size:20px; margin:24px 0 10px 0; border-left:4px solid {accent_color}; padding-left:10px; line-height:1.4; }}
+    #mm-post-{uid_short}-{lang_code} .mm-table-wrap {{ width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; margin:16px 0 22px 0; border-radius:8px; border:1px solid #cbd5e1; }}
+    #mm-post-{uid_short}-{lang_code} table {{ width:100%; border-collapse:collapse; margin:0; font-size:14.5px; table-layout:auto; }}
+    #mm-post-{uid_short}-{lang_code} th {{ background:#0f172a; color:#ffffff; padding:10px 12px; border:1px solid #cbd5e1; text-align:left; font-weight:600; }}
+    #mm-post-{uid_short}-{lang_code} td {{ padding:10px 12px; border:1px solid #cbd5e1; background:#ffffff; word-break:break-word; }}
+    #mm-post-{uid_short}-{lang_code} tr:nth-child(even) td {{ background:#f8fafc; }}
+    #mm-post-{uid_short}-{lang_code} h2 {{ color:#0f172a; font-size:20px; margin:24px 0 10px 0; border-left:4px solid {accent_color}; padding-left:10px; line-height:1.4; }}
+    #mm-post-{uid_short}-{lang_code} p {{ margin-bottom:14px; }}
   </style>
 
   <figure style="text-align:center; margin:0 0 16px 0;">
@@ -2767,76 +2966,36 @@ def build_article_html(data, source_name, cap_category, screener_info, analytics
   </figure>
 
   <div style="display:flex; flex-wrap:wrap; gap:8px; justify-content:center; align-items:center; font-size:13.5px; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; margin-bottom:14px;">
-    <span><strong>Source:</strong> {html.escape(source_name)}</span>
+    <span><strong>{html.escape(ui['source_lbl'])}:</strong> {html.escape(source_name)}</span>
     <span>•</span>
-    <span><strong>Category:</strong> {html.escape(mcap_text)}</span>
+    <span><strong>{html.escape(ui['cat_lbl'])}:</strong> {html.escape(mcap_text)}</span>
     <span>•</span>
-    <span><strong>Filing Type:</strong> <span style="color:{accent_color}; font-weight:700;">{html.escape(event_label)}</span></span>
+    <span><strong>{html.escape(ui['type_lbl'])}:</strong> <span style="color:{accent_color}; font-weight:700;">{html.escape(ui['event_lbl'])}</span></span>
   </div>
 
   <p style="font-size:13px; color:#64748b; text-align:center; margin:0 0 16px 0;">
-    Filing Snapshot: <time datetime="{now_iso}">{ist_display}</time> &nbsp;|&nbsp; Official NSE/BSE Corporate Disclosure
+    {html.escape(ui['snapshot_lbl'])}: <time datetime="{now_iso}">{ist_display}</time> &nbsp;|&nbsp; {html.escape(ui['disclosure_lbl'])}
   </p>
 
-  <div class="mm-langbar" style="display:flex; gap:10px; justify-content:center; margin-bottom:22px; flex-wrap:wrap;">
-    <button type="button" class="mm-lbtn" onclick="switchLang_{uid_short}('en')" id="btn-{uid_short}-en" style="padding:9px 22px; border:1px solid #0f172a; border-radius:6px; background:#0f172a; color:#fff; font-weight:700; cursor:pointer;">English</button>
-    <button type="button" class="mm-lbtn" onclick="switchLang_{uid_short}('gu')" id="btn-{uid_short}-gu" style="padding:9px 22px; border:1px solid #cbd5e1; border-radius:6px; background:#ffffff; color:#0f172a; font-weight:700; cursor:pointer;">ગુજરાતી</button>
-    <button type="button" class="mm-lbtn" onclick="switchLang_{uid_short}('hi')" id="btn-{uid_short}-hi" style="padding:9px 22px; border:1px solid #cbd5e1; border-radius:6px; background:#ffffff; color:#0f172a; font-weight:700; cursor:pointer;">हिन्दी</button>
-  </div>
+  <nav class="mm-langbar" aria-label="Language Switcher" style="display:flex; gap:8px; justify-content:center; margin-bottom:22px; flex-wrap:wrap;">
+    {lang_bar_html}
+  </nav>
 
-  <div id="lang-{uid_short}-en" class="mm-lang-pane" data-lang="en" lang="en" style="display:block;">
-    {render_impact_box("Order Win Summary", data.get("impact_en", ""), accent_color)}
-    {render_quick_story_box(data.get("quick_story_en", []), "Order Highlights at a Glance", accent_color)}
-    {data['english_html']}
-    {snapshot_en_html}
-    {outlook_en_html}
-    {faq_en_html}
-  </div>
-
-  <div id="lang-{uid_short}-gu" class="mm-lang-pane" data-lang="gu" lang="gu" style="display:none;" hidden="hidden">
-    {render_impact_box("ઓર્ડરનો મુખ્ય સારાંશ", data.get("impact_gu", ""), accent_color)}
-    {render_quick_story_box(data.get("quick_story_gu", []), "એક નજરમાં ઓર્ડરની મુખ્ય બાબતો", accent_color)}
-    {data['gujarati_html']}
-    {snapshot_gu_html}
-    {outlook_gu_html}
-    {faq_gu_html}
-  </div>
-
-  <div id="lang-{uid_short}-hi" class="mm-lang-pane" data-lang="hi" lang="hi" style="display:none;" hidden="hidden">
-    {render_impact_box("ऑर्डर का मुख्य सारांश", data.get("impact_hi", ""), accent_color)}
-    {render_quick_story_box(data.get("quick_story_hi", []), "एक नज़र में ऑर्डर की मुख्य बातें", accent_color)}
-    {data['hindi_html']}
-    {snapshot_hi_html}
-    {outlook_hi_html}
-    {faq_hi_html}
-  </div>
+  {render_impact_box(ui['summary_lbl'], impact_text, accent_color)}
+  {render_quick_story_box(quick_story, ui['highlights_lbl'], accent_color)}
+  {body_html}
+  {snapshot_html}
+  {outlook_html}
+  {faq_html}
 
   {related_html}
 
   <hr style="margin:24px 0; border:0; border-top:1px solid #e2e8f0;" />
   <div style="background:#f8fafc; padding:14px 16px; border-radius:8px; border:1px solid #e2e8f0; font-size:13px; color:#475569; line-height:1.65;">
-    <strong>Official Reference:</strong> <a href="{html.escape(official_link, quote=True)}" target="_blank" rel="nofollow noopener">{html.escape(source_name)} Filing Document</a><br/>
-    <strong>Disclaimer:</strong> This report is based on official exchange disclosures (NSE/BSE) and public financial data for informational and educational purposes only. It is not SEBI-registered investment advice; consult a SEBI-registered advisor before making any investment decision.
+    <strong>{html.escape(ui['ref_lbl'])}:</strong> <a href="{html.escape(official_link, quote=True)}" target="_blank" rel="nofollow noopener">{html.escape(source_name)} {html.escape(ui['ref_suffix'])}</a><br/>
+    <strong>{html.escape(ui['disclaimer_lbl'])}:</strong> {html.escape(ui['disclaimer_txt'])}
   </div>
 </article>
-
-<script>
-function switchLang_{uid_short}(lang) {{
-  ['en', 'gu', 'hi'].forEach(function(l) {{
-    var pane = document.getElementById('lang-{uid_short}-' + l);
-    var btn = document.getElementById('btn-{uid_short}-' + l);
-    if (pane) {{
-      pane.style.display = (l === lang) ? 'block' : 'none';
-      pane.hidden = (l !== lang);
-    }}
-    if (btn) {{
-      btn.style.background = (l === lang) ? '#0f172a' : '#ffffff';
-      btn.style.color = (l === lang) ? '#ffffff' : '#0f172a';
-      btn.style.borderColor = (l === lang) ? '#0f172a' : '#cbd5e1';
-    }}
-  }});
-}}
-</script>
 """
 
 
@@ -2851,6 +3010,8 @@ def main():
     published_count = 0
     processed_companies_this_run = set()
 
+    min_calls_for_post = (len(ACTIVE_LANGS) * 2) + 2
+    print(f"🌐 Active SEO Languages: {', '.join(lc.upper() for lc in ACTIVE_LANGS)}")
     print(f"⏱️ Gemini Quota Remaining Today: {GEMINI_LIMITER.remaining_today()}/{GEMINI_MAX_PER_DAY} (Cap: {GEMINI_MAX_PER_MINUTE}/min)")
 
     all_today_candidates = []
@@ -2893,8 +3054,8 @@ def main():
             print(f"ℹ️ Reached per-run limit ({MAX_POSTS_PER_RUN}).")
             break
 
-        if not GEMINI_LIMITER.can_call():
-            print(f"🛑 Daily Gemini limit ({GEMINI_MAX_PER_DAY}/day) reached. Stopping run cleanly.")
+        if not GEMINI_LIMITER.can_call(min_calls_for_post):
+            print(f"🛑 Remaining daily Gemini quota ({GEMINI_LIMITER.remaining_today()}) insufficient for a full {len(ACTIVE_LANGS)}-language post. Stopping cleanly.")
             break
 
         title, link, summary, source, uid = item["title"], item["link"], item["summary"], item["source"], item["uid"]
@@ -3011,7 +3172,6 @@ def main():
                 save_history(history)
                 continue
 
-            # લેખ લખતા પહેલાં જ અંદાજિત એનાલિટિક્સ ગણો જેથી ડાયનેમિક ન્યૂઝરૂમ એંગલ મળે
             prelim_val_cr = parse_prelim_order_value_cr(order_val_short)
             prelim_analytics = compute_sebi_safe_analytics(
                 [company_name, short_company_name, raw_company],
@@ -3020,38 +3180,39 @@ def main():
                 existing_orders,
             )
 
-            article_data = generate_and_verify_200_percent(
+            en_data, native_bundles = generate_and_verify_all_5_languages(
                 source, title, summary, doc_text,
                 company_name, short_company_name, cap_category,
                 screener_info, prelim_analytics
             )
 
-            if is_duplicate_post(article_data["company_name"], article_data["seo_title_en"], recent_posts, history_titles):
-                print(f"   ⏭️ Skipped duplicate already on website: {article_data['company_name']}")
+            if is_duplicate_post(en_data["company_name"], en_data["seo_title_en"], recent_posts, history_titles):
+                print(f"   ⏭️ Skipped duplicate already on website: {en_data['company_name']}")
                 history_keys.update([uid, final_comp_key])
                 history["keys"].extend([uid, final_comp_key])
                 save_history(history)
                 continue
 
             val_cr, is_num_verified = double_verify_order_value_cr(
-                article_data.get("order_value_cr"),
+                en_data.get("order_value_cr"),
                 doc_text,
-                article_data.get("english_html", ""),
-                article_data["seo_title_en"],
+                en_data.get("english_html", ""),
+                en_data["seo_title_en"],
             )
             analytics = compute_sebi_safe_analytics(
-                [article_data["company_name"], short_company_name, raw_company],
+                [en_data["company_name"], short_company_name, raw_company],
                 val_cr,
                 screener_info,
                 existing_orders,
             )
 
             local_thumb_path = create_local_thumbnail(
-                article_data.get("short_company_name", short_company_name),
-                article_data["thumb_headline"],
+                en_data.get("short_company_name", short_company_name),
+                en_data["thumb_headline"],
                 cap_category,
                 source,
                 uid[:10],
+                ratio_pct=analytics.get("ratio_pct"),
             )
 
             site_labels = ["MARKET NEWS"]
@@ -3065,52 +3226,116 @@ def main():
                     clean_labels.append(c)
 
             related_posts = pick_related_internal_links(recent_posts, clean_labels, max_links=3)
-            post_html = build_article_html(
-                article_data, source, cap_category,
-                screener_info, analytics, link, related_posts, uid[:8]
-            )
+            now_ist = get_ist_now()
+            short_comp_final = en_data.get("short_company_name") or short_company_name
+            en_tags = en_data.get("tags") or clean_labels
 
-            meta_desc = clean_meta_description(
-                article_data.get("meta_description") or article_data.get("impact_en") or article_data["seo_title_en"],
+            # 5 ભાષાના અલગ સ્ટેન્ડઅલોન HTML પેલોડ્સ તૈયાર કરો
+            lang_payloads = {}
+
+            en_desc = clean_meta_description(
+                en_data.get("meta_description") or en_data.get("impact_en") or en_data["seo_title_en"],
                 max_len=155,
+                lang_code="en",
             )
+            en_article_html = build_single_lang_article_html(
+                lang_code="en",
+                title_text=en_data["seo_title_en"],
+                meta_desc=en_desc,
+                impact_text=en_data.get("impact_en", ""),
+                quick_story=en_data.get("quick_story_en", []),
+                body_html=en_data["english_html"],
+                triggers=en_data.get("outlook_triggers_en", []),
+                risks=en_data.get("outlook_risks_en", []),
+                faqs_list=en_data.get("faqs_en", []),
+                tags=en_tags,
+                short_comp=short_comp_final,
+                source_name=source,
+                cap_category=cap_category,
+                screener_info=screener_info,
+                analytics=analytics,
+                official_link=link,
+                related_posts=related_posts,
+                uid_short=uid[:8],
+                now_ist=now_ist,
+            )
+            lang_payloads["en"] = {
+                "title": en_data["seo_title_en"],
+                "body_html": en_article_html,
+                "description": en_desc,
+            }
 
-            # પબ્લિશ પહેલાં ફાઈનલ HTML ગેટ (એક પણ ભૂલ હશે તો અહીં જ અટકી જશે)
-            run_final_pre_publish_html_gate(post_html, article_data["seo_title_en"], meta_desc)
+            for lc, nd in native_bundles.items():
+                l_title = str(nd.get("seo_title") or en_data["seo_title_en"]).strip()
+                l_desc = clean_meta_description(
+                    nd.get("meta_description") or nd.get("impact") or l_title,
+                    max_len=155,
+                    lang_code=lc,
+                )
+                l_article_html = build_single_lang_article_html(
+                    lang_code=lc,
+                    title_text=l_title,
+                    meta_desc=l_desc,
+                    impact_text=nd.get("impact", ""),
+                    quick_story=nd.get("quick_story", []),
+                    body_html=nd["body_html"],
+                    triggers=nd.get("outlook_triggers", []),
+                    risks=nd.get("outlook_risks", []),
+                    faqs_list=nd.get("faqs", []),
+                    tags=en_tags,
+                    short_comp=short_comp_final,
+                    source_name=source,
+                    cap_category=cap_category,
+                    screener_info=screener_info,
+                    analytics=analytics,
+                    official_link=link,
+                    related_posts=related_posts,
+                    uid_short=uid[:8],
+                    now_ist=now_ist,
+                )
+                lang_payloads[lc] = {
+                    "title": l_title,
+                    "body_html": l_article_html,
+                    "description": l_desc,
+                }
 
-            post_url = publish_to_website(
-                title=article_data["seo_title_en"],
-                article_html=post_html,
+            # અપલોડ પહેલાં 5 ભાષાના ફાઈનલ HTML ની અંતિમ તપાસ
+            run_final_pre_publish_html_gate(lang_payloads)
+
+            pub_res = publish_multilingual_to_website(
+                lang_payloads=lang_payloads,
                 labels=clean_labels[:3],
-                meta_desc=meta_desc,
                 thumb_url="",
                 local_thumb_path=local_thumb_path,
             )
-            print(f"   ✅ Published ZERO-ERROR HUMAN ORDER WIN on marketmunafa.com: {post_url}")
+            post_url = pub_res["url"]
+            all_urls = pub_res.get("urls", {"en": post_url})
+            print(f"   ✅ Published 5-LANGUAGE ZERO-ERROR ORDER WIN in 1 Atomic Commit:")
+            for lc, u in all_urls.items():
+                print(f"      🔗 [{lc.upper()}] {u}")
 
             # ================= AUTO-SYNC TO ORDER TRACKER =================
             try:
-                client_final = str(article_data.get("client_name") or "").strip()
+                client_final = str(en_data.get("client_name") or "").strip()
                 if not client_final or client_final.lower() in ("undisclosed", "n/a", "none"):
                     client_final = client_short if client_short.lower() not in ("undisclosed", "n/a", "") else "-"
 
-                timeline_final = str(article_data.get("execution_timeline") or screen.get("execution_timeline_short") or "-").strip()
+                timeline_final = str(en_data.get("execution_timeline") or screen.get("execution_timeline_short") or "-").strip()
                 if not timeline_final or timeline_final.lower() in ("undisclosed", "n/a", "none"):
                     timeline_final = "-"
 
-                nature_raw = str(article_data.get("order_nature") or "Domestic").strip()
+                nature_raw = str(en_data.get("order_nature") or "Domestic").strip()
                 nature_final = "International" if "inter" in nature_raw.lower() or "export" in nature_raw.lower() else "Domestic"
 
-                now_ist = get_ist_now()
                 new_order_record = {
                     "id": f"ord_{uid[:10]}",
-                    "company_name": article_data["company_name"],
+                    "company_name": en_data["company_name"],
                     "order_value_cr": val_cr,
                     "order_value_display": f"₹{val_cr:,.2f} Cr" if val_cr > 0 else "Undisclosed",
                     "client_name": client_final,
                     "execution_timeline": timeline_final,
                     "order_nature": nature_final,
-                    "scope_summary": str(article_data.get("impact_en") or article_data["seo_title_en"]).strip()[:220],
+                    "scope_summary": str(en_data.get("impact_en") or en_data["seo_title_en"]).strip()[:220],
                     "cap_category": cap_category,
                     "market_cap_cr": float(screener_info.get("mcap_cr") or 0),
                     "cmp": float(screener_info.get("cmp") or 0),
@@ -3132,16 +3357,21 @@ def main():
             except Exception as ot_err:
                 print(f"   ⚠️ Order Tracker sync warning (post already published): {ot_err}")
 
+            langs_meta_local = {
+                lc: {"title": lang_payloads[lc]["title"], "url": all_urls.get(lc, post_url)}
+                for lc in lang_payloads
+            }
             recent_posts.insert(0, {
-                "title": article_data["seo_title_en"],
+                "title": en_data["seo_title_en"],
                 "url": post_url,
                 "labels": clean_labels[:3],
-                "iso_date": get_ist_now().isoformat(),
+                "iso_date": now_ist.isoformat(),
+                "langs": langs_meta_local,
             })
             history_keys.update([uid, prelim_key, final_comp_key])
-            history_titles.append(article_data["seo_title_en"])
+            history_titles.append(en_data["seo_title_en"])
             history["keys"].extend([uid, prelim_key, final_comp_key])
-            history["titles"].append(article_data["seo_title_en"])
+            history["titles"].append(en_data["seo_title_en"])
             save_history(history)
             published_count += 1
             time.sleep(5)
@@ -3152,7 +3382,7 @@ def main():
         except Exception as e:
             print(f"   ❌ NOT PUBLISHED '{title}': {e}")
 
-    print(f"\n🎉 Done. Total ZERO-ERROR HUMAN ORDER-WIN posts published on website: {published_count}")
+    print(f"\n🎉 Done. Total 5-LANGUAGE ZERO-ERROR HUMAN ORDER-WIN posts published: {published_count}")
 
 
 if __name__ == "__main__":
