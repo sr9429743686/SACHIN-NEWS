@@ -142,6 +142,7 @@ BANNED_TEMPLATE_HEADINGS = [
     "એક્ઝિક્યુશન રોડમેપ",
     "परिचालन पदचिह्न",
     "निष्पादन रोडमैप",
+    "की वास्तविकताओं",
 ]
 
 # SEBI-અસુરક્ષિત શબ્દો, ટાઈપો, ખોટા અનુવાદ, કાલ્પનિક ક્વોટ અને AI ક્લિશે બ્લોક કરવા માટે
@@ -171,6 +172,7 @@ BANNED_AI_PHRASES = [
     "નોંધનીય છે કે", "ગેરંટીડ નફો", "formal ઘોષણા", "થયેલું વ્યવહાર",
     "જીવવામાં આવેલા", "કરવાનો સમયમર્યાદા", "કરવાનો સમયપત્રક",
     "ઓર્ડર બુક રિપ્લેનિશમેન્ટ", "લેબર ડિપ્લોયમેન્ટ", "બેલેન્સ શીટ ફ્લેક્સિબિલિટી",
+    "બૌર્સીસ", "વિંડોઝમાં", "રિયલૅઝેશન", "રોકડ પ્રવાહનું ઉત્પાદન", "નૂર ફુગાવા",
     "rss", "rss સારાંશ", "શરૂઆતી rss", "પ્રાથમિક નોટિફિકેશન",
     "प्राथमिक नोटिफिकेशन", "आरएसएस", "initial rss", "rss summary",
     "વધુ વિગતવાર ખુલાસાઓની રાહ", "awaiting further details", "not mentioned in rss",
@@ -228,6 +230,10 @@ LEGAL_WHITELIST_PHRASES = [
     "joint venture of govt", "government of india", "effective date of the",
     "from the date of", "within months from the", "pumped storage",
 ]
+
+# અન્ય ભાષાની લિપિ (Arabic/Urdu, Bengali, Gurmukhi, South Indian, CJK, Cyrillic વગેરે)
+ARABIC_URDU_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+OTHER_FOREIGN_SCRIPT_RE = re.compile(r"[\u0980-\u0A7F\u0B00-\u0D7F\u0400-\u04FF\u4E00-\u9FFF]")
 
 INDIC_DIGIT_TRANS = str.maketrans({
     chr(base + d): str(d)
@@ -398,7 +404,7 @@ def clean_grammar_typos(obj, lang_hint=""):
         s = s.replace("विद्युत ग्रिड एकीकरण", "इलेक्ट्रिकल सिस्टम")
         s = s.replace("अग्नि सुरक्षा प्रणालियों", "फायर सेफ्टी सिस्टम")
         s = s.replace("एचवीएसी डक्टिंग", "HVAC सिस्टम")
-        s = s.replace("बाजार के जानकारों का कहना है कि", "निवेशक इस बात पर नजर रखेंगे कि")
+        s = s.replace("की वास्तविकताओं</h2>", "की जमीनी चुनौतियां</h2>")
         s = s.replace("दोपहर 4:00 PM IST", "शाम 4:00 बजे IST")
         s = s.replace("दोपहर 4:00 PM", "शाम 4:00 बजे")
         s = s.replace("दोपहर 4 बजे", "शाम 4 बजे")
@@ -418,6 +424,14 @@ def clean_grammar_typos(obj, lang_hint=""):
             s = re.sub(r"(\d[\d,\.]*)\s+lakhs?\b", r"\1 लाख", s, flags=re.IGNORECASE)
 
         # ગુજરાતી શુદ્ધિ
+        s = s.replace("બૌર્સીસ પર", "શેરબજારમાં")
+        s = s.replace("બૌર્સીસ", "શેરબજાર")
+        s = s.replace("મહિનાની વિંડોઝમાં", "મહિનાના સમયગાળામાં")
+        s = s.replace("વિંડોઝમાં", "સમયગાળામાં")
+        s = s.replace("રોકડ પ્રવાહનું ઉત્પાદન", "રોકડ પ્રવાહ (કેશ ફ્લો)")
+        s = s.replace("નૂર ફુગાવા અને ટ્રાન્સફર વિલંબ", "માલવહન ખર્ચમાં વધારા અને પરિવહન વિલંબ")
+        s = s.replace("નૂર ફુગાવા", "માલવહન ખર્ચમાં વધારા")
+        s = s.replace("રિયલૅઝેશન", "વસૂલાત")
         s = s.replace("જીવવામાં આવેલા", "મેળવેલા")
         s = s.replace("કરવાનો સમયમર્યાદા", "કરવાની સમયમર્યાદા")
         s = s.replace("કરવાનો સમયપત્રક છે", "કરવાનું આયોજન છે")
@@ -1420,6 +1434,35 @@ def script_stats(text, unicode_range):
     return target_chars, ratio
 
 
+def check_cross_script_contamination(text, expected_lang):
+    """ગુજરાતીમાં હિન્દી/ઉર્દૂ, હિન્દીમાં ગુજરાતી/ઉર્દૂ કે અંગ્રેજીમાં કોઈ પણ અન્ય લિપિના અક્ષરો પકડે છે."""
+    plain = strip_html(text)
+    errs = []
+
+    if ARABIC_URDU_RE.search(plain):
+        sample = ARABIC_URDU_RE.findall(plain)[:6]
+        errs.append(f"{expected_lang} text contains Arabic/Urdu script characters ({''.join(sample)}). Rewrite strictly in {expected_lang} script.")
+
+    if OTHER_FOREIGN_SCRIPT_RE.search(plain):
+        sample = OTHER_FOREIGN_SCRIPT_RE.findall(plain)[:6]
+        errs.append(f"{expected_lang} text contains foreign script characters ({''.join(sample)}).")
+
+    if expected_lang == "Gujarati":
+        dev_hits = re.findall(r"[\u0900-\u097F]+", plain)
+        if dev_hits:
+            errs.append(f"Gujarati text leaked Hindi/Devanagari words: {dev_hits[:5]}. Replace with pure Gujarati script.")
+    elif expected_lang == "Hindi":
+        gu_hits = re.findall(r"[\u0A80-\u0AFF]+", plain)
+        if gu_hits:
+            errs.append(f"Hindi text leaked Gujarati words: {gu_hits[:5]}. Replace with pure Hindi Devanagari script.")
+    elif expected_lang == "English":
+        indic_hits = re.findall(r"[\u0900-\u0D7F]+", plain)
+        if indic_hits:
+            errs.append(f"English text contains non-English Indic characters: {indic_hits[:5]}.")
+
+    return errs
+
+
 def check_indic_table_localization(html_str, unicode_range, lang_label):
     """ગુજરાતી અને હિન્દીના HTML <table> ના <th> અને <td> ખરેખર તે જ ભાષામાં છે કે નહીં તેની કડક તપાસ."""
     errs = []
@@ -1527,7 +1570,7 @@ def run_hard_python_gate(bundle, source_text):
         if last_word in {"for", "of", "the", "to", "in", "on", "at", "by", "from", "with", "and", "or", "worth"}:
             failures.append(f"meta_description ends abruptly ('...{raw_meta[-25:]}'). Rewrite as a complete sentence under 150 chars.")
 
-    # 2. ગુજરાતી સખત તપાસ
+    # 2. ગુજરાતી સખત તપાસ (લિપિ શુદ્ધિ + ટેબલ + શબ્દ)
     gu_imp_c, gu_imp_r = script_stats(bundle.get("impact_gu", ""), r"\u0A80-\u0AFF")
     if gu_imp_c < 20 or gu_imp_r < 0.45:
         failures.append(f"impact_gu must be in natural Gujarati script (gu_chars={gu_imp_c}, ratio={gu_imp_r:.2f}).")
@@ -1541,6 +1584,12 @@ def run_hard_python_gate(bundle, source_text):
             failures.append(f"quick_story_gu bullet #{idx} leaked into English.")
 
     gu_html = bundle.get("gujarati_html", "")
+    gu_all_text = " ".join([
+        gu_html, str(bundle.get("impact_gu", "")), " ".join(qs_gu),
+        flatten_faqs_text(faqs_gu), flatten_outlook_text(bundle, "gu"),
+    ])
+    failures.extend(check_cross_script_contamination(gu_all_text, "Gujarati"))
+
     gu_body_c, gu_body_r = script_stats(gu_html + " " + flatten_faqs_text(faqs_gu), r"\u0A80-\u0AFF")
     if gu_body_c < 1000 or gu_body_r < 0.55:
         failures.append(f"gujarati_html too short or contains too much English (gu_chars={gu_body_c}, ratio={gu_body_r:.2f}).")
@@ -1553,10 +1602,7 @@ def run_hard_python_gate(bundle, source_text):
         if any(tpl in strip_html(h2_txt).lower() for tpl in BANNED_TEMPLATE_HEADINGS):
             failures.append(f"gujarati_html <h2> #{idx} uses a robotic/template heading.")
 
-    leaked_gu = detect_leaked_english_words(
-        gu_html + " " + flatten_faqs_text(faqs_gu) + " " + str(bundle.get("impact_gu", "")) + " " + " ".join(qs_gu),
-        allowed_entity_words,
-    )
+    leaked_gu = detect_leaked_english_words(gu_all_text, allowed_entity_words)
     if leaked_gu:
         failures.append(f"Gujarati section has untranslated English words/city names: {leaked_gu[:6]}. Write them in natural Gujarati script.")
 
@@ -1568,7 +1614,7 @@ def run_hard_python_gate(bundle, source_text):
             if c < 18 or r < 0.45:
                 failures.append(f"faqs_gu item #{idx} must be fully in Gujarati script.")
 
-    # 3. હિન્દી સખત તપાસ
+    # 3. હિન્દી સખત તપાસ (લિપિ શુદ્ધિ + ટેબલ + વાક્ય રિપીટેશન)
     hi_imp_c, hi_imp_r = script_stats(bundle.get("impact_hi", ""), r"\u0900-\u097F")
     if hi_imp_c < 20 or hi_imp_r < 0.45:
         failures.append(f"impact_hi must be in natural Hindi Devanagari script (hi_chars={hi_imp_c}, ratio={hi_imp_r:.2f}).")
@@ -1582,6 +1628,15 @@ def run_hard_python_gate(bundle, source_text):
             failures.append(f"quick_story_hi bullet #{idx} leaked into English.")
 
     hi_html = bundle.get("hindi_html", "")
+    hi_all_text = " ".join([
+        hi_html, str(bundle.get("impact_hi", "")), " ".join(qs_hi),
+        flatten_faqs_text(faqs_hi), flatten_outlook_text(bundle, "hi"),
+    ])
+    failures.extend(check_cross_script_contamination(hi_all_text, "Hindi"))
+
+    if re.search(r"नजर\s+रखेंगे[^।.]{0,120}नजर\s+रखेंगे", strip_html(hi_html)):
+        failures.append("hindi_html has a broken sentence repeating 'नजर रखेंगे' twice in the same sentence. Rewrite that sentence cleanly.")
+
     hi_body_c, hi_body_r = script_stats(hi_html + " " + flatten_faqs_text(faqs_hi), r"\u0900-\u097F")
     if hi_body_c < 1000 or hi_body_r < 0.55:
         failures.append(f"hindi_html too short or contains too much English (hi_chars={hi_body_c}, ratio={hi_body_r:.2f}).")
@@ -1592,12 +1647,9 @@ def run_hard_python_gate(bundle, source_text):
         if c < 6 or r < 0.40:
             failures.append(f"hindi_html <h2> #{idx} must be in Hindi Devanagari script.")
         if any(tpl in strip_html(h2_txt).lower() for tpl in BANNED_TEMPLATE_HEADINGS):
-            failures.append(f"hindi_html <h2> #{idx} uses a robotic/template heading.")
+            failures.append(f"hindi_html <h2> #{idx} uses a robotic/grammatically broken heading.")
 
-    leaked_hi = detect_leaked_english_words(
-        hi_html + " " + flatten_faqs_text(faqs_hi) + " " + str(bundle.get("impact_hi", "")) + " " + " ".join(qs_hi),
-        allowed_entity_words,
-    )
+    leaked_hi = detect_leaked_english_words(hi_all_text, allowed_entity_words)
     if leaked_hi:
         failures.append(f"Hindi section has untranslated English words/city names: {leaked_hi[:6]}. Write them in natural Hindi Devanagari script.")
 
@@ -1611,6 +1663,11 @@ def run_hard_python_gate(bundle, source_text):
 
     # 4. અંગ્રેજી અને યુનિક હેડિંગ તપાસ
     en_html = bundle.get("english_html", "")
+    en_all_text = " ".join([
+        en_html, str(bundle.get("impact_en", "")), flatten_faqs_text(faqs_en), flatten_outlook_text(bundle, "en"),
+    ])
+    failures.extend(check_cross_script_contamination(en_all_text, "English"))
+
     en_words = count_english_words(en_html, faqs_en)
     if en_words < MIN_ENGLISH_WORDS:
         failures.append(
@@ -1618,8 +1675,6 @@ def run_hard_python_gate(bundle, source_text):
         )
     if len(faqs_en) < 3:
         failures.append("faqs_en must contain 3 factual English FAQ items.")
-    if re.search(r"[\u0900-\u0D7F]", strip_html(en_html) + " " + flatten_faqs_text(faqs_en)):
-        failures.append("English content contains non-English Indic characters.")
 
     en_h2s = re.findall(r"<h2[^>]*>(.*?)</h2>", en_html, flags=re.I | re.S)
     if len(en_h2s) < 2:
@@ -1629,8 +1684,11 @@ def run_hard_python_gate(bundle, source_text):
         if any(tpl in h2_low for tpl in BANNED_TEMPLATE_HEADINGS):
             failures.append(f"Generic/AI template H2 heading detected ('{strip_html(h2_txt)}'). Write a fresh, human news H2 naming the company/project.")
 
+    # લેખની શરૂઆત સીધી <p> થી જ થવી જોઈએ (H1 પછી તરત ડુપ્લિકેટ H2 બ્લોક)
     for field in ["gujarati_html", "hindi_html", "english_html"]:
-        val = str(bundle.get(field, ""))
+        val = str(bundle.get(field, "")).strip()
+        if re.match(r"^<h[1-3]\b", val, flags=re.I):
+            failures.append(f"{field} starts directly with a heading tag instead of the opening news lead <p>. Remove the leading heading (page already has <h1>).")
         if "**" in val or "##" in val or "|---" in val:
             failures.append(f"{field} contains raw markdown (** or ##). Use clean HTML tags only.")
         if "<table" not in val.lower():
@@ -1651,9 +1709,11 @@ def run_hard_python_gate(bundle, source_text):
             if not any(tok in plain_no_comma for tok in num_tokens):
                 failures.append(f"Order value ({ov_num} Cr) missing or mismatched inside {lang_k}.")
 
-    # 7. ફાઇનાન્શિયલ સ્નેપશોટ રિપીટેશન ચેક
+    # 7. ફાઇનાન્શિયલ સ્નેપશોટ / 52-Week રિપીટેશન ચેક
     en_plain_low = strip_html(en_html).lower()
     en_paras = [strip_html(p).lower() for p in re.findall(r"<p[^>]*>(.*?)</p>", en_html, flags=re.I | re.S)]
+    if any(re.search(r"\b52[\s-]*week\b|\b52w\b", p) for p in en_paras):
+        failures.append("english_html repeats 52-week high/low stock price inside prose paragraphs (already shown in Financial Snapshot & Price Zone box). Remove 52-week range from prose.")
     fin_metric_paras = sum(
         1 for p in en_paras
         if re.search(r"\b(return on equity|roe)\b", p) and re.search(r"\b(return on capital employed|roce|p/e|price-to-earnings)\b", p)
@@ -1707,21 +1767,32 @@ def run_final_pre_publish_html_gate(post_html, seo_title, meta_desc):
     if re.search(r"\b[12346]वां\b", post_html):
         errors.append("Broken Hindi ordinal (1वां/2वां/3वां/4वां/6वां) found in final HTML.")
 
+    if ARABIC_URDU_RE.search(post_html):
+        errors.append("Arabic/Urdu characters leaked into final HTML.")
+
     for bad_tok in [
         "पॉड ऐश", "पॉड एश", "formal ઘોષણા", "થયેલું વ્યવહાર", "बाजार आदेश",
         "(False)", "(True)", "(ખોટું)", "(સાચું)", "જીવવામાં આવેલા",
         "કરવાનો સમયમર્યાદા", "કરવાનો સમયપત્રક", "तार्किक चुनौती",
-        "बाजार के जानकारों का कहना है",
+        "बाजार के जानकारों का कहना है", "બૌર્સીસ", "વિંડોઝમાં", "રિયલૅઝેશન",
     ]:
         if bad_tok.lower() in post_html.lower():
             errors.append(f"Forbidden typo/artifact '{bad_tok}' leaked into final HTML.")
 
     gu_pane = re.search(r'data-lang="gu".*?data-lang="hi"', post_html, flags=re.S)
     hi_pane = re.search(r'data-lang="hi".*?<hr ', post_html, flags=re.S)
-    if gu_pane and re.search(r"<th[^>]*>\s*(Parameter|Details)\s*</th>", gu_pane.group(0), flags=re.I):
-        errors.append("Untranslated English table header found inside Gujarati pane.")
-    if hi_pane and re.search(r"<th[^>]*>\s*(Parameter|Details)\s*</th>", hi_pane.group(0), flags=re.I):
-        errors.append("Untranslated English table header found inside Hindi pane.")
+    if gu_pane:
+        gu_block = gu_pane.group(0)
+        if re.search(r"<th[^>]*>\s*(Parameter|Details)\s*</th>", gu_block, flags=re.I):
+            errors.append("Untranslated English table header found inside Gujarati pane.")
+        if re.search(r"[\u0900-\u097F]", strip_html(gu_block)):
+            errors.append("Hindi/Devanagari characters leaked inside Gujarati pane.")
+    if hi_pane:
+        hi_block = hi_pane.group(0)
+        if re.search(r"<th[^>]*>\s*(Parameter|Details)\s*</th>", hi_block, flags=re.I):
+            errors.append("Untranslated English table header found inside Hindi pane.")
+        if re.search(r"[\u0A80-\u0AFF]", strip_html(hi_block)):
+            errors.append("Gujarati characters leaked inside Hindi pane.")
 
     ld_blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', post_html, flags=re.S)
     if len(ld_blocks) < 2:
@@ -1939,18 +2010,19 @@ Your article must read 100% HUMAN-WRITTEN (like an experienced beat reporter on 
 {filing_context}
 
 ZERO-GUESSING FACTUAL INTEGRITY (CRITICAL):
-- NEVER GUESS COMPANY HEADQUARTERS OR REGISTERED CITY! Do NOT write "Mumbai-headquartered" or "Delhi-based" unless the filing text explicitly prints the company's registered/head office city. A project site in Thane does NOT mean the company is headquartered in Mumbai.
+- NEVER GUESS COMPANY HEADQUARTERS OR REGISTERED CITY! Do NOT write "Mumbai-headquartered" or "Delhi-based" unless the filing text explicitly prints the company's registered/head office city.
 - NEVER invent analyst quotes ("analysts say", "experts believe"), unverified timestamps, or share-price reactions.
 - If Debt-to-Equity is > 0 (e.g., 0.03), call it "low debt" or "nearly debt-free" — NEVER falsely claim "zero debt".
-- When formatting large Indian rupee figures, prefer clean crore/lakh format (e.g., `₹251.84 crore`). If quoting exact rupees, strictly follow Indian comma placement (e.g., `₹2,51,84,36,541`, NEVER `₹251,84,36,541`).
+- When formatting large Indian rupee figures, prefer clean crore/lakh format (e.g., `₹251.84 crore`). If quoting exact rupees, strictly follow Indian comma placement (e.g., `₹2,51,84,36,541`).
 
 HUMAN NEWSROOM WRITING STYLE (ZERO AI FEEL):
+- START `english_html` DIRECTLY WITH `<p>...</p>` (the opening news lead). NEVER start `english_html` with an `<h2>` heading — the page already displays `<h1>` above the article!
 - Start directly with the core fact in active voice: Who won the order, exact ₹ value, client name, and what the work involves — zero fluff adjectives.
 - Vary sentence length naturally. Write plain, sharp Indian business English.
 - STRICTLY BANNED AI-SOUNDING PHRASES: NEVER use "prominent small-cap corporate entity", "robust balance-sheet footing", "robust balance sheet flexibility", "bolsters the company's execution pipeline", "reinforcing its footprint", "continues to navigate", "Navigating Material Costs", "operational footprint", "execution roadmap", "testament to", "paving the way", "game-changer", "delve into", "in conclusion", "stakeholders and market participants will monitor".
 - GOOGLE #1 SEO & DISCOVER STRUCTURE:
   - Naturally include "{short_company_name}", exact order value, client type, and contract scope in the first 80 words.
-  - Use 2 or 3 sharp, human, story-specific `<h2>` headings tailored to THIS exact company and order. NEVER use robotic template headings.
+  - After the 2-paragraph lead, use 2 or 3 sharp, human, story-specific `<h2>` headings tailored to THIS exact company and order. NEVER use robotic template headings.
   - Keep paragraphs tight (3-4 sentences max) for mobile readability.
 
 CRITICAL TABLE RULE:
@@ -1963,8 +2035,8 @@ CRITICAL TABLE RULE:
   6. Related-Party Transaction Disclosure (Write clean `No (Arm's length; no promoter interest)` or `Yes` — NEVER output raw XBRL booleans like `No (False)` or `False`!)
 - Put ONLY `-` if any field is genuinely not disclosed in the filing. NEVER mention RSS, PDF, or automated feeds.
 
-STRICT LENGTH, META & SEBI RULES:
-1. ZERO REPETITION: Since a Financial Snapshot table appears separately, DO NOT list all ratios (CMP, 52W High/Low, P/E, ROE, ROCE) in prose — mention market-cap / balance-sheet context naturally in 1 sentence at most.
+STRICT NO-REPETITION, LENGTH & SEBI RULES:
+1. DO NOT REPEAT STOCK PRICE / 52-WEEK RANGE IN PROSE: A dedicated Financial Snapshot table and a 52-Week Price Zone box are already displayed below the article. NEVER write the 52-week high/low range or recite all ratios (CMP, P/E, ROE, ROCE) inside prose paragraphs — keep balance-sheet context to at most 1 concise sentence.
 2. STRICT SEBI COMPLIANCE: ZERO price targets, ZERO stock-price predictions, ZERO Buy/Sell/Hold advice.
 3. LENGTH (530 to 660 WORDS in `english_html`, EXCLUDING FAQs): Deliver real newsroom depth — contract structure, client relevance, company business vertical context, and realistic execution checkpoints.
 4. META DESCRIPTION PERFECTION: Write a COMPLETE, self-contained English sentence strictly between 120 and 148 characters ending with a period. It must NEVER look truncated.
@@ -1989,7 +2061,7 @@ Return ONLY valid JSON:
   "quick_story_en": ["Fact-rich crisp bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
   "outlook_triggers_en": ["SEBI-safe business/revenue visibility trigger 1", "Operational/sector trigger 2"],
   "outlook_risks_en": ["Key execution/margin/working-capital risk 1", "Client/timeline checkpoint 2"],
-  "english_html": "Complete 530-660 word human-written Indian English HTML article (WITHOUT FAQs; include 2-column table and unique human H2 headings).",
+  "english_html": "<p>Opening news lead...</p><p>...</p><h2>Story-Specific Heading</h2>...(Complete 530-660 word human-written Indian English HTML article WITHOUT leading H2 and WITHOUT FAQs).",
   "faqs_en": [
     {{"q": "What is the exact value of the new order won by {short_company_name}?", "a": "Direct 2-sentence factual answer."}},
     {{"q": "Who awarded the contract to {short_company_name} and what is the scope of work?", "a": "Direct 2-sentence factual answer."}},
@@ -2005,23 +2077,26 @@ def step2_write_native_language(en_data, target_lang_name, lang_code, company_na
     if lang_code == "gu":
         style_ref = "Divya Bhaskar Business / Gujarat Samachar Business"
         lang_rules = (
+            "- PURE GUJARATI SCRIPT ONLY: NEVER accidentally mix even ONE Hindi/Devanagari character (like `कि` instead of `કે`) or ONE Arabic/Urdu character (like `مال` instead of `માલ`) inside Gujarati text!\n"
+            "- START `gujarati_html` DIRECTLY WITH `<p>...</p>` (no leading `<h2>` above the first paragraph).\n"
             "- Write like a native Gujarati business editor speaking to Gujarati investors today — warm, crisp, direct, ZERO literal translation.\n"
             "- EVERY single header and cell inside the 2-column HTML `<table>` MUST be in natural Gujarati (`વિગત` | `માહિતી`, `ઓર્ડરનું મૂલ્ય`, `ક્લાયન્ટ / કંપની`, `ઓર્ડરનો પ્રકાર`, `ડોમેસ્ટિક/ઇન્ટરનેશનલ`, `કામની વિગત`, `સમયમર્યાદા`, `સંબંધિત પક્ષકાર ખુલાસો`).\n"
             "- NEVER write raw booleans like `ના (ખોટું)` or `(False)`. Write `ના (કોઈ પ્રમોટર હિત નથી)`.\n"
-            "- Write ALL Indian city and state names in Gujarati script (e.g., `થાણે`, `મુંબઈ`, `મહારાષ્ટ્ર`, `ગુજરાત`), NEVER in English letters.\n"
-            "- CHECK GRAMMAR & SPELLING RUTHLESSLY: Write `મેળવેલા` or `જીતેલા` (NEVER `જીવવામાં આવેલા`), `કામ પૂર્ણ કરવાની સમયમર્યાદા` (NEVER `કરવાનો સમયમર્યાદા`), `પૂર્ણ કરવાનું આયોજન છે` (NEVER `કરવાનો સમયપત્રક છે`), `થયેલો વ્યવહાર` (NEVER `થયેલું વ્યવહાર`).\n"
-            "- AVOID CLUNKY ANGLICISMS: Write `ઓર્ડર બુકમાં વધારો` (not `ઓર્ડર બુક રિપ્લેનિશમેન્ટ`), `કામદારોની ઉપલબ્ધતા` (not `લેબર ડિપ્લોયમેન્ટ`), `મજબૂત બેલેન્સ શીટ` (not `બેલેન્સ શીટ ફ્લેક્સિબિલિટી`), `લગભગ દેવામુક્ત` (not `શૂન્ય દેવા-ઇક્વિટી` when D/E > 0).\n"
-            "- NEVER invent company headquarters or analyst quotes not present in the English report."
+            "- Write ALL Indian city and state names in Gujarati script (e.g., `થાણે`, `મુંબઈ`, `મહારાષ્ટ્ર`, `ગુજરાત`).\n"
+            "- AVOID MACHINE-TRANSLATED GUJARATI: Write `શેરબજારમાં` (NEVER `બૌર્સીસ પર`), `સમયગાળામાં` (NEVER `વિંડોઝમાં`), `રોકડ પ્રવાહ` (NEVER `રોકડ પ્રવાહનું ઉત્પાદન`), `માલવહન ખર્ચમાં વધારા` (NEVER `નૂર ફુગાવા`), `વસૂલાત` (NEVER `રિયલૅઝેશન`), `મેળવેલા` (NEVER `જીવવામાં આવેલા`), `કામ પૂર્ણ કરવાની સમયમર્યાદા`, `પૂર્ણ કરવાનું આયોજન છે`, `થયેલો વ્યવહાર`."
         )
     else:
         style_ref = "Economic Times Hindi / Mint Hindi"
         lang_rules = (
+            "- PURE HINDI DEVANAGARI SCRIPT ONLY: NEVER accidentally mix even ONE Gujarati character or ONE Arabic/Urdu character inside Hindi text!\n"
+            "- START `hindi_html` DIRECTLY WITH `<p>...</p>` (no leading `<h2>` above the first paragraph).\n"
             "- Write like a senior Hindi business desk journalist — crisp, natural everyday Hindi, ZERO literal robotic translation.\n"
-            "- EVERY single header (`<th>`) and cell (`<td>`) inside the 2-column HTML `<table>` MUST be fully in natural Hindi (`विवरण` | `जानकारी`, `ऑर्डर की रकम`, `क्लाइंट / ऑर्डर देने वाली संस्था`, `ऑर्डर का प्रकार`, `घरेलू/अंतरराष्ट्रीय`, `काम का दायरा`, `पूरा करने की अवधि`, `रिलेटेड-पार्टी खुलासा`). Leaving an English table inside Hindi is a CRITICAL FAILURE.\n"
+            "- EVERY single header (`<th>`) and cell (`<td>`) inside the 2-column HTML `<table>` MUST be fully in natural Hindi (`विवरण` | `जानकारी`, `ऑर्डर की रकम`, `क्लाइंट / ऑर्डर देने वाली संस्था`, `ऑर्डर का प्रकार`, `घरेलू/अंतरराष्ट्रीय`, `काम का दायरा`, `पूरा करने की अवधि`, `रिलेटेड-पार्टी खुलासा`).\n"
             "- NEVER write raw booleans like `नहीं (False)` or `नहीं (गलत)`. Write `नहीं (कोई प्रमोटर हित नहीं)`.\n"
-            "- Write ALL Indian city and state names in Hindi Devanagari script (e.g., `ठाणे में`, `मुंबई`, `महाराष्ट्र`, `गुजरात`), NEVER leave English city names like `Thane में`.\n"
-            "- AVOID MISTRANSLATIONS & STIFF HINDI: Translate 'logistical challenges' as `लॉजिस्टिक्स से जुड़ी चुनौती` (NEVER `तार्किक चुनौती`), write `पॉन्ड ऐश` (NEVER `पॉड ऐश`), `तिमाही` (not `त्रैमासिक`), `इलेक्ट्रिकल सिस्टम` (not `विद्युत ग्रिड एकीकरण`), `फायर सेफ्टी सिस्टम` (not `अग्नि सुरक्षा प्रणालियों`), `मजबूत बैलेंस शीट` (not `बैलेंस शीट लचीलेपन`), `करोड़` and `लाख` (never `crore`/`lakh`).\n"
-            "- NEVER invent quotes like `बाजार के जानकारों का कहना है कि` or guess company headquarters not stated in the English report."
+            "- Write ALL Indian city and state names in Hindi Devanagari script (e.g., `ठाणे में`, `मुंबई`, `महाराष्ट्र`), NEVER leave English city names like `Thane में`.\n"
+            "- CHECK GRAMMAR & HEADINGS: Never end an `<h2>` with broken case endings like `की वास्तविकताओं` — write clean titles like `पावर इंफ्रास्ट्रक्चर में प्रोजेक्ट पूरा करने की जमीनी चुनौतियां`. Never repeat `नजर रखेंगे` twice in one sentence.\n"
+            "- AVOID MISTRANSLATIONS & STIFF HINDI: Write `लॉजिस्टिक्स से जुड़ी चुनौती` (NEVER `तार्किक चुनौती`), `पॉन्ड ऐश` (NEVER `पॉड ऐश`), `तिमाही` (not `त्रैमासिक`), `इलेक्ट्रिकल सिस्टम`, `फायर सेफ्टी सिस्टम`, `मजबूत बैलेंस शीट`, `करोड़` and `लाख`.\n"
+            "- NEVER invent quotes like `बाजार के जानकारों का कहना है कि` or guess company headquarters."
         )
 
     prompt = f"""
@@ -2029,13 +2104,13 @@ You are a veteran native {target_lang_name} financial journalist writing in the 
 Rewrite the verified English order-win report, outlook checkpoints, and FAQs below into 100% natural, error-free, human-written {target_lang_name}.
 
 ZERO-ERROR NATIVE LANGUAGE RULES:
-1. 100% NATIVE SCRIPT EVERYWHERE: Every paragraph, every `<h2>` heading, EVERY `<th>` and `<td>` cell in the 2-column HTML table, every outlook bullet, and every FAQ Q&A MUST be in natural {target_lang_name} script.
+1. 100% PURE {target_lang_name.upper()} SCRIPT EVERYWHERE: Every paragraph, every `<h2>` heading, EVERY `<th>` and `<td>` cell in the 2-column HTML table, every outlook bullet, and every FAQ Q&A MUST be in natural {target_lang_name} script with ZERO foreign/mixed-script characters.
 2. SOUND 100% HUMAN: Do NOT translate word-for-word. Express every fact cleanly the way a native {target_lang_name} business journalist writes today.
 {lang_rules}
 3. EXACT FACT & TABLE PARITY: Keep every number, date, and row from the English report 100% accurate. Use `-` only where English has `-`. Never add price targets, buy/sell advice, or unverified investor reactions.
 4. PRESERVE ENGLISH DIGITS & OFFICIAL COMPANY/ACRONYM NAMES ONLY:
-   - Keep numbers in English digits (`0-9`, e.g., `₹251.84`).
-   - Keep official company names and standard acronyms in English (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `PSU`, `GST`, `EPC`, `HVAC`, `LoA`, `P/E`, `ROE`, `ROCE`).
+   - Keep numbers in English digits (`0-9`, e.g., `₹48.96`).
+   - Keep official company names and standard acronyms in English (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `PSU`, `GST`, `EPC`, `HVAC`, `CPU`, `LoA`, `P/E`, `ROE`, `ROCE`).
 5. DO NOT put FAQs inside `{target_lang_name.lower()}_html` — put all 3 FAQs strictly in `faqs_{lang_code}`.
 6. CLEAN HTML ONLY. Zero markdown (`**` or `##`).
 
@@ -2055,7 +2130,7 @@ Return ONLY valid JSON with these exact 6 keys:
   "quick_story_{lang_code}": ["Natural {target_lang_name} bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
   "outlook_triggers_{lang_code}": ["Natural {target_lang_name} business trigger 1", "Trigger 2"],
   "outlook_risks_{lang_code}": ["Natural {target_lang_name} execution/sector risk 1", "Risk 2"],
-  "{target_lang_name.lower()}_html": "Complete 530-660 word human-written {target_lang_name} HTML article with FULLY TRANSLATED 2-column {target_lang_name} table and natural {target_lang_name} H2 headings (WITHOUT FAQs).",
+  "{target_lang_name.lower()}_html": "<p>Opening lead...</p>...(Complete 530-660 word human-written {target_lang_name} HTML article with FULLY TRANSLATED 2-column {target_lang_name} table, NO leading H2, and WITHOUT FAQs).",
   "faqs_{lang_code}": [
     {{"q": "Natural {target_lang_name} Q1?", "a": "Natural {target_lang_name} A1"}},
     {{"q": "Natural {target_lang_name} Q2?", "a": "Natural {target_lang_name} A2"}},
@@ -2080,12 +2155,10 @@ Write ONE fresh, 100% HUMAN, company-specific section (~{need_words} to {need_wo
 
 STRICT RULES:
 - READ THE EXISTING ARTICLE BELOW FIRST. DO NOT REPEAT ANY POINT OR FINANCIAL RATIO ALREADY COVERED!
-- DO NOT mention Market Cap, CMP, 52W High/Low, P/E, ROE, or ROCE again.
+- DO NOT mention Market Cap, CMP, 52-Week High/Low, P/E, ROE, or ROCE again.
 - NEVER guess company headquarters or invent analyst quotes.
 - Add genuinely useful, non-repetitive operational context for {company_name}'s exact business vertical and this contract (execution milestones, running-account/milestone billing, working-capital discipline, raw-material or logistics cost factors — without inventing numbers or dates).
-- Write crisp, natural newsroom `<h2>` headings in English, Gujarati, and Hindi (NEVER start with "Navigating...", NEVER use robotic phrases like "Operational Footprint", "Execution Roadmap").
-- In Hindi: natural fluent Hindi (`लॉजिस्टिक्स से जुड़ी चुनौती` NEVER `तार्किक चुनौती`, `इलेक्ट्रिकल सिस्टम`, `फायर सेफ्टी`, `करोड़`, `तिमाही`).
-- In Gujarati: natural fluent Gujarati (`કામદારોની ઉપલબ્ધતા`, `કરોડ`, proper gender/grammar, zero stray English words).
+- STRICT SCRIPT PURITY: Pure Gujarati script ONLY in `append_gu_html` (zero Hindi/Urdu characters, no `બૌર્સીસ`/`વિંડોઝમાં`/`નૂર ફુગાવા`); Pure Hindi Devanagari ONLY in `append_hi_html` (zero Gujarati/Urdu characters, grammatically complete H2 heading — never `की वास्तविकताओं`).
 - ZERO buy/sell advice, ZERO AI clichés, ZERO markdown.
 
 ALREADY WRITTEN ARTICLE (DO NOT REPEAT):
@@ -2118,7 +2191,7 @@ def step3_editorial_audit_and_fix(bundle, filing_context, python_failures):
     failure_block = (
         "CRITICAL HARD ERRORS DETECTED BY AUTOMATED CODE GATE (MUST FIX ALL 100% — ZERO TOLERANCE):\n- " + "\n- ".join(python_failures)
         if python_failures else
-        "Automated Python Gate passed 100/100! Now perform a RUTHLESS, ZERO-TOLERANCE final inspection as Chief Editor. Even ONE guessed headquarters, ONE `(False)`/`(ખોટું)` artifact, ONE spelling or gender mistake, ONE mistranslation (`तार्किक`), ONE invented analyst quote, or ONE robotic sentence is UNACCEPTABLE."
+        "Automated Python Gate passed 100/100! Now perform a RUTHLESS, ZERO-TOLERANCE final inspection as Chief Editor. Check every character for mixed scripts (Hindi/Urdu inside Gujarati or vice versa), guessed headquarters, broken Hindi/Gujarati grammar, machine-translated words, leading duplicate H2, or repeated 52-week/CMP data."
     )
 
     prompt = f"""
@@ -2131,18 +2204,18 @@ Audit this trilingual order-win article JSON against the Official Exchange Filin
 {failure_block}
 
 RUTHLESS ZERO-TOLERANCE AUDIT CHECKLIST:
-1. ZERO HALLUCINATED FACTS OR HEADQUARTERS: Verify `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, and every number match the official filing verbatim. DELETE any guessed company headquarters (e.g., "Mumbai-headquartered" / "મુંબઈ સ્થિત" / "मुंबई स्थित") if the filing does not explicitly state the registered office city. DELETE any fabricated quotes like "बाजार के जानकारों का कहना है कि".
-2. NO RAW XBRL BOOLEANS: Replace `No (False)`, `ના (ખોટું)`, `नहीं (False)` with clean human text (`No (Arm's length; no promoter interest)` / `ના (કોઈ પ્રમોટર હિત નથી)` / `नहीं (कोई प्रमोटर हित नहीं)`).
-3. 100% HUMAN TONE & NATURAL NATIVE LANGUAGES:
-   - English: Clean newsroom prose, Indian rupee commas (`₹2,51,84,36,541` or `₹251.84 crore`), zero AI fluff (`Navigating...`, `robust balance sheet flexibility`, `bolsters the execution pipeline`).
-   - Gujarati: Fix typos (`જીવવામાં આવેલા` -> `મેળવેલા`), fix gender/grammar (`કરવાની સમયમર્યાદા`, `પૂર્ણ કરવાનું આયોજન છે`, `થયેલો વ્યવહાર`), replace clunky anglicisms (`ઓર્ડર બુક રિપ્લેનિશમેન્ટ`, `લેબર ડિપ્લોયમેન્ટ`), keep cities in Gujarati script.
-   - Hindi: Fix mistranslations (`तार्किक चुनौती` -> `लॉजिस्टिक्स से जुड़ी चुनौती`, `पॉड ऐश` -> `पॉन्ड ऐश`), replace stiff machine Hindi (`विद्युत ग्रिड एकीकरण`, `अग्नि सुरक्षा प्रणालियों`, `बैलेंस शीट लचीलेपन`), keep ALL cities/states in Devanagari (`ठाणे में`, NOT `Thane में`).
-4. FULL TABLE LOCALIZATION IN GUJARATI & HINDI: Verify EVERY `<th>` and `<td>` in Gujarati and Hindi tables is fully localized.
-5. COMPLETE META DESCRIPTION & STRONG SEO TITLE:
-   - `meta_description` MUST be a complete, natural sentence of 120-148 characters ending with a period.
-   - `seo_title_en` MUST be 48-76 characters, factual, high-CTR for Google News/Discover.
-6. STRICT SEBI COMPLIANCE, DEPTH ({MIN_ENGLISH_WORDS}+ WORDS) & ZERO COPYRIGHT OVERLAP: Zero price targets, zero buy/sell advice, zero 15+ word verbatim copying from the filing.
-7. STRICT HONEST SCORING: Give `"editor_score": 100` AND `"issues_found": []` ONLY when ZERO errors remain after your fixes.
+1. ZERO MIXED SCRIPTS: Scan Gujarati text word-by-word and remove ANY Hindi/Devanagari (`कि`) or Urdu/Arabic (`مال`) characters. Scan Hindi text and remove ANY Gujarati/Urdu characters.
+2. NO LEADING H2 & NO 52-WEEK PROSE REPETITION: Ensure `english_html`, `gujarati_html`, and `hindi_html` ALL start with `<p>` (never `<h2>`). Remove any 52-week high/low range mentions from prose paragraphs (already shown in tables/boxes).
+3. ZERO HALLUCINATED FACTS OR HEADQUARTERS: Verify `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, and every number match the official filing verbatim. DELETE any guessed company headquarters if not stated in the filing. DELETE any fabricated analyst quotes.
+4. NO RAW XBRL BOOLEANS: Replace `No (False)`, `ના (ખોટું)`, `नहीं (False)` with clean human text.
+5. 100% HUMAN TONE & NATURAL NATIVE LANGUAGES:
+   - English: Clean newsroom prose, Indian rupee commas, zero AI fluff.
+   - Gujarati: Fix unnatural machine translations (`બૌર્સીસ` -> `શેરબજાર`, `વિંડોઝમાં` -> `સમયગાળામાં`, `રોકડ પ્રવાહનું ઉત્પાદન` -> `રોકડ પ્રવાહ`, `નૂર ફુગાવા` -> `માલવહન ખર્ચમાં વધારા`, `રિયલૅઝેશન` -> `વસૂલાત`, `જીવવામાં આવેલા` -> `મેળવેલા`), fix gender/grammar, keep cities in Gujarati script.
+   - Hindi: Fix broken repeated clauses (never repeat `नजर रखेंगे` twice in one sentence), fix H2 grammar (never end with `की वास्तविकताओं`), fix mistranslations (`तार्किक चुनौती`, `पॉड ऐश`), keep ALL cities/states in Devanagari.
+6. FULL TABLE LOCALIZATION IN GUJARATI & HINDI: Verify EVERY `<th>` and `<td>` in Gujarati and Hindi tables is fully localized.
+7. COMPLETE META DESCRIPTION & STRONG SEO TITLE: `meta_description` MUST be a complete sentence of 120-148 characters ending with a period. `seo_title_en` MUST be 48-76 characters.
+8. STRICT SEBI COMPLIANCE, DEPTH ({MIN_ENGLISH_WORDS}+ WORDS) & ZERO COPYRIGHT OVERLAP: Zero price targets, zero buy/sell advice, zero 15+ word verbatim copying from the filing.
+9. STRICT HONEST SCORING: Give `"editor_score": 100` AND `"issues_found": []` ONLY when ZERO errors remain after your fixes.
 
 Return ONLY valid JSON containing ALL keys of the input bundle (`seo_title_en`, `meta_description`, `company_name`, `short_company_name`, `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, `thumb_headline`, `tags`, `impact_en`, `quick_story_en`, `outlook_triggers_en`, `outlook_risks_en`, `english_html`, `faqs_en`, `impact_gu`, `quick_story_gu`, `outlook_triggers_gu`, `outlook_risks_gu`, `gujarati_html`, `faqs_gu`, `impact_hi`, `quick_story_hi`, `outlook_triggers_hi`, `outlook_risks_hi`, `hindi_html`, `faqs_hi`) PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list of remaining unfixed issues, empty list `[]` if 100% clean).
 
@@ -2191,11 +2264,11 @@ Official Document Full Text:
         en_data["faqs_en"] = en_data.pop("faqs_schema")
     time.sleep(1.5)
 
-    print("   ✍️ Step 2/3: Writing native Gujarati order-win report (100% localized table & natural news style)...")
+    print("   ✍️ Step 2/3: Writing native Gujarati order-win report (pure Gujarati script & localized table)...")
     gu_data = step2_write_native_language(en_data, "Gujarati", "gu", company_name, short_company_name)
     time.sleep(1.5)
 
-    print("   ✍️ Step 3/3: Writing native Hindi order-win report (100% localized table & natural news style)...")
+    print("   ✍️ Step 3/3: Writing native Hindi order-win report (pure Hindi script & localized table)...")
     hi_data = step2_write_native_language(en_data, "Hindi", "hi", company_name, short_company_name)
     time.sleep(1.5)
 
