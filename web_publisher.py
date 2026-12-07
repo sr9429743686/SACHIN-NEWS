@@ -47,6 +47,8 @@ class WebPublisher:
             or os.getenv("BLOG_BASE_URL")
             or "https://marketmunafa.com"
         ).strip().rstrip("/")
+        # Cloudflare Pages પર .html વગરનું clean URL લાઈવ ખૂલે છે, તેથી canonical & sitemaps પણ તે જ રહેશે
+        self.use_clean_urls = os.getenv("CLEAN_POST_URLS", "1").strip().lower() not in ("0", "false", "no")
 
         self.api_base = f"https://api.github.com/repos/{self.repo}/contents"
         self.headers = {
@@ -60,9 +62,21 @@ class WebPublisher:
         return bool(self.gh_token and self.repo)
 
     @staticmethod
+    def _normalize_url_key(url: str) -> str:
+        """ડુપ્લિકેટ ચેક વખતે .html અને trailing slash નો તફાવત સરખો કરે છે."""
+        u = str(url or "").strip().lower().rstrip("/")
+        if u.endswith(".html"):
+            u = u[:-5]
+        return u
+
+    @staticmethod
     def slugify(text: str, max_len: int = 80) -> str:
+        """SEO-ફ્રેન્ડલી URL સ્લગ બનાવે છે: ₹28.16 Cr -> 28-16-cr, H.G. Infra -> hg-infra."""
         text = (text or "").lower().strip()
-        text = re.sub(r"[^a-z0-9\s-]", "", text)
+        text = re.sub(r"(\d),(\d)", r"\1\2", text)
+        text = re.sub(r"(\d)\.(\d)", r"\1-\2", text)
+        text = re.sub(r"(?<=[a-z])\.(?=[a-z])", "", text)
+        text = re.sub(r"[^a-z0-9\s-]", " ", text)
         text = re.sub(r"[\s_-]+", "-", text).strip("-")
         if not text:
             return "market-update"
@@ -82,11 +96,18 @@ class WebPublisher:
 
     @staticmethod
     def truncate_text(text: str, max_len: int = 158) -> str:
-        """ટેક્સ્ટને શબ્દ અધવચ્ચે કાપ્યા વગર (word boundary પર) વ્યવસ્થિત ટ્રિમ કરે છે."""
+        """ટેક્સ્ટને શબ્દ કે વાક્ય અધવચ્ચે કાપ્યા વગર વ્યવસ્થિત ટ્રિમ કરે છે."""
         s = re.sub(r"\s+", " ", str(text or "")).strip()
         if len(s) <= max_len:
+            if s and s[-1] not in ".!?":
+                s += "."
             return s
         cut = s[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
+        dangling = {"for", "of", "the", "a", "an", "to", "in", "on", "at", "by", "from", "with", "and", "or", "worth", "under", "as"}
+        parts = cut.split()
+        while parts and parts[-1].lower().strip(".,;:") in dangling:
+            parts.pop()
+        cut = " ".join(parts).rstrip(" ,;:-–—")
         if not cut:
             cut = s[:max_len].strip()
         if cut and cut[-1] not in ".!?":
@@ -111,10 +132,10 @@ class WebPublisher:
             changed = False
             for obj in items:
                 if isinstance(obj, dict) and obj.get("@type") in ("NewsArticle", "Article", "BlogPosting"):
-                    if "mainEntityOfPage" not in obj:
+                    if obj.get("mainEntityOfPage", {}).get("@id") != post_url:
                         obj["mainEntityOfPage"] = {"@type": "WebPage", "@id": post_url}
                         changed = True
-                    if "url" not in obj:
+                    if obj.get("url") != post_url:
                         obj["url"] = post_url
                         changed = True
                     if "isAccessibleForFree" not in obj:
@@ -123,7 +144,7 @@ class WebPublisher:
                     pub = obj.get("publisher")
                     if isinstance(pub, dict) and isinstance(pub.get("logo"), dict):
                         cur_logo = str(pub["logo"].get("url", ""))
-                        if cur_logo.endswith("/assets/logo.png"):
+                        if cur_logo.endswith("/assets/logo.png") or not cur_logo:
                             pub["logo"]["url"] = logo_url
                             changed = True
 
@@ -138,6 +159,31 @@ class WebPublisher:
             body_html,
             flags=re.IGNORECASE | re.DOTALL,
         )
+
+    @staticmethod
+    def _validate_final_page_html(page_html: str, canonical_url: str) -> None:
+        """GitHub પર અપલોડ થતા પહેલાં ફાઈનલ HTML ની ટેકનિકલ ચકાસણી કરે છે."""
+        errors = []
+        if '<meta charset="UTF-8"' not in page_html:
+            errors.append("Missing <meta charset='UTF-8'> tag.")
+        if "__MM_THUMB_URL__" in page_html or "__MM_POST_URL__" in page_html:
+            errors.append("Unreplaced placeholder (__MM_THUMB_URL__ or __MM_POST_URL__) found.")
+        if f'href="{html.escape(canonical_url, quote=True)}"' not in page_html:
+            errors.append("Canonical URL missing from final HTML.")
+
+        ld_blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+            page_html,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        for idx, raw_ld in enumerate(ld_blocks, 1):
+            try:
+                json.loads(raw_ld.strip())
+            except Exception as exc:
+                errors.append(f"Invalid JSON-LD block #{idx}: {exc}")
+
+        if errors:
+            raise ValueError("WebPublisher pre-upload check failed -> " + " | ".join(errors))
 
     def _get_file_info(self, path: str) -> dict | None:
         url = f"{self.api_base}/{path.lstrip('/')}"
@@ -238,7 +284,7 @@ class WebPublisher:
     ) -> str:
         safe_title = html.escape(title, quote=True)
         raw_desc = (description or self._plain_text_from_html(body_html)).strip()
-        safe_desc = html.escape(self.truncate_text(raw_desc, max_len=158), quote=True)
+        safe_desc = html.escape(self.truncate_text(raw_desc, max_len=155), quote=True)
         pub_date = published_iso or datetime.datetime.now(IST_TZ).isoformat(timespec="seconds")
         pub_display = pub_date[:10]
         pub_year = pub_date[:4]
@@ -268,7 +314,7 @@ class WebPublisher:
             )
 
         return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en-IN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -388,9 +434,10 @@ class WebPublisher:
                 if not isinstance(raw_item, dict):
                     continue
                 u = (raw_item.get("url") or "").strip()
-                if not u or u in seen_urls:
+                u_key = self._normalize_url_key(u)
+                if not u_key or u_key in seen_urls:
                     continue
-                seen_urls.add(u)
+                seen_urls.add(u_key)
 
                 thumb_val = raw_item.get("thumb") or raw_item.get("thumbnail") or ""
                 desc_val = raw_item.get("excerpt") or raw_item.get("description") or ""
@@ -438,18 +485,18 @@ class WebPublisher:
             for raw in [order_entry] + existing:
                 if not isinstance(raw, dict) or not raw.get("company_name"):
                     continue
-                u = str(raw.get("article_url") or "").strip().lower()
+                u_key = self._normalize_url_key(raw.get("article_url", ""))
                 c_key = _norm_comp(raw.get("company_name", ""))
                 val_round = _safe_round_val(raw.get("order_value_cr"))
                 day_key = str(raw.get("iso_date") or "")[:10]
                 fp = f"{c_key}|{val_round}|{day_key}"
 
-                if u and u in seen_urls:
+                if u_key and u_key in seen_urls:
                     continue
                 if val_round > 0 and fp in seen_fps:
                     continue
-                if u:
-                    seen_urls.add(u)
+                if u_key:
+                    seen_urls.add(u_key)
                 if val_round > 0:
                     seen_fps.add(fp)
                 merged.append(raw)
@@ -478,8 +525,9 @@ class WebPublisher:
             )
 
             esc_new_url = xml_escape(new_url)
+            alt_url = esc_new_url[:-5] if esc_new_url.endswith(".html") else f"{esc_new_url}.html"
             loc_pattern = re.compile(
-                r"<url>\s*<loc>" + re.escape(esc_new_url) + r"</loc>.*?</url>",
+                r"<url>\s*<loc>(?:" + re.escape(esc_new_url) + r"|" + re.escape(alt_url) + r")</loc>.*?</url>",
                 re.DOTALL,
             )
             entry_xml = (
@@ -539,6 +587,7 @@ class WebPublisher:
         cutoff = now_ist - datetime.timedelta(hours=48)
         pub_iso = now_ist.isoformat(timespec="seconds")
         esc_new_url = xml_escape(new_url)
+        new_url_key = self._normalize_url_key(new_url)
 
         def _do_update():
             existing_xml = self._read_text_file("news-sitemap.xml", default="")
@@ -559,7 +608,7 @@ class WebPublisher:
                     continue
                 loc_val = loc_m.group(1).strip()
                 dt_val = dt_m.group(1).strip()
-                if loc_val in (new_url, esc_new_url):
+                if self._normalize_url_key(html.unescape(loc_val)) == new_url_key:
                     continue
                 try:
                     parsed_dt = datetime.datetime.fromisoformat(dt_val)
@@ -629,7 +678,8 @@ class WebPublisher:
         now = datetime.datetime.now(IST_TZ)
         slug = custom_slug or f"{self.slugify(title)}-{now.strftime('%H%M%S')}"
         post_path = f"posts/{now.year}/{now.month:02d}/{slug}.html"
-        post_url = urljoin(self.site_base_url + "/", post_path)
+        public_rel_path = f"posts/{now.year}/{now.month:02d}/{slug}" if self.use_clean_urls else post_path
+        post_url = urljoin(self.site_base_url + "/", public_rel_path)
 
         final_thumb_url = thumb_url or ""
         img_data = thumb_bytes
@@ -653,7 +703,7 @@ class WebPublisher:
 
         clean_desc = self.truncate_text(
             description or self._plain_text_from_html(body_html),
-            max_len=158,
+            max_len=155,
         )
 
         iso_str = now.isoformat(timespec="seconds")
@@ -666,6 +716,9 @@ class WebPublisher:
             canonical_url=post_url,
             published_iso=iso_str,
         )
+
+        # અપલોડ પહેલાં ફાઈનલ ટેકનિકલ વેલિડેશન
+        self._validate_final_page_html(page_html, post_url)
 
         self._put_file(
             post_path,
