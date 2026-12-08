@@ -2,7 +2,7 @@ name: Market Munafa Order Wins 5-Language Bot
 
 on:
   schedule:
-    # દર 20 મિનિટે (03:20 UTC થી 16:40 UTC = સવારે 8:50 IST થી રાત્રે 10:10 IST, સોમવાર થી શનિવાર)
+    # દર 20 મિનિટે (સવારે 8:50 IST થી રાત્રે 10:10 IST, સોમવાર થી શનિવાર)
     - cron: '*/20 3-16 * * 1-6'
   workflow_dispatch:
 
@@ -46,14 +46,25 @@ jobs:
           GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
         run: |
-          python SACHIN_NEWS.py
+          SCRIPT_FILE=$(find . -maxdepth 1 -iname "sachin_news.py" | head -n 1)
+          if [ -z "$SCRIPT_FILE" ]; then
+            echo "❌ sachin_news.py not found! Files in repo:"
+            ls -la
+            exit 1
+          fi
+          echo "✅ Running script: $SCRIPT_FILE"
+          python "$SCRIPT_FILE"
 
       - name: Save History, Quota & Order Draft Cache
         if: always()
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "MarketMunafa Bot"
-          git add posted_history.json .gemini_quota_state.json .order_draft_cache.json || true
+          for f in posted_history.json .gemini_quota_state.json .order_draft_cache.json; do
+            if [ -f "$f" ]; then
+              git add "$f"
+            fi
+          done
           git diff --cached --quiet || git commit -m "Update order history, quota & draft cache"
           git pull --rebase || true
           git push || true
