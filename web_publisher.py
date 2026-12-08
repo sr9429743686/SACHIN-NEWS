@@ -100,12 +100,21 @@ class WebPublisher:
         branch: str | None = None,
         site_base_url: str | None = None,
     ):
-        self.gh_token = (
-            gh_token
-            or os.getenv("WEB_GH_TOKEN")
-            or os.getenv("GITHUB_TOKEN")
-            or ""
-        ).strip()
+        env_web_tok = (os.getenv("WEB_GH_TOKEN") or "").strip()
+        env_gh_tok = (os.getenv("GITHUB_TOKEN") or "").strip()
+        if gh_token:
+            self.gh_token = gh_token.strip()
+            self.token_source = "custom_arg"
+        elif env_web_tok:
+            self.gh_token = env_web_tok
+            self.token_source = "WEB_GH_TOKEN"
+        elif env_gh_tok:
+            self.gh_token = env_gh_tok
+            self.token_source = "GITHUB_TOKEN"
+        else:
+            self.gh_token = ""
+            self.token_source = "NONE"
+
         self.repo = (
             repo
             or os.getenv("WEB_REPO")
@@ -122,7 +131,6 @@ class WebPublisher:
             or os.getenv("BLOG_BASE_URL")
             or "https://marketmunafa.com"
         ).strip().rstrip("/")
-        # Cloudflare Pages પર .html વગરનું clean URL લાઈવ ખૂલે છે
         self.use_clean_urls = os.getenv("CLEAN_POST_URLS", "1").strip().lower() not in ("0", "false", "no")
 
         self.repo_api = f"https://api.github.com/repos/{self.repo}"
@@ -139,7 +147,6 @@ class WebPublisher:
 
     @staticmethod
     def _normalize_url_key(url: str) -> str:
-        """ડુપ્લિકેટ ચેક વખતે .html અને trailing slash નો તફાવત સરખો કરે છે."""
         u = str(url or "").strip().lower().rstrip("/")
         if u.endswith(".html"):
             u = u[:-5]
@@ -147,7 +154,6 @@ class WebPublisher:
 
     @staticmethod
     def slugify(text: str, max_len: int = 80) -> str:
-        """SEO-ફ્રેન્ડલી URL સ્લગ બનાવે છે: ₹28.16 Cr -> 28-16-cr, H.G. Infra -> hg-infra."""
         text = (text or "").lower().strip()
         text = re.sub(r"(\d),(\d)", r"\1\2", text)
         text = re.sub(r"(\d)\.(\d)", r"\1-\2", text)
@@ -165,14 +171,12 @@ class WebPublisher:
 
     @staticmethod
     def _plain_text_from_html(raw_html: str) -> str:
-        """HTML માંથી <script> અને <style> કાઢીને ક્લીન પ્લેન ટેક્સ્ટ આપે છે."""
         cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", str(raw_html or ""), flags=re.IGNORECASE | re.DOTALL)
         cleaned = re.sub(r"<[^>]+>", " ", cleaned)
         return re.sub(r"\s+", " ", html.unescape(cleaned)).strip()
 
     @staticmethod
     def truncate_text(text: str, max_len: int = 155, lang_code: str = "en") -> str:
-        """ટેક્સ્ટને શબ્દ કે વાક્ય અધવચ્ચે કાપ્યા વગર વ્યવસ્થિત ટ્રિમ કરે છે (EN/GU/HI/TA/TE સપોર્ટ)."""
         s = re.sub(r"\s+", " ", str(text or "")).strip()
         end_punct = "।" if lang_code == "hi" else "."
         if len(s) <= max_len:
@@ -193,7 +197,6 @@ class WebPublisher:
         return cut
 
     def _inject_schema_url(self, body_html: str, post_url: str, in_language: str = "en-IN") -> str:
-        """NewsArticle / Article JSON-LD માં mainEntityOfPage, url, inLanguage, isAccessibleForFree અને logo.png ઓટો-ફિક્સ કરે છે."""
         if not body_html or not post_url or "application/ld+json" not in body_html:
             return body_html
 
@@ -243,7 +246,6 @@ class WebPublisher:
 
     @staticmethod
     def _validate_final_page_html(page_html: str, canonical_url: str, require_hreflang: bool = False) -> None:
-        """GitHub પર અપલોડ થતા પહેલાં ફાઈનલ HTML ની ટેકનિકલ ચકાસણી કરે છે."""
         errors = []
         if '<meta charset="UTF-8"' not in page_html:
             errors.append("Missing <meta charset='UTF-8'> tag.")
@@ -308,79 +310,102 @@ class WebPublisher:
 
         raise RuntimeError(f"Failed to upload {clean_path} after {max_retries} attempts.")
 
+    def _resolve_branch_head_and_tree(self) -> tuple[str, str]:
+        """બ્રાન્ચનો HEAD SHA અને Tree SHA લાવે છે; જરૂર પડે તો repo નો default_branch ઓટો-ડિટેક્ટ કરે છે."""
+        br_url = f"{self.repo_api}/branches/{self.branch}"
+        r = requests.get(br_url, headers=self.headers, timeout=25)
+        if r.status_code == 404:
+            repo_r = requests.get(self.repo_api, headers=self.headers, timeout=25)
+            if repo_r.status_code == 404:
+                raise RuntimeError(
+                    f"GitHub API 404 on repo '{self.repo}' (using {self.token_source}). "
+                    "Add WEB_GH_TOKEN secret with Contents Read/Write permission on marketmunafa-web in this repository's Actions secrets & workflow YAML."
+                )
+            repo_r.raise_for_status()
+            default_br = str(repo_r.json().get("default_branch") or "").strip()
+            if default_br and default_br != self.branch:
+                print(f"   ℹ️ Auto-switched branch from '{self.branch}' to repo default '{default_br}'.")
+                self.branch = default_br
+                r = requests.get(f"{self.repo_api}/branches/{self.branch}", headers=self.headers, timeout=25)
+        r.raise_for_status()
+        commit_obj = r.json()["commit"]
+        return commit_obj["sha"], commit_obj["commit"]["tree"]["sha"]
+
     def _commit_files_atomic(self, files_map: dict[str, bytes], message: str) -> str:
         """
-        GitHub Git Data API દ્વારા બધી ફાઈલો (5 HTML + થમ્બનેલ + index + sitemaps)
-        એક જ સિંગલ કમિટમાં અપલોડ કરે છે — જેથી Cloudflare Pages પર માત્ર 1 જ બિલ્ડ થાય.
+        બધી ફાઈલો (5 HTML + થમ્બનેલ + index + sitemaps) માત્ર 1 જ GitHub કમિટ (= 1 Cloudflare બિલ્ડ) માં અપલોડ કરે છે.
+        GitHub PATCH માટે સાચો /git/refs/heads/{branch} એન્ડપોઈન્ટ વાપરે છે અને જરૂર પડે તો _put_file ફોલબેક કરે છે.
         """
         if not self.is_configured():
             raise RuntimeError("WEB_GH_TOKEN or WEB_REPO is missing for WebPublisher.")
         if not files_map:
             return ""
 
-        ref_url = f"{self.repo_api}/git/ref/heads/{self.branch}"
-        ref_resp = requests.get(ref_url, headers=self.headers, timeout=25)
-        ref_resp.raise_for_status()
-        head_sha = ref_resp.json()["object"]["sha"]
+        try:
+            head_sha, base_tree_sha = self._resolve_branch_head_and_tree()
 
-        commit_resp = requests.get(f"{self.repo_api}/git/commits/{head_sha}", headers=self.headers, timeout=25)
-        commit_resp.raise_for_status()
-        base_tree_sha = commit_resp.json()["tree"]["sha"]
+            tree_items = []
+            blobs_url = f"{self.repo_api}/git/blobs"
+            for rel_path, raw_bytes in files_map.items():
+                blob_resp = requests.post(
+                    blobs_url,
+                    headers=self.headers,
+                    json={
+                        "content": base64.b64encode(raw_bytes).decode("ascii"),
+                        "encoding": "base64",
+                    },
+                    timeout=30,
+                )
+                blob_resp.raise_for_status()
+                tree_items.append({
+                    "path": rel_path.lstrip("/"),
+                    "mode": "100644",
+                    "type": "blob",
+                    "sha": blob_resp.json()["sha"],
+                })
 
-        tree_items = []
-        blobs_url = f"{self.repo_api}/git/blobs"
-        for rel_path, raw_bytes in files_map.items():
-            blob_resp = requests.post(
-                blobs_url,
+            tree_resp = requests.post(
+                f"{self.repo_api}/git/trees",
+                headers=self.headers,
+                json={"base_tree": base_tree_sha, "tree": tree_items},
+                timeout=30,
+            )
+            tree_resp.raise_for_status()
+            new_tree_sha = tree_resp.json()["sha"]
+
+            new_commit_resp = requests.post(
+                f"{self.repo_api}/git/commits",
                 headers=self.headers,
                 json={
-                    "content": base64.b64encode(raw_bytes).decode("ascii"),
-                    "encoding": "base64",
+                    "message": message,
+                    "tree": new_tree_sha,
+                    "parents": [head_sha],
                 },
                 timeout=30,
             )
-            blob_resp.raise_for_status()
-            blob_sha = blob_resp.json()["sha"]
-            tree_items.append({
-                "path": rel_path.lstrip("/"),
-                "mode": "100644",
-                "type": "blob",
-                "sha": blob_sha,
-            })
+            new_commit_resp.raise_for_status()
+            new_commit_sha = new_commit_resp.json()["sha"]
 
-        tree_resp = requests.post(
-            f"{self.repo_api}/git/trees",
-            headers=self.headers,
-            json={"base_tree": base_tree_sha, "tree": tree_items},
-            timeout=30,
-        )
-        tree_resp.raise_for_status()
-        new_tree_sha = tree_resp.json()["sha"]
-
-        new_commit_resp = requests.post(
-            f"{self.repo_api}/git/commits",
-            headers=self.headers,
-            json={
-                "message": message,
-                "tree": new_tree_sha,
-                "parents": [head_sha],
-            },
-            timeout=30,
-        )
-        new_commit_resp.raise_for_status()
-        new_commit_sha = new_commit_resp.json()["sha"]
-
-        patch_resp = requests.patch(
-            ref_url,
-            headers=self.headers,
-            json={"sha": new_commit_sha, "force": False},
-            timeout=25,
-        )
-        patch_resp.raise_for_status()
-        return new_commit_sha
+            # GitHub REST API PATCH માટે '/git/refs/heads/...' (plural 'refs') જરૂરી છે
+            patch_url = f"{self.repo_api}/git/refs/heads/{self.branch}"
+            patch_resp = requests.patch(
+                patch_url,
+                headers=self.headers,
+                json={"sha": new_commit_sha, "force": False},
+                timeout=25,
+            )
+            patch_resp.raise_for_status()
+            return new_commit_sha
+        except requests.HTTPError as http_err:
+            status = http_err.response.status_code if http_err.response is not None else 0
+            if status in (409, 422):
+                raise
+            print(f"   ⚠️ Atomic Git API failed (HTTP {status}, token={self.token_source}); trying Contents API fallback...")
+            for rel_path, raw_bytes in files_map.items():
+                self._put_file(rel_path, raw_bytes, f"{message} [{rel_path}]")
+            return "contents-api-fallback"
 
     def _run_with_conflict_retry(self, fn, max_retries: int = 4):
-        """એકસાથે બે બોટ ચાલે ત્યારે 409/422 SHA Conflict આવે તો ફરીથી ફાઈલ વાંચીને સુરક્ષિત કમિટ કરે છે."""
         for attempt in range(1, max_retries + 1):
             try:
                 return fn()
@@ -398,7 +423,6 @@ class WebPublisher:
         if info.get("content"):
             raw = base64.b64decode(info["content"])
             return raw.decode("utf-8", errors="replace")
-        # જો ફાઈલ 1 MB થી મોટી હોય તો download_url પરથી વાંચો
         dl_url = info.get("download_url")
         if dl_url:
             r = requests.get(dl_url, headers=self.headers, timeout=25)
@@ -428,11 +452,7 @@ class WebPublisher:
         ext = ext.lstrip(".").lower() or "jpg"
         now = datetime.datetime.now(IST_TZ)
         rel_path = f"assets/thumbs/{now.year}/{now.month:02d}/{slug}.{ext}"
-        self._put_file(
-            rel_path,
-            image_bytes,
-            f"Add thumbnail for {slug}",
-        )
+        self._put_file(rel_path, image_bytes, f"Add thumbnail for {slug}")
         return urljoin(self.site_base_url + "/", rel_path)
 
     def build_post_html(
@@ -462,7 +482,6 @@ class WebPublisher:
         safe_thumb = html.escape(thumb_url, quote=True)
         safe_logo = html.escape(f"{self.site_base_url}/logo.png?v=2", quote=True)
 
-        # 5 ભાષાના hreflang અને og:locale:alternate ટેગ્સ
         hreflang_tags = ""
         og_alt_locales = ""
         if hreflang_urls:
@@ -570,7 +589,7 @@ class WebPublisher:
   <!-- Google AdSense -->
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2926661046211880" crossorigin="anonymous"></script>
 
-  <!-- Smart Google Font (માત્ર આ પેજની ભાષા માટેનો જ ફોન્ટ — ફાસ્ટ મોબાઈલ સ્પીડ) -->
+  <!-- Smart Google Font -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
   <link href="{lm['font_href']}" rel="stylesheet" />
@@ -673,11 +692,7 @@ class WebPublisher:
                 norm_urls.append(full_u)
 
         xml_text = self._read_text_file("sitemap.xml", default="")
-        xml_text = re.sub(
-            r"https?://[a-zA-Z0-9.-]*workers\.dev",
-            self.site_base_url,
-            xml_text,
-        )
+        xml_text = re.sub(r"https?://[a-zA-Z0-9.-]*workers\.dev", self.site_base_url, xml_text)
 
         if not xml_text.strip() or "</urlset>" not in xml_text:
             base_urls = [
@@ -735,11 +750,7 @@ class WebPublisher:
         new_keys = {self._normalize_url_key(it.get("url", "")) for it in new_items if it.get("url")}
 
         existing_xml = self._read_text_file("news-sitemap.xml", default="")
-        existing_xml = re.sub(
-            r"https?://[a-zA-Z0-9.-]*workers\.dev",
-            self.site_base_url,
-            existing_xml,
-        )
+        existing_xml = re.sub(r"https?://[a-zA-Z0-9.-]*workers\.dev", self.site_base_url, existing_xml)
         entries = []
 
         url_blocks = re.findall(r"<url>(.*?)</url>", existing_xml, flags=re.DOTALL)
@@ -818,7 +829,6 @@ class WebPublisher:
         self._run_with_conflict_retry(_do_update)
 
     def upsert_order_tracker_entry(self, order_entry: dict, max_items: int = 1000) -> None:
-        """orders/data.json માં ડુપ્લિકેટ વગર નવો વેરિફાઈડ ઓર્ડર ઉમેરે છે."""
         def _norm_comp(s: str) -> str:
             s = re.sub(r"\b(limited|ltd|india|ind|private|pvt|corporation|corp)\b", "", str(s or "").lower())
             return re.sub(r"[^a-z0-9]+", " ", s).strip()
@@ -894,7 +904,6 @@ class WebPublisher:
         thumb_bytes: bytes | None = None,
         thumb_ext: str = "jpg",
     ) -> tuple[str, str | None, bytes | None]:
-        """થમ્બનેલ URL અને તેના બાઈટ્સ તૈયાર કરે છે જેથી તે એક જ એટોમિક કમિટમાં અપલોડ થાય."""
         img_data = thumb_bytes
         ext = thumb_ext
         if not img_data and local_thumb_path and os.path.exists(local_thumb_path):
@@ -921,7 +930,6 @@ class WebPublisher:
         thumb_ext: str = "jpg",
         custom_slug: str | None = None,
     ) -> dict:
-        """જૂના બધા બોટ્સ સાથે 100% સુસંગત સિંગલ-URL પબ્લિશ ફંક્શન (હવે 1 જ એટોમિક કમિટમાં)."""
         now = datetime.datetime.now(IST_TZ)
         iso_str = now.isoformat(timespec="seconds")
         slug = custom_slug or f"{self.slugify(title)}-{now.strftime('%H%M%S')}"
@@ -1010,10 +1018,6 @@ class WebPublisher:
         thumb_ext: str = "jpg",
         custom_slug: str | None = None,
     ) -> dict:
-        """
-        એક જ સિંગલ GitHub કમિટ (= માત્ર 1 Cloudflare બિલ્ડ) માં 5 ભાષાના અલગ SEO પેજ
-        (/posts/, /gu/posts/, /hi/posts/, /ta/posts/, /te/posts/), થમ્બનેલ, index અને sitemaps અપલોડ કરે છે.
-        """
         if "en" not in lang_payloads or not lang_payloads["en"].get("title"):
             raise ValueError("publish_multilingual_post requires at least an 'en' payload with 'title'.")
 
@@ -1042,7 +1046,6 @@ class WebPublisher:
             thumb_ext=thumb_ext,
         )
 
-        # પહેલાં બધી ભાષાના પેજનું HTML બનાવીને વેલિડેટ કરો (એકમાં પણ ભૂલ હશે તો એકેય અપલોડ નહીં થાય)
         built_pages = {}
         clean_descs = {}
         for lc in active_langs:
