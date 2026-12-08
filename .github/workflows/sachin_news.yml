@@ -1,67 +1,59 @@
-name: MarketMunafa Official NSE BSE SEBI News Bot
+name: Market Munafa Order Wins 5-Language Bot
 
 on:
   schedule:
-    # ભારતીય સમય મુજબ સવારે 9:30, બપોરે 12:30, બપોરે 3:30 અને સાંજે 7:30 IST
-    - cron: "0 4,7,10,14 * * *"
+    # દર 20 મિનિટે (03:20 UTC થી 16:40 UTC = સવારે 8:50 IST થી રાત્રે 10:10 IST, સોમવાર થી શનિવાર)
+    - cron: '*/20 3-16 * * 1-6'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: marketmunafa-official-news-bot
+  group: order-news-bot-run
   cancel-in-progress: false
 
 jobs:
-  run-official-news-bot:
+  run-order-news-bot:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 18
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: '3.11'
 
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests feedparser numpy pypdf python-dateutil Pillow google-genai
+          pip install requests feedparser numpy pypdf python-dateutil pillow google-genai
 
-      - name: Run Official NSE BSE SEBI Filing Bot
+      - name: Run Order News Bot
         env:
-          WEB_GH_TOKEN: ${{ secrets.WEB_GH_TOKEN }}
+          SITE_BASE_URL: "https://marketmunafa.com"
           WEB_REPO: "sr9429743686/marketmunafa-web"
           WEB_BRANCH: "main"
-          SITE_BASE_URL: "https://marketmunafa.com"
-          BLOG_BASE_URL: "https://marketmunafa.com"
+          WEB_GH_TOKEN: ${{ secrets.WEB_GH_TOKEN }}
+          PUBLISH_LANGS: "en,gu,hi,ta,te"
+          CLEAN_POST_URLS: "1"
           MAX_POSTS_PER_RUN: "4"
+          GEMINI_MODEL: "gemini-3.5-flash-lite"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
-          GEMINI_MODEL: "gemini-3.5-flash-lite"
-          GITHUB_REPO: ${{ github.repository }}
-          GITHUB_BRANCH: "main"
         run: |
-          PY_FILE=$(find . -maxdepth 1 -iname "sachin_news.py" | head -n 1)
-          echo "Running $PY_FILE"
-          python "$PY_FILE"
+          python SACHIN_NEWS.py
 
-      - name: Save Posted History
+      - name: Save History, Quota & Order Draft Cache
         if: always()
         run: |
-          git config --local user.name "MarketMunafa Bot"
           git config --local user.email "action@github.com"
-          git add posted_history.json 2>/dev/null || true
-          if ! git diff --cached --quiet; then
-            git commit -m "Update official filings posted history"
-            git pull --rebase origin main || true
-            git push origin main
-          fi
+          git config --local user.name "MarketMunafa Bot"
+          git add posted_history.json .gemini_quota_state.json .order_draft_cache.json || true
+          git diff --cached --quiet || git commit -m "Update order history, quota & draft cache"
+          git pull --rebase || true
+          git push || true
