@@ -334,7 +334,33 @@ BANNED_AI_PHRASES = [
     "વધુ વિગતવાર ખુલાસાઓની રાહ", "awaiting further details", "not mentioned in rss",
     "investors reacted positively", "investors have responded positively",
     "સકારાત્મક પ્રતિક્રિયા આપી", "मजबूत प्रतिक्रिया दी", "सकारात्मक प्रतिक्रिया दी",
+    # Fake / unverified attributions (zero hallucination policy)
+    "market observers note", "market observers say", "market observers point out",
+    "company officials confirmed", "officials confirmed", "company sources said",
+    "industry watchers", "industry observers", "analysts note", "experts point out",
+    "trade pundits", "according to sources", "sources say",
+    "બજારના નિરીક્ષકો", "કંપનીના અધિકારીઓએ પુષ્ટિ કરી", "નિષ્ણાતોનું માનવું છે",
+    "बाजार पर्यवेक्षकों", "कंपनी के अधिकारियों ने पुष्टि की", "विशेषज्ञों का मानना है",
+    # Heavy AI thesaurus / robotic phrasing
+    "flight platforms", "nocturnal and diurnal", "diurnal reconnaissance",
+    "inclement weather", "supplant the older", "merging of advanced",
+    "necessitating the phased", "liquidity pools", "augmenting nocturnal",
+    "mandate targets", "technical scope entail", "undue pressure on",
+    "baseline financial parameters", "position the company comfortably",
+    "strategic tailwinds", "noteworthy milestone", "substantial boost to",
+    "significant addition to", "reflects its strong execution",
+    "demonstrates the company's ability", "smoothly absorb", "trajectory of growth",
 ]
+
+DANGLING_META_ENDINGS = {
+    "for", "of", "the", "a", "an", "to", "in", "on", "at", "by", "from", "with",
+    "and", "or", "worth", "under", "as", "into", "over", "across", "via", "about",
+    "advanced", "modern", "new", "major", "indian", "domestic", "international",
+    "various", "key", "total", "fresh", "upgraded", "latest", "official", "specific",
+    "enhanced", "extended", "critical", "important", "significant", "technical",
+    "operational", "financial", "strategic", "comprehensive", "multiple", "several",
+    "certain", "additional", "specialized", "indigenous", "robust", "strong",
+}
 
 LEAKED_ENGLISH_IN_INDIC_WORDS = {
     "parameter", "details", "domestic", "international", "awarding", "entity", "entities",
@@ -375,6 +401,14 @@ AUTO_REPLACE_CLICHES = [
     (r"\bbolsters the company's execution pipeline\b", "adds to the company's order book"),
     (r"\breinforcing its footprint in\b", "expanding its work in"),
     (r"\bsteady operational visibility\b", "clearer revenue visibility"),
+    (r"\bflight platforms\b", "aircraft"),
+    (r"\bnocturnal and diurnal\b", "day-and-night"),
+    (r"\binclement weather\b", "bad weather"),
+    (r"\bsupplant\b", "replace"),
+    (r"\bnecessitating\b", "requiring"),
+    (r"\bentails\b", "covers"),
+    (r"\baugmenting\b", "improving"),
+    (r"\bundue pressure\b", "strain"),
 ]
 
 LEGAL_WHITELIST_PHRASES = [
@@ -622,13 +656,18 @@ def clean_meta_description(text, max_len=155, lang_code="en"):
         if s and s[-1] not in ".!?।":
             s += end_punct
         return s
+    # પ્રથમ સંપૂર્ણ વાક્ય max_len અંદર સમાઈ જતું હોય તો તેને જ રાખો
+    sentence_cut = re.split(r"(?<=[.!?।])\s+", s)
+    if sentence_cut and 90 <= len(sentence_cut[0]) <= max_len:
+        return sentence_cut[0].strip()
     cut = s[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
     if lang_code == "en":
-        dangling = {"for", "of", "the", "a", "an", "to", "in", "on", "at", "by", "from", "with", "and", "or", "worth", "under", "as"}
         parts = cut.split()
-        while parts and parts[-1].lower().strip(".,;:") in dangling:
+        while parts and re.sub(r"[^a-z]", "", parts[-1].lower()) in DANGLING_META_ENDINGS:
             parts.pop()
         cut = " ".join(parts).rstrip(" ,;:-–—")
+    if not cut:
+        cut = s[:max_len].strip().rstrip(" ,;:-–—")
     if cut and cut[-1] not in ".!?।":
         cut += end_punct
     return cut
@@ -1128,6 +1167,244 @@ def double_verify_order_value_cr(raw_val_cr, doc_text, english_html, seo_title):
     in_doc = any(c in doc_clean for c in candidates if len(c) >= 1)
     in_art = any(c in art_clean for c in candidates if len(c) >= 1)
     return v, bool(in_doc and in_art)
+
+
+# ================= GOOGLE TRENDS & LIVE INVESTOR QUERY SOLVER =================
+def fetch_live_order_trending_queries(company_name: str, short_company_name: str = "") -> list[str]:
+    """
+    Google Trends India RSS + Google Suggest (gl=in) પરથી ઓર્ડર જીતનાર સ્ટોક વિશે
+    લોકો અત્યારે શું સર્ચ કરી રહ્યા છે તે SEBI-સેફ કીવર્ડ્સ/ક્વેરીઝ લાવે છે.
+    """
+    base = re.sub(r"\b(limited|ltd|india|private|pvt)\b", "", str(short_company_name or company_name or ""), flags=re.I)
+    base = " ".join(base.split()).strip()
+    if len(base) < 2:
+        return []
+
+    raw_queries = []
+    seen_low = set()
+
+    def _add_q(q_text):
+        q_clean = " ".join(str(q_text or "").split()).strip()
+        if not q_clean or len(q_clean) < 4:
+            return
+        low = q_clean.lower()
+        if low not in seen_low:
+            seen_low.add(low)
+            raw_queries.append(q_clean)
+
+    # 1. Google Trends India Daily Trending RSS ચેક
+    try:
+        r = requests.get("https://trends.google.com/trending/rss?geo=IN", headers=HEADERS, timeout=6)
+        if r.status_code == 200 and r.content:
+            root = ET.fromstring(r.content)
+            base_tokens = [w for w in re.findall(r"[a-z0-9]+", base.lower()) if len(w) >= 3]
+            for item in root.findall(".//item"):
+                t_el = item.find("title")
+                if t_el is not None and t_el.text:
+                    t_txt = t_el.text.strip()
+                    t_low = t_txt.lower()
+                    if base.lower() in t_low or (base_tokens and all(w in t_low for w in base_tokens[:2])):
+                        _add_q(t_txt)
+    except Exception:
+        pass
+
+    # 2. Google Suggest (India) પરથી રિયલ-ટાઈમ રોકાણકારોના સવાલો/સર્ચ ક્વેરીઝ
+    seeds = [
+        f"{base} order",
+        f"{base} order book",
+        f"{base} share news",
+        f"{base} contract",
+        f"{base} latest news",
+    ]
+    for seed in seeds:
+        try:
+            ac_url = (
+                "https://suggestqueries.google.com/complete/search"
+                f"?client=firefox&gl=in&hl=en&q={urllib.parse.quote(seed)}"
+            )
+            resp = requests.get(ac_url, headers=HEADERS, timeout=5)
+            if resp.status_code == 200:
+                payload = resp.json()
+                suggestions = payload[1] if isinstance(payload, list) and len(payload) > 1 else []
+                for s in suggestions[:4]:
+                    _add_q(s)
+        except Exception:
+            continue
+
+    # 3. SEBI-અસુરક્ષિત સર્ચ ક્વેરીઝ (target price / buy / sell / prediction) બ્લોક કરો
+    unsafe_terms = (
+        "target", "buy", "sell", "prediction", "multibagger", "forecast",
+        "tomorrow", "2027 target", "2028 target", "2030", "future price", "upper circuit",
+    )
+    safe_queries = [q for q in raw_queries if not any(u in q.lower() for u in unsafe_terms)]
+    return safe_queries[:6]
+
+
+# ================= 0% NUMERIC ERROR VERIFICATION ENGINE =================
+def _num_token_variants(val_cr: float) -> set[str]:
+    """કોઈપણ ₹ કરોડ આંકડાના સંભવિત સ્વરૂપો (Cr, Lakh, Million, પૂરા રૂપિયા) બનાવે છે."""
+    tokens = set()
+    if val_cr <= 0:
+        return tokens
+    for s in (
+        f"{val_cr:.2f}".rstrip("0").rstrip("."),
+        f"{val_cr:.1f}".rstrip("0").rstrip("."),
+        str(int(round(val_cr))),
+        str(int(val_cr)),
+    ):
+        if s and s != "0":
+            tokens.add(s)
+    lakh_v = val_cr * 100.0
+    if lakh_v >= 1:
+        tokens.add(f"{lakh_v:.2f}".rstrip("0").rstrip("."))
+        tokens.add(str(int(round(lakh_v))))
+    mn_v = val_cr * 10.0
+    if mn_v >= 1:
+        tokens.add(f"{mn_v:.2f}".rstrip("0").rstrip("."))
+        tokens.add(str(int(round(mn_v))))
+    return tokens
+
+
+def verify_numeric_accuracy_en(en_data: dict, source_text: str, screener_info: dict | None = None) -> list[str]:
+    """
+    અંગ્રેજી ડ્રાફ્ટમાં આંકડાકીય 0% ભૂલની ખાતરી કરે છે:
+    1) ઓર્ડર રકમ ઓફિશિયલ ફાઈલિંગમાં હાજર છે કે નહીં (Cr / Lakh / Million / exact INR)
+    2) Lakh vs Crore (100x) યુનિટ ભૂલ પકડે છે
+    3) Title, Prose અને HTML Table માં ઓર્ડર રકમ એકસરખી છે કે નહીં
+    4) ખોટો 'zero debt' દાવો કે કાલ્પનિક સમયમર્યાદા (જ્યારે '-' હોય) રોકે છે
+    """
+    errs = []
+    doc_raw = str(source_text or "")
+    doc_clean = doc_raw.replace(",", "")
+    en_html = str(en_data.get("english_html") or "")
+    plain_html = strip_html(en_html)
+    plain_nc = plain_html.replace(",", "")
+    title_nc = str(en_data.get("seo_title_en") or "").replace(",", "")
+
+    try:
+        val_cr = round(float(re.sub(r"[^0-9.]", "", str(en_data.get("order_value_cr") or "0")) or 0.0), 2)
+    except Exception:
+        val_cr = 0.0
+
+    if val_cr > 0:
+        # A. 100x Lakh-vs-Crore Unit Guard
+        val_core = f"{val_cr:.2f}".rstrip("0").rstrip(".")
+        val_int = str(int(round(val_cr)))
+        lakh_pat = re.compile(
+            rf"(?:rs\.?|₹|inr)?\s*(?:{re.escape(val_core)}|{re.escape(val_int)})(?:\.\d+)?\s*(?:lakh|lakhs|lac|lacs)\b",
+            flags=re.I,
+        )
+        cr_pat = re.compile(
+            rf"(?:rs\.?|₹|inr)?\s*(?:{re.escape(val_core)}|{re.escape(val_int)})(?:\.\d+)?\s*(?:cr|crore|crores)\b",
+            flags=re.I,
+        )
+        if lakh_pat.search(doc_clean) and not cr_pat.search(doc_clean):
+            errs.append(
+                f"CRITICAL 100x UNIT ERROR: Official filing states '{val_core} Lakhs' (= ₹{val_cr/100:.2f} Cr), "
+                f"NOT ₹{val_core} Crore! Convert Lakhs ÷ 100 into Crores everywhere."
+            )
+
+        # B. Source presence verification
+        variants = _num_token_variants(val_cr)
+        in_doc = any(tok in doc_clean for tok in variants if len(tok) >= 2)
+        if not in_doc and val_cr >= 1:
+            # USD/EUR foreign-currency converted order હોય તો ફાઈલિંગમાં વિદેશી ચલણ ચકાસો
+            has_fx = bool(re.search(r"\b(usd|us\$|eur|euro|sar|aed|gbp|million|mn|billion|bn)\b", doc_raw, flags=re.I))
+            if not has_fx:
+                errs.append(
+                    f"NUMERIC MISMATCH: order_value_cr ({val_cr} Cr) could not be verified in the official filing text. "
+                    "Recheck exact rupee/lakh/crore value from the filing."
+                )
+
+        # C. Consistency across title, body, and table
+        cr_tokens = {val_core, f"{val_cr:.1f}".rstrip("0").rstrip("."), val_int}
+        if not any(tok in plain_nc for tok in cr_tokens if tok):
+            errs.append(f"Order value (₹{val_core} Cr) missing or mismatched inside english_html.")
+        tbl_m = re.search(r"<table\b.*?</table>", en_html, flags=re.I | re.S)
+        if tbl_m:
+            tbl_nc = strip_html(tbl_m.group(0)).replace(",", "")
+            if not any(tok in tbl_nc for tok in cr_tokens if tok):
+                errs.append(f"Order value (₹{val_core} Cr) missing or mismatched inside the HTML <table>.")
+
+        # D. Check every other "₹X crore" mention in prose isn't hallucinated
+        mcap_cr = float((screener_info or {}).get("mcap_cr") or 0)
+        for m in re.finditer(r"(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:cr|crore|crores)\b", plain_html, flags=re.I):
+            cited_str = m.group(1).replace(",", "")
+            try:
+                cited_f = float(cited_str)
+            except Exception:
+                continue
+            if abs(cited_f - val_cr) <= max(0.5, val_cr * 0.02):
+                continue
+            if mcap_cr > 0 and abs(cited_f - mcap_cr) <= max(5.0, mcap_cr * 0.02):
+                continue
+            cited_variants = _num_token_variants(cited_f)
+            if not any(tok in doc_clean for tok in cited_variants if len(tok) >= 2):
+                errs.append(
+                    f"UNVERIFIED FIGURE: Prose mentions '₹{m.group(1)} crore' which does not appear in the official filing or Screener data. Remove or fix it."
+                )
+                break
+
+    # E. False 'zero debt' guard against Screener D/E
+    if screener_info and screener_info.get("debt_to_equity") is not None:
+        de_val = float(screener_info.get("debt_to_equity") or 0.0)
+        if de_val > 0.01 and re.search(r"\b(zero[- ]debt|debt[- ]free\s+financial\s+structure|completely\s+debt[- ]free)\b", plain_html, flags=re.I):
+            errs.append(
+                f"NUMERIC ACCURACY: Debt-to-Equity is {de_val:.2f} (not 0.00). Write 'low debt' or 'nearly debt-free', NOT 'zero debt' or 'debt-free'."
+            )
+
+    # F. If execution_timeline is '-', don't invent a duration inside the table
+    exec_tl = str(en_data.get("execution_timeline") or "-").strip()
+    if exec_tl in ("-", "", "Undisclosed", "N/A"):
+        tbl_m = re.search(r"<table\b.*?</table>", en_html, flags=re.I | re.S)
+        if tbl_m:
+            rows = re.findall(r"<tr\b[^>]*>(.*?)</tr>", tbl_m.group(0), flags=re.I | re.S)
+            for row in rows:
+                r_txt = strip_html(row).lower()
+                if "timeline" in r_txt or "period" in r_txt:
+                    tds = re.findall(r"<td\b[^>]*>(.*?)</td>", row, flags=re.I | re.S)
+                    if len(tds) >= 2:
+                        td_val = strip_html(tds[-1]).strip()
+                        if td_val not in ("-", "Not disclosed", "Not specified"):
+                            if re.search(r"\b\d+\s*(?:months?|years?|weeks?|days?)\b", td_val, flags=re.I):
+                                errs.append(
+                                    f"NUMERIC MISMATCH: execution_timeline is '-', but table invents '{td_val}'. Keep '-' if undisclosed."
+                                )
+
+    return errs
+
+
+def verify_numeric_accuracy_native(lang_data: dict, lang_code: str, en_data: dict) -> list[str]:
+    """ગુજરાતી/હિન્દી/તમિલ/તેલુગુ ડ્રાફ્ટમાં આંકડાકીય 0% ભૂલ ચેક કરે છે."""
+    errs = []
+    lang_name = LANG_DISPLAY[lang_code]["name"]
+    html_l = str(lang_data.get("body_html") or "")
+    title_l = str(lang_data.get("seo_title") or "")
+    plain_nc = strip_html(html_l).replace(",", "")
+    title_nc = title_l.replace(",", "")
+
+    try:
+        ov_num = round(float(re.sub(r"[^0-9.]", "", str(en_data.get("order_value_cr") or "0")) or 0.0), 2)
+    except Exception:
+        ov_num = 0.0
+
+    if ov_num > 0:
+        num_tokens = {
+            f"{ov_num:.2f}".rstrip("0").rstrip("."),
+            f"{ov_num:.1f}".rstrip("0").rstrip("."),
+            str(int(round(ov_num))),
+        }
+        if not any(tok in plain_nc for tok in num_tokens if tok):
+            errs.append(f"Order value (₹{ov_num} Cr) missing or mismatched inside {lang_name} body_html.")
+        if not any(tok in title_nc for tok in num_tokens if tok):
+            errs.append(f"Order value (₹{ov_num} Cr) missing inside {lang_name} seo_title.")
+        tbl_m = re.search(r"<table\b.*?</table>", html_l, flags=re.I | re.S)
+        if tbl_m:
+            tbl_nc = strip_html(tbl_m.group(0)).replace(",", "")
+            if not any(tok in tbl_nc for tok in num_tokens if tok):
+                errs.append(f"Order value (₹{ov_num} Cr) missing or mismatched inside {lang_name} <table>.")
+
+    return errs
 
 
 # ================= OFFICIAL DIRECT FETCHER =================
@@ -1908,7 +2185,7 @@ def find_copyright_overlaps(source_text, article_html, ngram_size=15):
     return matches
 
 
-def run_hard_python_gate_en(en_data, source_text):
+def run_hard_python_gate_en(en_data, source_text, screener_info=None):
     failures = []
     faqs_en = en_data.get("faqs_en") or []
     en_html = str(en_data.get("english_html", "")).strip()
@@ -1917,13 +2194,13 @@ def run_hard_python_gate_en(en_data, source_text):
         en_data["meta_description"] = clean_meta_description(en_data["meta_description"], max_len=152, lang_code="en")
     raw_meta = " ".join(str(en_data.get("meta_description") or "").split()).strip()
     if len(raw_meta) < 105 or len(raw_meta) > 155:
-        failures.append(f"meta_description length ({len(raw_meta)}) must be a COMPLETE sentence between 110 and 152 characters.")
+        failures.append(f"meta_description length ({len(raw_meta)}) must be a COMPLETE sentence between 110 and 148 characters.")
     elif raw_meta[-1] not in ".!?":
         failures.append("meta_description must end with a complete period ('.').")
     else:
         last_word = re.sub(r"[^a-z]", "", raw_meta.split()[-1].lower())
-        if last_word in {"for", "of", "the", "to", "in", "on", "at", "by", "from", "with", "and", "or", "worth"}:
-            failures.append(f"meta_description ends abruptly ('...{raw_meta[-25:]}'). Rewrite as a complete sentence under 150 chars.")
+        if last_word in DANGLING_META_ENDINGS:
+            failures.append(f"meta_description ends abruptly on an incomplete word ('...{raw_meta[-30:]}'). Write a natural complete sentence under 148 chars.")
 
     seo_title = str(en_data.get("seo_title_en", "")).strip()
     if len(seo_title) < 38 or len(seo_title) > 80:
@@ -1987,6 +2264,8 @@ def run_hard_python_gate_en(en_data, source_text):
     overlaps = find_copyright_overlaps(source_text, en_html, ngram_size=15)
     if overlaps:
         failures.append(f"Copyright overlap (15+ words matched source): {overlaps[:3]}.")
+
+    failures.extend(verify_numeric_accuracy_en(en_data, source_text, screener_info=screener_info))
 
     py_score = 100 if not failures else max(0, 100 - (len(failures) * 15))
     return py_score, failures
@@ -2081,15 +2360,7 @@ def run_hard_python_gate_native(lang_data, lang_code, en_data, source_text):
     if lang_code == "hi" and re.search(r"नजर\s+रखेंगे[^।.]{0,120}नजर\s+रखेंगे", strip_html(html_l)):
         failures.append("Hindi body_html repeats 'नजर रखेंगे' twice in the same sentence. Rewrite cleanly.")
 
-    try:
-        ov_num = float(en_data.get("order_value_cr") or 0)
-    except Exception:
-        ov_num = 0.0
-    if ov_num > 0:
-        num_tokens = {f"{ov_num:.2f}".rstrip("0").rstrip("."), f"{ov_num:.1f}".rstrip("0").rstrip("."), str(int(round(ov_num)))}
-        plain_no_comma = strip_html(html_l).replace(",", "")
-        if not any(tok in plain_no_comma for tok in num_tokens):
-            failures.append(f"Order value ({ov_num} Cr) missing or mismatched inside {lang_name} body_html.")
+    failures.extend(verify_numeric_accuracy_native(lang_data, lang_code, en_data))
 
     found_cliches = [p for p in BANNED_AI_PHRASES if p in all_text.lower()]
     if found_cliches:
@@ -2359,17 +2630,20 @@ Your writing MUST read 100% HUMAN and ORGANIC — like a journalist typing fast 
 ASSIGNED NEWSROOM ANGLE FOR THIS STORY:
 {editorial_angle}
 
-HOW REAL HUMAN BEAT REPORTERS WRITE (ZERO AI SIGNATURE):
+HOW REAL HUMAN BEAT REPORTERS WRITE (ZERO AI / ZERO BOT LANGUAGE):
+- ANSWER-FIRST JOURNALISM: Put the exact ₹ value, client name, scope of work, and timeline (or `-` if undisclosed) in the FIRST TWO SENTENCES. Do NOT waste the reader's time with fluffy intros.
 - START `english_html` DIRECTLY WITH `<p>...</p>` (NO leading `<h2>` heading!).
-- Vary sentence rhythm naturally: mix a sharp 12-word fact sentence with a 22-word detail sentence. Keep every `<p>` short (2–3 sentences, strictly under 80 words) for mobile Google Discover readers.
-- Use plain, concrete verbs ("won", "bagged", "signed", "will supply", "covers", "runs for") — NEVER stiff AI words ("bolsters", "reinforces", "underscores", "entails", "navigates", "further cementing", "serving as a catalyst").
-- STRICTLY BANNED AI OPENERS & FILLERS: NEVER write "In a significant development", "Marks a major milestone", "Market participants tracking the counter", "Stakeholders will monitor", "Prominent small-cap corporate entity", "Robust balance-sheet footing", "Steady operational visibility", "Predictable service fee inflows", "Looking ahead", "As the company moves forward", "Poised to benefit", "Remains to be seen", "Testament to", "Paving the way", "Game-changer", "Delve into", "In conclusion".
-- NEVER end with a textbook summary paragraph. Finish on a concrete, story-specific execution milestone, billing cycle, or raw-material checkpoint.
-- ZERO-GUESSING INTEGRITY:
-  - NEVER guess company headquarters/city ("Mumbai-headquartered", "Delhi-based") unless explicitly printed in the filing.
-  - NEVER invent analyst quotes, timestamps, or share-price reactions.
-  - If Debt-to-Equity > 0 (e.g., 0.03), write "low debt" or "nearly debt-free" — NEVER "zero debt".
-  - Prefer clean crore/lakh format (`₹251.84 crore`); if quoting exact rupees, use Indian commas (`₹2,51,84,36,541`).
+- PLAIN, EVERYDAY INDIAN NEWSROOM ENGLISH ONLY: Write the way a real Mint / Economic Times reporter writes — NEVER use heavy thesaurus/AI synonyms! Say "aircraft" (NOT "flight platforms"), "day and night" (NOT "nocturnal and diurnal"), "bad weather" (NOT "inclement weather"), "replace" (NOT "supplant"), "covers" (NOT "entails"), "won/bagged/signed/will supply" (NOT "bolsters", "reinforces", "underscores", "necessitating", "augmenting", "further cementing", "serving as a catalyst").
+- ZERO FAKE QUOTES OR ATTRIBUTIONS: NEVER write "Market observers note", "Company officials confirmed", "Industry watchers say", "Analysts believe", or "Sources say". Attribute facts strictly to "the exchange filing" or "the BSE/NSE disclosure".
+- STRICTLY BANNED AI FILLERS: NEVER write "In a significant development", "Marks a major milestone", "Market participants tracking the counter", "Stakeholders will monitor", "Robust balance-sheet footing", "Steady operational visibility", "Baseline financial parameters", "Liquidity pools", "Looking ahead", "Poised to benefit", "Remains to be seen", "Testament to", "Paving the way", "Game-changer", "Delve into", "In conclusion".
+- SOLVE LIVE GOOGLE TRENDS & INVESTOR QUERIES: Look at the `Live Investor Search Queries (Google Trends / Suggest)` section in the filing context above. Directly answer the real factual questions investors are searching for (order value, order-book impact, client profile, execution period, balance-sheet strength) cleanly inside the H2 sections and the 3 FAQs — without keyword stuffing and without giving buy/sell advice.
+- Vary sentence rhythm naturally: mix sharp 12-word fact sentences with 20-word detail sentences. Keep every `<p>` crisp (2–3 sentences, strictly under 75 words).
+- NEVER end with a textbook wrap-up. End on a concrete execution milestone, delivery cycle, or cost checkpoint.
+- 0% NUMERIC ERROR & ZERO-GUESSING INTEGRITY:
+  - Double-check Lakh vs Crore conversion carefully (100 Lakhs = 1 Crore; e.g., ₹450 Lakhs = ₹4.50 Crore, NEVER ₹450 Crore!).
+  - NEVER invent a rupee figure, timeline, city/headquarters, or share-price reaction not printed in the filing. Put `-` in the table for any genuinely undisclosed field.
+  - If Debt-to-Equity > 0 (e.g., 0.03), write "low debt" or "nearly debt-free" — NEVER "zero debt". If Debt-to-Equity is 0.00, you may write "debt-free".
+  - Write `meta_description` as ONE naturally complete 115–145 character sentence ending with a period (NEVER let it cut off mid-phrase on an adjective like "advanced.").
 
 CRITICAL TABLE RULE:
 - Include ONE plain 2-COLUMN HTML `<table>` (`Parameter` | `Details`) with NO inline attributes (`<table>` only — NO `border`, `cellpadding`, `style`). Cover exact verified details:
@@ -2434,12 +2708,12 @@ You are the Ruthless Chief Editor of 'Market Munafa'. Audit and polish this Engl
 {failure_block}
 
 CHECKLIST:
-1. Verify `order_value_cr`, `client_name`, `execution_timeline`, `order_nature`, and every number match the filing verbatim.
-2. Delete any guessed company headquarters, fabricated analyst quotes, or stock-price reactions.
-3. Kill ALL AI fluff ("in a significant development", "bolsters", "reinforces", "further cementing", "operational visibility", "market participants tracking", "looking ahead", generic wrap-ups). Keep paragraphs crisp (2-3 sentences, under 80 words each).
-4. Start `english_html` with `<p>` (NO leading `<h2>`), include plain `<table>` without inline attributes, NO 52-week high/low in prose, NO raw `(False)` booleans, NO 15+ word verbatim copying from the filing.
-5. Ensure `english_html` + `faqs_en` is at least {MIN_ENGLISH_WORDS} words, `seo_title_en` is 45-76 chars, and `meta_description` is a complete 115-148 char sentence.
-6. Give `"editor_score": 100` and `"issues_found": []` ONLY when ZERO errors and ZERO AI-sounding sentences remain.
+1. 0% NUMERIC ERROR AUDIT: Cross-verify `order_value_cr` (check Lakhs vs Crores — 100 Lakhs = 1 Crore!), `client_name`, `execution_timeline` (`-` if undisclosed), `order_nature`, and EVERY number in prose, title, table, and FAQs verbatim against the Official Filing and Screener data.
+2. ZERO FAKE ATTRIBUTIONS: Delete any invented claims like "Market observers note", "Company officials confirmed", "Analysts say", guessed headquarters, or fabricated share-price reactions.
+3. ZERO BOT/THESAURUS LANGUAGE: Rewrite any stiff AI words ("flight platforms", "nocturnal and diurnal", "inclement weather", "supplant", "entails", "bolsters", "reinforces", "baseline financial parameters", "liquidity pools", "in a significant development", "looking ahead") into plain, direct Indian business English.
+4. ANSWER-FIRST & TRENDING QUERY COVERAGE: Confirm the top investor search queries from Google Trends/Suggest are clearly answered in the text/FAQs without fluff, and paragraphs stay crisp (2-3 sentences, under 75 words each).
+5. TECHNICAL & SEO CHECK: Start `english_html` with `<p>` (NO leading `<h2>`), include plain `<table>` without inline attributes, NO 52-week high/low in prose, NO raw `(False)` booleans, NO 15+ word verbatim copying, `english_html` + `faqs_en` >= {MIN_ENGLISH_WORDS} words, `seo_title_en` 45-76 chars, and `meta_description` a NATURALLY COMPLETE 115-146 char sentence (never ending on a dangling word like "with advanced.").
+6. Give `"editor_score": 100` and `"issues_found": []` ONLY when ZERO numeric errors and ZERO AI/bot-sounding sentences remain.
 
 Return ONLY valid JSON with all keys of the input object PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
 
@@ -2502,7 +2776,7 @@ ZERO-ERROR HUMAN-JOURNALISM RULES:
 1. 100% PURE {lang_name.upper()} SCRIPT EVERYWHERE: Headline (`seo_title`), `meta_description`, `impact`, `quick_story`, every paragraph, every `<h2>`, EVERY `<th>` and `<td>` inside the 2-column HTML `<table>`, outlook bullets, and FAQs MUST be in natural {lang_name} script.
 2. SOUND 100% HUMAN: Do NOT translate word-for-word. Start `body_html` directly with `<p>` (NO leading `<h2>`). Keep paragraphs short (2-3 sentences).
 {lang_rules}
-3. EXACT FACT & TABLE PARITY: Keep every rupee number, client name, timeline, and fact from English 100% accurate. Use `-` only where English has `-`. Never guess company headquarters, never invent quotes, never add buy/sell advice or price targets.
+3. 0% NUMERIC ERROR & DIRECT ANSWER-FIRST STYLE: Keep every rupee number (in ₹ Cr), client name, timeline, and fact from English 100% identical — double-check every digit in headline, body, and table. Put `-` only where English has `-`. Never guess company headquarters, NEVER write fake attributions ("બજારના નિરીક્ષકો", "बाजार पर्यवेक्षकों", "कंपनी के अधिकारियों ने पुष्टि की"), never invent quotes, and never add buy/sell advice or price targets. Give direct, useful answers upfront so readers get complete clarity without fluff.
 4. PRESERVE ENGLISH DIGITS & OFFICIAL COMPANY/ACRONYM NAMES ONLY:
    - Keep numbers in English digits (`0-9`, e.g., `₹48.96`).
    - Keep official company names and standard acronyms in English (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `PSU`, `GST`, `EPC`, `HVAC`, `CPU`, `LoA`, `P/E`, `ROE`, `ROCE`).
@@ -2584,7 +2858,7 @@ Return ONLY valid JSON containing all 8 keys (`seo_title`, `meta_description`, `
     return clean_grammar_typos(enforce_english_digits(parsed), lang_hint=lang_code)
 
 
-def generate_and_verify_english_200(filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle):
+def generate_and_verify_english_200(filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle, screener_info=None):
     print("   ✍️ [EN] Writing organic human English report (Dynamic Angle + Google Discover SEO)...")
     en_data = step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, editorial_angle)
     if "faqs_en" not in en_data and "faqs_schema" in en_data:
@@ -2602,7 +2876,7 @@ def generate_and_verify_english_200(filing_context, source_blob, company_name, s
 
     last_fails, last_notes = [], []
     for rnd in range(1, MAX_FIX_ROUNDS + 1):
-        _, pre_fails = run_hard_python_gate_en(en_data, source_blob)
+        _, pre_fails = run_hard_python_gate_en(en_data, source_blob, screener_info=screener_info)
         audited = audit_and_fix_english(en_data, filing_context, pre_fails)
         for tk, tv in tracker_backup.items():
             if not audited.get(tk):
@@ -2610,7 +2884,7 @@ def generate_and_verify_english_200(filing_context, source_blob, company_name, s
 
         ed_score = int(audited.get("editor_score", 0))
         ed_issues = [str(x).strip() for x in (audited.get("issues_found") or []) if str(x).strip()]
-        post_py, post_fails = run_hard_python_gate_en(audited, source_blob)
+        post_py, post_fails = run_hard_python_gate_en(audited, source_blob, screener_info=screener_info)
         total = post_py + ed_score
         wc = count_english_words(audited.get("english_html", ""), audited.get("faqs_en"))
         print(f"   📊 [EN] Round {rnd}/{MAX_FIX_ROUNDS} -> Py: {post_py}/100 + Ed: {ed_score}/100 = {total}/200 (words: {wc})")
@@ -2696,6 +2970,10 @@ def generate_and_verify_all_5_languages(uid, source, title, summary, doc_text, c
         )
 
     editorial_angle = build_dynamic_editorial_angle(prelim_analytics, screener_info, uid=uid)
+    trending_queries = fetch_live_order_trending_queries(company_name, short_company_name)
+    if trending_queries:
+        print(f"   📈 Google Trends / Search Queries recovered ({len(trending_queries)}): {', '.join(trending_queries[:4])}")
+    trends_line = ", ".join(trending_queries) if trending_queries else f"{short_company_name} new order value, {short_company_name} client details, {short_company_name} order book impact"
 
     filing_context = f"""
 Date: {today_str}
@@ -2704,6 +2982,7 @@ Company: {company_name} (Short Name: {short_company_name})
 Market Cap: {mcap_note}
 Verified Public Financial Context: {', '.join(snap_bits) if snap_bits else 'Not available'}
 Verified Order Analytics Context: {', '.join(analytics_note_bits) if analytics_note_bits else 'Fresh order in current cycle'}
+Live Investor Search Queries (Google Trends / Suggest — Solve directly & concisely): {trends_line}
 Event Type: ORDER WIN / NEW CONTRACT DISCLOSURE
 Title: {title}
 Summary: {summary}
@@ -2718,7 +2997,7 @@ Official Document Full Text:
         print("   ♻️ [EN] Reusing verified 200/200 English draft from checkpoint cache (0 API calls)!")
     else:
         en_data = generate_and_verify_english_200(
-            filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle
+            filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle, screener_info=screener_info
         )
         uid_cache["en_data"] = en_data
         save_order_draft_cache(cache_obj)
@@ -2937,15 +3216,15 @@ def render_screener_snapshot(screener_info, lang_code="en"):
 
     cfg = {
         "gu": ("કંપનીનો મુખ્ય નાણાકીય સ્નેપશોટ (પબ્લિક ડેટા સંદર્ભ)", "નાણાકીય પેરામીટર", "તાજેતરનો આંકડો",
-               ("માર્કેટ કેપ", "વર્તમાન ભાવ (CMP)", "52-સપ્તાહ હાઈ / લો", "સ્ટોક P/E", "ROE", "ROCE", "ડેબ્ટ-ટુ-ઇક્વિટી", " (લગભગ દેવામુક્ત)", "કરોડ")),
+               ("માર્કેટ કેપ", "વર્તમાન ભાવ (CMP)", "52-સપ્તાહ હાઈ / લો", "સ્ટોક P/E", "ROE", "ROCE", "ડેબ્ટ-ટુ-ઇક્વિટી", " (લગભગ દેવામુક્ત)", "કરોડ", " (દેવામુક્ત)")),
         "hi": ("कंपनी का मुख्य फाइनेंशियल स्नैपशॉट (पब्लिक डेटा संदर्भ)", "फाइनेंशियल पैरामीटर", "ताज़ा आंकड़ा",
-               ("मार्केट कैप", "वर्तमान भाव (CMP)", "52-सप्ताह हाई / लो", "स्टॉक P/E", "ROE", "ROCE", "डेट-टू-इक्विटी", " (लगभग कर्ज-मुक्त)", "करोड़")),
+               ("मार्केट कैप", "वर्तमान भाव (CMP)", "52-सप्ताह हाई / लो", "स्टॉक P/E", "ROE", "ROCE", "डेट-टू-इक्विटी", " (लगभग कर्ज-मुक्त)", "करोड़", " (कर्ज-मुक्त)")),
         "ta": ("நிறுவனத்தின் முக்கிய நிதித் தரவுகள் (பொதுத் தரவு)", "நிதி அளவுகோல்", "சமீபத்திய மதிப்பு",
-               ("சந்தை மதிப்பு (Market Cap)", "தற்போதைய விலை (CMP)", "52-வார உச்சம் / தாழ்வு", "பங்கு P/E", "ROE", "ROCE", "கடன்-பங்கு விகிதம்", " (குறைந்த கடன்)", "கோடி")),
+               ("சந்தை மதிப்பு (Market Cap)", "தற்போதைய விலை (CMP)", "52-வார உச்சம் / தாழ்வு", "பங்கு P/E", "ROE", "ROCE", "கடன்-பங்கு விகிதம்", " (குறைந்த கடன்)", "கோடி", " (கடன் இல்லாதது)")),
         "te": ("కంపెనీ ముఖ్య ఆర్థిక గణాంకాలు (పబ్లిక్ డేటా)", "ఆర్థిక అంశం", "తాజా విలువ",
-               ("మార్కెట్ క్యాప్", "ప్రస్తుత ధర (CMP)", "52-వారాల గరిష్టం / కనిష్టం", "స్టాక్ P/E", "ROE", "ROCE", "డెట్-టు-ఈక్విటీ", " (తక్కువ రుణం)", "కోట్లు")),
+               ("మార్కెట్ క్యాప్", "ప్రస్తుత ధర (CMP)", "52-వారాల గరిష్టం / కనిష్టం", "స్టాక్ P/E", "ROE", "ROCE", "డెట్-టు-ఈక్విటీ", " (తక్కువ రుణం)", "కోట్లు", " (రుణ రహితం)")),
         "en": ("Company Key Financial Snapshot (Public Data Reference)", "Metric", "Latest Available Figure",
-               ("Market Cap", "Current Price (Ref)", "52-Week High / Low", "Stock P/E", "ROE", "ROCE", "Debt to Equity", " (Nearly Debt Free)", "Cr")),
+               ("Market Cap", "Current Price (Ref)", "52-Week High / Low", "Stock P/E", "ROE", "ROCE", "Debt to Equity", " (Nearly Debt Free)", "Cr", " (Debt Free)")),
     }
     title_txt, th_metric, th_val, lbls = cfg.get(lang_code, cfg["en"])
 
@@ -2963,8 +3242,14 @@ def render_screener_snapshot(screener_info, lang_code="en"):
     if screener_info.get("roce") is not None:
         rows.append((lbls[5], f"{screener_info['roce']:.1f}%"))
     if screener_info.get("debt_to_equity") is not None:
-        df_tag = lbls[7] if screener_info.get("is_debt_free") else ""
-        rows.append((lbls[6], f"{screener_info['debt_to_equity']:.2f}{df_tag}"))
+        de_val = float(screener_info["debt_to_equity"])
+        if de_val <= 0.0:
+            df_tag = lbls[9]
+        elif screener_info.get("is_debt_free"):
+            df_tag = lbls[7]
+        else:
+            df_tag = ""
+        rows.append((lbls[6], f"{de_val:.2f}{df_tag}"))
 
     if len(rows) < 2:
         return ""
