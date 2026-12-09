@@ -23,6 +23,16 @@ WHATSAPP_CHANNEL_URL = os.getenv(
 
 LANG_ORDER = ("en", "gu", "hi", "ta", "te")
 
+DANGLING_META_ENDINGS = {
+    "for", "of", "the", "a", "an", "to", "in", "on", "at", "by", "from", "with",
+    "and", "or", "worth", "under", "as", "into", "over", "across", "via", "about",
+    "advanced", "modern", "new", "major", "indian", "domestic", "international",
+    "various", "key", "total", "fresh", "upgraded", "latest", "official", "specific",
+    "enhanced", "extended", "critical", "important", "significant", "technical",
+    "operational", "financial", "strategic", "comprehensive", "multiple", "several",
+    "certain", "additional", "specialized", "indigenous", "robust", "strong",
+}
+
 LANG_META = {
     "en": {
         "html_lang": "en-IN",
@@ -145,6 +155,19 @@ class WebPublisher:
     def is_configured(self) -> bool:
         return bool(self.gh_token and self.repo)
 
+    def _static_page_url(self, page_slug: str) -> str:
+        slug = page_slug.strip().lstrip("/")
+        if slug.endswith(".html"):
+            slug = slug[:-5]
+        suffix = "" if self.use_clean_urls else ".html"
+        return f"{self.site_base_url}/{slug}{suffix}"
+
+    @staticmethod
+    def _author_for_lang(lang_code: str) -> str:
+        lc = (lang_code or "en").strip().upper()
+        env_val = (os.getenv(f"AUTHOR_NAME_{lc}") or "").strip('"\' ')
+        return env_val or AUTHOR_NAME
+
     @staticmethod
     def _normalize_url_key(url: str) -> str:
         u = str(url or "").strip().lower().rstrip("/")
@@ -183,24 +206,41 @@ class WebPublisher:
             if s and s[-1] not in ".!?।":
                 s += end_punct
             return s
+        # પ્રથમ પૂર્ણ વાક્ય max_len અંદર સમાઈ જતું હોય તો તેને જ અકબંધ રાખો
+        sentences = re.split(r"(?<=[.!?।])\s+", s)
+        if sentences and 85 <= len(sentences[0]) <= max_len:
+            return sentences[0].strip()
         cut = s[:max_len].rsplit(" ", 1)[0].rstrip(" ,;:-–—")
         if lang_code == "en":
-            dangling = {"for", "of", "the", "a", "an", "to", "in", "on", "at", "by", "from", "with", "and", "or", "worth", "under", "as"}
             parts = cut.split()
-            while parts and parts[-1].lower().strip(".,;:") in dangling:
+            while parts and re.sub(r"[^a-z]", "", parts[-1].lower()) in DANGLING_META_ENDINGS:
                 parts.pop()
             cut = " ".join(parts).rstrip(" ,;:-–—")
         if not cut:
-            cut = s[:max_len].strip()
+            cut = s[:max_len].strip().rstrip(" ,;:-–—")
         if cut and cut[-1] not in ".!?।":
             cut += end_punct
         return cut
 
-    def _inject_schema_url(self, body_html: str, post_url: str, in_language: str = "en-IN") -> str:
+    def _clean_internal_static_links(self, body_html: str) -> str:
+        """જો CLEAN_POST_URLS ચાલુ હોય તો બોડીની અંદર આવેલી સ્ટેટિક .html લિંક્સને પણ Clean URL માં ફેરવે છે."""
+        if not body_html or not self.use_clean_urls:
+            return body_html
+        base_esc = re.escape(self.site_base_url)
+        return re.sub(
+            rf"({base_esc}/(?:results|orders|tools|about|contact|privacy|disclaimer))\.html(?=[\"'#?])",
+            r"\1",
+            body_html,
+            flags=re.IGNORECASE,
+        )
+
+    def _inject_schema_url(self, body_html: str, post_url: str, in_language: str = "en-IN", lang_code: str = "en") -> str:
         if not body_html or not post_url or "application/ld+json" not in body_html:
             return body_html
 
         logo_url = f"{self.site_base_url}/logo.png"
+        about_url = self._static_page_url("about")
+        expected_author = self._author_for_lang(lang_code)
 
         def _patch_block(match: re.Match) -> str:
             open_tag, raw_json, close_tag = match.group(1), match.group(2), match.group(3)
@@ -225,6 +265,14 @@ class WebPublisher:
                     if "isAccessibleForFree" not in obj:
                         obj["isAccessibleForFree"] = True
                         changed = True
+                    auth = obj.get("author")
+                    if isinstance(auth, dict):
+                        if auth.get("url") != about_url:
+                            auth["url"] = about_url
+                            changed = True
+                        if expected_author and auth.get("name") != expected_author:
+                            auth["name"] = expected_author
+                            changed = True
                     pub = obj.get("publisher")
                     if isinstance(pub, dict) and isinstance(pub.get("logo"), dict):
                         cur_logo = str(pub["logo"].get("url", ""))
@@ -386,7 +434,6 @@ class WebPublisher:
             new_commit_resp.raise_for_status()
             new_commit_sha = new_commit_resp.json()["sha"]
 
-            # GitHub REST API PATCH માટે '/git/refs/heads/...' (plural 'refs') જરૂરી છે
             patch_url = f"{self.repo_api}/git/refs/heads/{self.branch}"
             patch_resp = requests.patch(
                 patch_url,
@@ -477,10 +524,19 @@ class WebPublisher:
         pub_display = pub_date[:10]
         pub_year = pub_date[:4]
         primary_cat = html.escape(labels[0] if labels else "MARKET NEWS")
-        safe_author = html.escape(AUTHOR_NAME, quote=True)
+        safe_author = html.escape(self._author_for_lang(lc), quote=True)
         safe_canonical = html.escape(canonical_url, quote=True)
         safe_thumb = html.escape(thumb_url, quote=True)
         safe_logo = html.escape(f"{self.site_base_url}/logo.png?v=2", quote=True)
+
+        # બધી સ્ટેટિક લિંક્સ CLEAN_POST_URLS મુજબ Clean URL (/results, /orders, /tools, /about...) રાખો
+        url_results = html.escape(self._static_page_url("results"), quote=True)
+        url_orders = html.escape(self._static_page_url("orders"), quote=True)
+        url_tools = html.escape(self._static_page_url("tools"), quote=True)
+        url_about = html.escape(self._static_page_url("about"), quote=True)
+        url_contact = html.escape(self._static_page_url("contact"), quote=True)
+        url_privacy = html.escape(self._static_page_url("privacy"), quote=True)
+        url_disclaimer = html.escape(self._static_page_url("disclaimer"), quote=True)
 
         hreflang_tags = ""
         og_alt_locales = ""
@@ -622,12 +678,12 @@ class WebPublisher:
     <a class="brand" href="{self.site_base_url}/">MARKET MUNAFA</a>
     <nav>
       <a href="{self.site_base_url}/">Home</a>
-      <a href="{self.site_base_url}/results.html">Quarterly Results</a>
-      <a href="{self.site_base_url}/orders.html">Order Tracker</a>
-      <a href="{self.site_base_url}/tools.html">Free Tools</a>
-      <a href="{self.site_base_url}/about.html">About</a>
-      <a href="{self.site_base_url}/contact.html">Contact</a>
-      <a href="{self.site_base_url}/disclaimer.html">Disclaimer</a>
+      <a href="{url_results}">Quarterly Results</a>
+      <a href="{url_orders}">Order Tracker</a>
+      <a href="{url_tools}">Free Tools</a>
+      <a href="{url_about}">About</a>
+      <a href="{url_contact}">Contact</a>
+      <a href="{url_disclaimer}">Disclaimer</a>
     </nav>
   </header>
 
@@ -635,7 +691,7 @@ class WebPublisher:
     <div class="post-shell">
       <span class="badge">{primary_cat}</span>
       <h1>{safe_title}</h1>
-      <div class="meta">{lm['pub_label']}: <time datetime="{pub_date}">{pub_display}</time> | {lm['by_label']} <a href="{self.site_base_url}/about.html" style="color:#1d4ed8;text-decoration:none;font-weight:600;">{safe_author}</a></div>{thumb_block}
+      <div class="meta">{lm['pub_label']}: <time datetime="{pub_date}">{pub_display}</time> | {lm['by_label']} <a href="{url_about}" style="color:#1d4ed8;text-decoration:none;font-weight:600;">{safe_author}</a></div>{thumb_block}
       <div class="content">
         {body_html}
       </div>{wa_box}
@@ -645,10 +701,10 @@ class WebPublisher:
   <footer>
     <p>&copy; {pub_year} Market Munafa | Independent Indian Equity News &amp; Financial Data</p>
     <p style="margin-top:6px;">
-      <a href="{self.site_base_url}/about.html">About Us</a> |
-      <a href="{self.site_base_url}/contact.html">Contact</a> |
-      <a href="{self.site_base_url}/privacy.html">Privacy Policy</a> |
-      <a href="{self.site_base_url}/disclaimer.html">Disclaimer</a>
+      <a href="{url_about}">About Us</a> |
+      <a href="{url_contact}">Contact</a> |
+      <a href="{url_privacy}">Privacy Policy</a> |
+      <a href="{url_disclaimer}">Disclaimer</a>
     </p>
   </footer>
 </body>
@@ -697,13 +753,13 @@ class WebPublisher:
         if not xml_text.strip() or "</urlset>" not in xml_text:
             base_urls = [
                 f"{self.site_base_url}/",
-                f"{self.site_base_url}/results.html",
-                f"{self.site_base_url}/orders.html",
-                f"{self.site_base_url}/tools.html",
-                f"{self.site_base_url}/about.html",
-                f"{self.site_base_url}/contact.html",
-                f"{self.site_base_url}/privacy.html",
-                f"{self.site_base_url}/disclaimer.html",
+                self._static_page_url("results"),
+                self._static_page_url("orders"),
+                self._static_page_url("tools"),
+                self._static_page_url("about"),
+                self._static_page_url("contact"),
+                self._static_page_url("privacy"),
+                self._static_page_url("disclaimer"),
             ]
             blocks = []
             for bu in base_urls:
@@ -950,7 +1006,8 @@ class WebPublisher:
             body_html = body_html.replace(thumb_url, final_thumb_url)
         body_html = body_html.replace("__MM_THUMB_URL__", final_thumb_url)
         body_html = body_html.replace("__MM_POST_URL__", post_url)
-        body_html = self._inject_schema_url(body_html, post_url, in_language="en-IN")
+        body_html = self._clean_internal_static_links(body_html)
+        body_html = self._inject_schema_url(body_html, post_url, in_language="en-IN", lang_code="en")
 
         clean_desc = self.truncate_text(
             description or self._plain_text_from_html(body_html),
@@ -1062,7 +1119,8 @@ class WebPublisher:
                 ph = f"__MM_URL_{code.upper()}__"
                 l_body = l_body.replace(ph, public_urls.get(code, public_urls["en"]))
 
-            l_body = self._inject_schema_url(l_body, l_url, in_language=LANG_META[lc]["html_lang"])
+            l_body = self._clean_internal_static_links(l_body)
+            l_body = self._inject_schema_url(l_body, l_url, in_language=LANG_META[lc]["html_lang"], lang_code=lc)
 
             l_desc = self.truncate_text(
                 item.get("description") or self._plain_text_from_html(l_body),
