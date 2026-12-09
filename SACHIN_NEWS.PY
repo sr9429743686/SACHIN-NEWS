@@ -796,16 +796,27 @@ def normalize_company_day_key(company_text, event_type="ORDER"):
     return f"{today_str}|{'_'.join(words[:3])}|{event_type}"
 
 
+def _parse_exchange_dt(pub_str):
+    """ISO (YYYY-MM-DD...) તેમજ ભારતીય DD-MM-YYYY / DD/MM/YYYY બંને ફોર્મેટ ચોકસાઈથી પાર્સ કરે છે."""
+    clean_pub = re.sub(r"\bIST\b", "+0530", str(pub_str or "").strip())
+    if not clean_pub:
+        return None
+    if re.match(r"^\d{4}-\d{2}-\d{2}", clean_pub):
+        dt = date_parser.parse(clean_pub, dayfirst=False)
+    else:
+        dt = date_parser.parse(clean_pub, dayfirst=True)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=IST_TZ)
+    return dt.astimezone(IST_TZ)
+
+
 def is_today_ist(entry):
     pub_str = entry.get("published") or entry.get("updated") or ""
     if not pub_str:
         return False
     try:
-        clean_pub = re.sub(r"\bIST\b", "+0530", pub_str.strip())
-        dt = date_parser.parse(clean_pub)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=IST_TZ)
-        return dt.astimezone(IST_TZ).date() == get_ist_now().date()
+        dt = _parse_exchange_dt(pub_str)
+        return dt is not None and dt.date() == get_ist_now().date()
     except Exception:
         return False
 
@@ -813,13 +824,12 @@ def is_today_ist(entry):
 def get_entry_dt(entry):
     pub_str = entry.get("published") or entry.get("updated") or ""
     try:
-        clean_pub = re.sub(r"\bIST\b", "+0530", pub_str.strip())
-        dt = date_parser.parse(clean_pub)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=IST_TZ)
-        return dt.astimezone(IST_TZ)
+        dt = _parse_exchange_dt(pub_str)
+        if dt is not None:
+            return dt
     except Exception:
-        return get_ist_now()
+        pass
+    return get_ist_now()
 
 
 def is_order_win_filing(title, summary):
@@ -860,7 +870,18 @@ def is_company_posted_today(company_names, recent_posts):
     return False
 
 
-def is_same_order_posted_recently(company_names, order_value_short, recent_posts, hours_back=48):
+def is_filing_url_already_tracked(link, existing_orders):
+    norm_link = str(link or "").strip().rstrip("/").lower()
+    if not norm_link:
+        return False
+    for o in (existing_orders or []):
+        if isinstance(o, dict) and str(o.get("filing_url") or "").strip().rstrip("/").lower() == norm_link:
+            return True
+    return False
+
+
+def is_same_order_posted_recently(company_names, order_value_short, recent_posts, existing_orders=None, days_back=30):
+    """છેલ્લા 30 દિવસમાં એ જ કંપની + એ જ ઓર્ડર રકમ વેબસાઈટ (200 પોસ્ટ) અથવા orders/data.json (1000 ઓર્ડર) માં હોય તો બ્લોક કરે છે."""
     num_match = re.search(r"(\d[\d,\.]*)", str(order_value_short or ""))
     if not num_match:
         return False
@@ -868,26 +889,60 @@ def is_same_order_posted_recently(company_names, order_value_short, recent_posts
     if len(val_num) < 2:
         return False
     val_int = val_num.split(".")[0]
+    try:
+        val_float = float(val_num)
+    except Exception:
+        val_float = 0.0
 
-    cutoff = get_ist_now() - timedelta(hours=hours_back)
-    for cname in company_names:
-        comp_words = _extract_core_company_words(cname)
-        if not comp_words:
-            continue
-        for p in recent_posts:
-            iso_raw = str(p.get("iso_date") or "").strip()
-            if iso_raw:
-                try:
-                    pdt = datetime.fromisoformat(iso_raw)
-                    if pdt.tzinfo is None:
-                        pdt = pdt.replace(tzinfo=IST_TZ)
-                    if pdt < cutoff:
-                        continue
-                except Exception:
-                    pass
-            p_title_low = str(p.get("title", "")).lower().replace(",", "")
-            if all(w in p_title_low for w in comp_words) and (val_num in p_title_low or val_int in p_title_low):
+    cutoff = get_ist_now() - timedelta(days=days_back)
+    comp_word_sets = [_extract_core_company_words(c) for c in company_names if c]
+    comp_word_sets = [ws for ws in comp_word_sets if ws]
+    if not comp_word_sets:
+        return False
+
+    # 1. Website posts index (છેલ્લી 200 પોસ્ટ્સ) માં ચેક
+    for p in (recent_posts or []):
+        iso_raw = str(p.get("iso_date") or "").strip()
+        if iso_raw:
+            try:
+                pdt = datetime.fromisoformat(iso_raw)
+                if pdt.tzinfo is None:
+                    pdt = pdt.replace(tzinfo=IST_TZ)
+                if pdt < cutoff:
+                    continue
+            except Exception:
+                pass
+        p_title_low = str(p.get("title", "")).lower().replace(",", "")
+        if any(all(w in p_title_low for w in ws) for ws in comp_word_sets):
+            if val_num in p_title_low or val_int in p_title_low:
                 return True
+
+    # 2. orders/data.json (છેલ્લા 1000 ઓર્ડર) માં ચેક
+    for o in (existing_orders or []):
+        if not isinstance(o, dict):
+            continue
+        iso_raw = str(o.get("iso_date") or "").strip()
+        if iso_raw:
+            try:
+                odt = datetime.fromisoformat(iso_raw)
+                if odt.tzinfo is None:
+                    odt = odt.replace(tzinfo=IST_TZ)
+                if odt < cutoff:
+                    continue
+            except Exception:
+                pass
+        o_comp = str(o.get("company_name") or "").lower()
+        if any(all(w in o_comp for w in ws) for ws in comp_word_sets):
+            try:
+                o_val = float(o.get("order_value_cr") or 0)
+            except Exception:
+                o_val = 0.0
+            if val_float > 0 and o_val > 0 and abs(o_val - val_float) <= max(1.0, val_float * 0.02):
+                return True
+            o_disp = str(o.get("order_value_display") or "").replace(",", "")
+            if val_num in o_disp or val_int in o_disp:
+                return True
+
     return False
 
 
@@ -2090,10 +2145,12 @@ def run_final_pre_publish_html_gate(lang_payloads):
 
 # ================= STRICT ORDER-ONLY PRE-SCREENING GATE =================
 def pre_screen_order_filing(source, title, summary, doc_text, screener_info):
+    today_ist_str = get_ist_now().strftime("%d %b %Y")
     prompt = f"""
 You are the Strict Order-Desk Managing Editor of a Google News approved Indian financial newspaper.
 This bot publishes ONLY genuine, substantive NEW BUSINESS ORDER / WORK ORDER / PURCHASE ORDER / EPC CONTRACT / LoA / L1 BIDDER WINS received by Large Cap, Mid Cap, or Small Cap Indian listed companies (Market Cap >= ₹500 Crore ONLY).
 
+TODAY'S DATE (IST): {today_ist_str}
 SOURCE: {source}
 TITLE: {title}
 SUMMARY: {summary}
@@ -2107,6 +2164,7 @@ STRICT ELIGIBILITY RULES (REJECT EVERYTHING ELSE):
 3. SMALL CAP FLOOR (>= ₹500 CRORE ONLY): Strictly REJECT Micro Cap (< ₹500 Cr Market Cap) and SME/Emerge companies. Accept Large Cap (>= ₹20,000 Cr), Mid Cap (₹5,000-19,999 Cr), and Small Cap (₹500-4,999 Cr) ONLY.
 4. REJECT NON-BUSINESS "ORDERS": Strictly reject GST/Income Tax/Customs demand or assessment orders, Court/High Court/Supreme Court/NCLT/NCLAT/SAT/CCI/SEBI orders, penalties, fines, show cause notices, arbitration orders, or merger/demerger sanction orders.
 5. REJECT ALL OTHER CORPORATE NEWS: Strictly reject quarterly results, dividends, bonus, splits, buybacks, insider trades, promoter stake sales/pledges, board meetings, fund-raising, acquisitions, non-binding MoUs without contract award, order cancellations/terminations, or derivative contract circulars.
+6. REJECT OLD / REPEAT DISCLOSURES: Strictly set "is_order_win": false if the filing is merely a corrigendum, clarification, XBRL re-filing, or repeat update of an order/LoA that was originally awarded or disclosed more than 2 days prior to today ({today_ist_str}).
 
 Return ONLY valid JSON:
 {{
@@ -2971,7 +3029,7 @@ def build_single_lang_article_html(
         "author": {
             "@type": "Person",
             "name": AUTHOR_NAME,
-            "url": f"{BLOG_BASE_URL}/about.html",
+            "url": f"{BLOG_BASE_URL}/about",
             "jobTitle": "Founder & Financial Editor, Market Munafa",
         },
         "publisher": {
@@ -3028,9 +3086,9 @@ def build_single_lang_article_html(
       <div style="font-size:16.5px; font-weight:800; color:#0f172a; margin-bottom:10px;">{html.escape(ui['also_read'])}</div>
       <ul style="margin:0; padding-left:20px; line-height:1.7;">
         {links_li}
-        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/orders.html" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['tracker_link'])}</a></li>
-        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/tools.html#research" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['research_link'])}</a></li>
-        <li><a href="{BLOG_BASE_URL}/tools.html" style="color:#1d4ed8; font-weight:600; text-decoration:none;">{html.escape(ui['calc_link'])}</a></li>
+        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/orders" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['tracker_link'])}</a></li>
+        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/tools#research" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['research_link'])}</a></li>
+        <li><a href="{BLOG_BASE_URL}/tools" style="color:#1d4ed8; font-weight:600; text-decoration:none;">{html.escape(ui['calc_link'])}</a></li>
       </ul>
     </div>
     """
@@ -3100,7 +3158,7 @@ def main():
     history_keys = set(history["keys"])
     history_titles = list(history["titles"])
 
-    recent_posts = fetch_existing_posts(limit=50)
+    recent_posts = fetch_existing_posts(limit=200)
     existing_orders = fetch_existing_orders_data()
     published_count = 0
     processed_companies_this_run = set()
@@ -3168,6 +3226,14 @@ def main():
 
         if uid in history_keys or prelim_key in history_keys or comp_only_key in processed_companies_this_run:
             print(f"⏭️ Skipped already processed today in history/run: {raw_company}")
+            continue
+
+        if is_filing_url_already_tracked(link, existing_orders):
+            print(f"⏭️ Filing URL already published in Order Tracker (saved quota): {raw_company}")
+            history_keys.add(uid)
+            history["keys"].append(uid)
+            save_history(history)
+            remove_uid_from_draft_cache(uid)
             continue
 
         if is_company_posted_today([raw_company], recent_posts):
@@ -3244,7 +3310,7 @@ def main():
                 screen = pre_screen_order_filing(source, title, summary, doc_text, screener_info)
 
             if not screen.get("is_order_win") or not screen.get("has_concrete_details", True):
-                print(f"   ⏭️ Skipped by Order-Only / Anti-Thin Gate: {screen.get('reject_reason', 'Missing concrete order value & client details')}")
+                print(f"   ⏭️ Skipped by Order-Only / Anti-Thin / Old-Filing Gate: {screen.get('reject_reason', 'Missing concrete order value & client details')}")
                 history_keys.add(uid)
                 history["keys"].append(uid)
                 save_history(history)
@@ -3270,8 +3336,14 @@ def main():
                 save_history(history)
                 continue
 
-            if is_same_order_posted_recently([company_name, short_company_name, raw_company], order_val_short, recent_posts, hours_back=48):
-                print(f"   ⏭️ Skipped duplicate XBRL/follow-up filing for already published order ({company_name} | {order_val_short}).")
+            if is_same_order_posted_recently(
+                [company_name, short_company_name, raw_company, screener_info.get("screener_name", "")],
+                order_val_short,
+                recent_posts,
+                existing_orders=existing_orders,
+                days_back=30,
+            ):
+                print(f"   ⏭️ Skipped duplicate/repeat order already published in last 30 days ({company_name} | {order_val_short}).")
                 history_keys.add(uid)
                 history["keys"].append(uid)
                 save_history(history)
@@ -3323,6 +3395,21 @@ def main():
                 en_data.get("english_html", ""),
                 en_data["seo_title_en"],
             )
+
+            if val_cr > 0 and is_same_order_posted_recently(
+                [en_data["company_name"], short_company_name, raw_company, screener_info.get("screener_name", "")],
+                f"Rs {val_cr} Cr",
+                recent_posts,
+                existing_orders=existing_orders,
+                days_back=30,
+            ):
+                print(f"   ⏭️ Post-draft guard blocked repeat order already published in last 30 days ({en_data['company_name']} | ₹{val_cr} Cr).")
+                history_keys.update([uid, final_comp_key])
+                history["keys"].extend([uid, final_comp_key])
+                save_history(history)
+                remove_uid_from_draft_cache(uid)
+                continue
+
             analytics = compute_sebi_safe_analytics(
                 [en_data["company_name"], short_company_name, raw_company],
                 val_cr,
