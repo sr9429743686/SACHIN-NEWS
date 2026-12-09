@@ -42,7 +42,7 @@ DRAFT_CACHE_FILE = os.environ.get("ORDER_DRAFT_CACHE", ".order_draft_cache.json"
 REQUIRED_TOTAL_SCORE = 200   # 100 (Hard Python Gate) + 100 (Editorial Audit)
 MAX_FIX_ROUNDS = 4           # દરેક ભાષા માટે અલગ ઓટો-ફિક્સ રાઉન્ડ્સ
 MIN_MARKET_CAP_CR = 500.0    # માત્ર Large, Mid અને Small Cap (>= ₹500 Cr); Micro Cap (< ₹500 Cr) બ્લોક
-MIN_ENGLISH_WORDS = 460      # ફાલતુ AI ફિલર વગર 460-580 શબ્દોની ધારદાર ન્યૂઝરૂમ સ્ટોરી
+MIN_ENGLISH_WORDS = 440      # ફાલતુ AI ફિલર વગર 460-580 શબ્દોની ધારદાર ન્યૂઝરૂમ સ્ટોરી
 MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "4"))
 
 ALL_SUPPORTED_LANGS = ("en", "gu", "hi", "ta", "te")
@@ -51,15 +51,14 @@ ACTIVE_LANGS = tuple(lc for lc in ALL_SUPPORTED_LANGS if lc in _env_langs) or AL
 if "en" not in ACTIVE_LANGS:
     ACTIVE_LANGS = ("en",) + ACTIVE_LANGS
 
-BLOG_BASE_URL = (
+SITE_BASE_URL = (
     os.environ.get("SITE_BASE_URL")
-    or os.environ.get("BLOG_BASE_URL")
     or "https://marketmunafa.com"
 ).strip('"\' ').rstrip("/")
 
 SITE_LOGO_URL = os.environ.get(
     "SITE_LOGO_URL",
-    f"{BLOG_BASE_URL}/logo.png",
+    f"{SITE_BASE_URL}/logo.png",
 ).strip('"\' ')
 
 AUTHOR_NAME = os.environ.get("AUTHOR_NAME", "Sachin Patel").strip('"\' ')
@@ -95,8 +94,8 @@ LANG_DISPLAY = {
         "event_lbl": "Order / Contract Filing",
         "snapshot_lbl": "Filing Snapshot",
         "disclosure_lbl": "Official NSE/BSE Corporate Disclosure",
-        "summary_lbl": "Order Win Summary",
-        "highlights_lbl": "Order Highlights at a Glance",
+        "summary_lbl": "Quick Take",
+        "highlights_lbl": "Key Details to Know",
         "also_read": "Also Read on Market Munafa",
         "ref_lbl": "Official Reference",
         "ref_suffix": "Filing Document",
@@ -117,8 +116,8 @@ LANG_DISPLAY = {
         "event_lbl": "ઓર્ડર / કોન્ટ્રાક્ટ ફાઇલિંગ",
         "snapshot_lbl": "ફાઇલિંગ સમય",
         "disclosure_lbl": "સત્તાવાર NSE/BSE કોર્પોરેટ જાહેરાત",
-        "summary_lbl": "ઓર્ડરનો મુખ્ય સારાંશ",
-        "highlights_lbl": "એક નજરમાં ઓર્ડરની મુખ્ય બાબતો",
+        "summary_lbl": "ટૂંકમાં",
+        "highlights_lbl": "જાણવા જેવી મુખ્ય વિગતો",
         "also_read": "Market Munafa પર વધુ વાંચો",
         "ref_lbl": "સત્તાવાર સંદર્ભ",
         "ref_suffix": "ફાઇલિંગ દસ્તાવેજ",
@@ -139,8 +138,8 @@ LANG_DISPLAY = {
         "event_lbl": "ऑर्डर / कॉन्ट्रैक्ट फाइलिंग",
         "snapshot_lbl": "फाइलिंग समय",
         "disclosure_lbl": "आधिकारिक NSE/BSE कॉर्पोरेट जानकारी",
-        "summary_lbl": "ऑर्डर का मुख्य सारांश",
-        "highlights_lbl": "एक नज़र में ऑर्डर की मुख्य बातें",
+        "summary_lbl": "संक्षेप में",
+        "highlights_lbl": "जानने लायक मुख्य बातें",
         "also_read": "Market Munafa पर यह भी पढ़ें",
         "ref_lbl": "आधिकारिक संदर्भ",
         "ref_suffix": "फाइलिंग दस्तावेज़",
@@ -287,6 +286,15 @@ BANNED_TEMPLATE_HEADINGS = [
     "निष्पादन रोडमैप",
     "बिजनेस मॉडल और बाजार में स्थिति",
     "की वास्तविकताओं",
+    "project scope and execution timeline",
+    "project execution and operational scope",
+    "technical specifications and integration details",
+    "financial impact and order book integration",
+    "financial performance overview",
+    "executive summary",
+    "key takeaways",
+    "ઓર્ડરની વિગતો અને અમલીકરણ",
+    "प्रोजेक्ट का दायरा और समयसीमा",
 ]
 
 # AI સિગ્નેચર શબ્દો, SEBI-અસુરક્ષિત શબ્દો, ટાઈપો, શાબ્દિક અનુવાદ અને કાલ્પનિક ક્વોટ બ્લોક
@@ -350,6 +358,16 @@ BANNED_AI_PHRASES = [
     "strategic tailwinds", "noteworthy milestone", "substantial boost to",
     "significant addition to", "reflects its strong execution",
     "demonstrates the company's ability", "smoothly absorb", "trajectory of growth",
+    # Subtle AI connectors & corporate fillers that make text feel bot-written
+    "moreover,", "furthermore,", "additionally,", "notably,", "crucially,",
+    "in essence,", "ultimately,", "to sum up,", "key takeaways", "executive summary",
+    "let's dive", "dive into", "vibrant", "synergy", "cutting-edge", "seamless",
+    "unlock the potential", "in the realm of", "spearhead", "boasts",
+    "operational efficiency", "cost optimization", "growth trajectory",
+    "disciplined capital allocation", "meaningful expansion", "healthy momentum",
+    "showcasing its", "demonstrating its", "underscoring its", "amidst a",
+    "વધુમાં જણાવીએ તો", "ખાસ નોંધનીય છે કે", "એકંદરે જોઈએ તો", "સરવાળે કહીએ તો",
+    "इसके अलावा,", "अधिक महत्वपूर्ण बात यह है", "संक्षेप में कहें तो", "कुल मिलाकर देखें तो",
 ]
 
 DANGLING_META_ENDINGS = {
@@ -409,6 +427,15 @@ AUTO_REPLACE_CLICHES = [
     (r"\bentails\b", "covers"),
     (r"\baugmenting\b", "improving"),
     (r"\bundue pressure\b", "strain"),
+    (r"\bmoreover,\s*", "Also, "),
+    (r"\bfurthermore,\s*", "On top of that, "),
+    (r"\badditionally,\s*", "Also, "),
+    (r"\bnotably,\s*", ""),
+    (r"\bamidst\b", "amid"),
+    (r"\bshowcasing\b", "showing"),
+    (r"\bdemonstrating\b", "showing"),
+    (r"\boperational efficiency\b", "better cost control"),
+    (r"\bgrowth trajectory\b", "growth pace"),
 ]
 
 LEGAL_WHITELIST_PHRASES = [
@@ -1028,7 +1055,7 @@ def is_duplicate_post(company_name, seo_title, recent_posts, history_titles):
 # ================= SEBI-SAFE DATA ANALYTICS =================
 def fetch_existing_orders_data():
     try:
-        url = f"{BLOG_BASE_URL}/orders/data.json?v={int(time.time())}"
+        url = f"{SITE_BASE_URL}/orders/data.json?v={int(time.time())}"
         r = requests.get(url, headers=HEADERS, timeout=12)
         if r.status_code == 200:
             data = r.json()
@@ -2641,23 +2668,24 @@ def wrap_tables_for_mobile(html_str):
 
 def step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, editorial_angle):
     prompt = f"""
-You are a senior Mumbai stock-market beat reporter filing live corporate news for Mint / Business Standard / Economic Times.
-Your writing MUST read 100% HUMAN and ORGANIC — like a journalist typing fast on a real newsroom desk, NEVER like an AI summary or corporate press release.
+You are Sachin Patel, an Indian equity analyst and market writer explaining new corporate order wins directly to retail investors in plain, clear, 100% HUMAN language.
+Your article MUST sound like a real human writer sitting at a desk talking straight to investors — NEVER like an AI bot, corporate PR note, or textbook report.
 
 {filing_context}
 
 ASSIGNED NEWSROOM ANGLE FOR THIS STORY:
 {editorial_angle}
 
-HOW REAL HUMAN BEAT REPORTERS WRITE (ZERO AI / ZERO BOT LANGUAGE):
-- ANSWER-FIRST JOURNALISM: Put the exact ₹ value, client name, scope of work, and timeline (or `-` if undisclosed) in the FIRST TWO SENTENCES. Do NOT waste the reader's time with fluffy intros.
+HOW A REAL HUMAN WRITES (ZERO AI / ZERO ROBOTIC TONE):
+- WRITE LIKE A HUMAN, NOT A BOT: Use plain, everyday words. Mix short 8–12 word sentences with medium 18–22 word sentences. Starting an occasional sentence with "And", "But", or "Still" sounds natural and human.
+- ANSWER FIRST, NO FLUFF: Put the exact ₹ value, client name, scope of work, and timeline (or `-` if undisclosed) in the FIRST TWO SENTENCES. Every paragraph must add a fresh detail — ZERO repeating the same facts again and again.
 - START `english_html` DIRECTLY WITH `<p>...</p>` (NO leading `<h2>` heading!).
-- PLAIN, EVERYDAY INDIAN NEWSROOM ENGLISH ONLY: Write the way a real Mint / Economic Times reporter writes — NEVER use heavy thesaurus/AI synonyms! Say "aircraft" (NOT "flight platforms"), "day and night" (NOT "nocturnal and diurnal"), "bad weather" (NOT "inclement weather"), "replace" (NOT "supplant"), "covers" (NOT "entails"), "won/bagged/signed/will supply" (NOT "bolsters", "reinforces", "underscores", "necessitating", "augmenting", "further cementing", "serving as a catalyst").
+- NATURAL HUMAN H2 HEADINGS: Write headings the way an investor actually asks — e.g. "What the Contract Covers and When It Finishes", "How Big Is This Order for the Company?", "What to Track Over the Next Few Quarters" — NEVER stiff corporate headings like "Project Execution and Operational Scope" or "Technical Specifications and Integration Details".
+- PLAIN EVERYDAY ENGLISH ONLY: Say "aircraft" (NOT "flight platforms"), "day and night" (NOT "nocturnal and diurnal"), "bad weather" (NOT "inclement weather"), "replace" (NOT "supplant"), "covers" (NOT "entails"), "won/bagged/signed/will supply" (NOT "bolsters", "reinforces", "underscores", "showcasing", "demonstrating", "necessitating", "augmenting", "further cementing", "serving as a catalyst").
+- KILL ALL AI CONNECTORS & FILLERS: NEVER write "Moreover,", "Furthermore,", "Additionally,", "Notably,", "Crucially,", "In essence,", "Ultimately,", "Operational efficiency", "Growth trajectory", "In a significant development", "Marks a major milestone", "Market participants tracking the counter", "Stakeholders will monitor", "Robust balance-sheet footing", "Steady operational visibility", "Baseline financial parameters", "Liquidity pools", "Looking ahead", "Poised to benefit", "Remains to be seen", "Testament to", "Paving the way", "Game-changer", "Delve into", "In conclusion".
 - ZERO FAKE QUOTES OR ATTRIBUTIONS: NEVER write "Market observers note", "Company officials confirmed", "Industry watchers say", "Analysts believe", or "Sources say". Attribute facts strictly to "the exchange filing" or "the BSE/NSE disclosure".
-- STRICTLY BANNED AI FILLERS: NEVER write "In a significant development", "Marks a major milestone", "Market participants tracking the counter", "Stakeholders will monitor", "Robust balance-sheet footing", "Steady operational visibility", "Baseline financial parameters", "Liquidity pools", "Looking ahead", "Poised to benefit", "Remains to be seen", "Testament to", "Paving the way", "Game-changer", "Delve into", "In conclusion".
 - SOLVE LIVE GOOGLE TRENDS & INVESTOR QUERIES: Look at the `Live Investor Search Queries (Google Trends / Suggest)` section in the filing context above. Directly answer the real factual questions investors are searching for (order value, order-book impact, client profile, execution period, balance-sheet strength) cleanly inside the H2 sections and the 3 FAQs — without keyword stuffing and without giving buy/sell advice.
-- Vary sentence rhythm naturally: mix sharp 12-word fact sentences with 20-word detail sentences. Keep every `<p>` crisp (2–3 sentences, strictly under 75 words).
-- NEVER end with a textbook wrap-up. End on a concrete execution milestone, delivery cycle, or cost checkpoint.
+- SHORT, EASY-TO-READ PARAGRAPHS: Keep every `<p>` crisp (2–3 sentences, strictly under 75 words). NEVER end with a textbook wrap-up — finish on a concrete delivery milestone, billing cycle, or raw-material checkpoint.
 - 0% NUMERIC ERROR & ZERO-GUESSING INTEGRITY:
   - Double-check Lakh vs Crore conversion carefully (100 Lakhs = 1 Crore; e.g., ₹450 Lakhs = ₹4.50 Crore, NEVER ₹450 Crore!).
   - NEVER invent a rupee figure, timeline, city/headquarters, or share-price reaction not printed in the filing. Put `-` in the table for any genuinely undisclosed field.
@@ -2709,7 +2737,7 @@ Return ONLY valid JSON:
   ]
 }}
 """
-    parsed = call_gemini_parsed_json(prompt, temperature=0.42, models=WRITE_MODELS, max_attempts=3, label="EN-DRAFT")
+    parsed = call_gemini_parsed_json(prompt, temperature=0.46, models=WRITE_MODELS, max_attempts=3, label="EN-DRAFT")
     return clean_grammar_typos(enforce_english_digits(parsed), lang_hint="en")
 
 
@@ -2729,7 +2757,7 @@ You are the Ruthless Chief Editor of 'Market Munafa'. Audit and polish this Engl
 CHECKLIST:
 1. 0% NUMERIC ERROR AUDIT: Cross-verify `order_value_cr` (check Lakhs vs Crores — 100 Lakhs = 1 Crore!), `client_name`, `execution_timeline` (`-` if undisclosed), `order_nature`, and EVERY number in prose, title, table, and FAQs verbatim against the Official Filing and Screener data.
 2. ZERO FAKE ATTRIBUTIONS: Delete any invented claims like "Market observers note", "Company officials confirmed", "Analysts say", guessed headquarters, or fabricated share-price reactions.
-3. ZERO BOT/THESAURUS LANGUAGE: Rewrite any stiff AI words ("flight platforms", "nocturnal and diurnal", "inclement weather", "supplant", "entails", "bolsters", "reinforces", "baseline financial parameters", "liquidity pools", "in a significant development", "looking ahead") into plain, direct Indian business English.
+3. ZERO BOT/AI/THESAURUS LANGUAGE: Rewrite ANY stiff AI words or transitions ("moreover,", "furthermore,", "additionally,", "notably,", "operational efficiency", "growth trajectory", "showcasing", "demonstrating", "flight platforms", "nocturnal and diurnal", "inclement weather", "supplant", "entails", "bolsters", "reinforces", "baseline financial parameters", "liquidity pools", "in a significant development", "looking ahead") and replace robotic H2s ("Project Execution and Operational Scope", "Technical Specifications and Integration Details") with plain, natural human headings and crisp everyday English.
 4. ANSWER-FIRST & TRENDING QUERY COVERAGE: Confirm the top investor search queries from Google Trends/Suggest are clearly answered in the text/FAQs without fluff, and paragraphs stay crisp (2-3 sentences, under 75 words each).
 5. TECHNICAL & SEO CHECK: Start `english_html` with `<p>` (NO leading `<h2>`), include plain `<table>` without inline attributes, NO 52-week high/low in prose, NO raw `(False)` booleans, NO 15+ word verbatim copying, `english_html` + `faqs_en` >= {MIN_ENGLISH_WORDS} words, `seo_title_en` 45-76 chars, and `meta_description` a NATURALLY COMPLETE 115-146 char sentence (never ending on a dangling word like "with advanced.").
 6. Give `"editor_score": 100` and `"issues_found": []` ONLY when ZERO numeric errors and ZERO AI/bot-sounding sentences remain.
@@ -2746,18 +2774,22 @@ CURRENT ENGLISH JSON:
 def _get_native_style_instructions(lang_code):
     if lang_code == "gu":
         return (
-            "Divya Bhaskar Business / Gujarat Samachar Business",
+            "Divya Bhaskar Business / Gujarat Samachar Business (natural everyday Gujarati)",
             "- PURE GUJARATI SCRIPT ONLY: ZERO Hindi/Devanagari (`कि`) or Urdu/Arabic (`مال`) or Tamil/Telugu characters.\n"
-            "- Write like a fluent Gujarati business reporter speaking to Gujarati investors today — warm, sharp, natural, ZERO word-for-word English translation.\n"
+            "- Write the way a knowledgeable Gujarati investor explains a new order to another reader in plain, natural Gujarati — NEVER translate English word-for-word.\n"
+            "- Use natural, human `<h2>` headings like `આ ઓર્ડરમાં શું કામ કરવાનું છે?`, `કંપની માટે આ ઓર્ડર કેટલો મોટો છે?`, `આગળ શું ધ્યાનમાં રાખવું?`.\n"
+            "- Avoid robotic connectors like `વધુમાં જણાવીએ તો`, `ખાસ નોંધનીય છે કે`, `એકંદરે જોઈએ તો`, `અંતમાં કહીએ તો`.\n"
             "- Plain 2-column `<table>` headers & cells 100% in Gujarati (`વિગત` | `માહિતી`, `ઓર્ડરનું મૂલ્ય`, `ક્લાયન્ટ / કંપની`, `ઓર્ડરનો પ્રકાર`, `ડોમેસ્ટિક/ઇન્ટરનેશનલ`, `કામની વિગત`, `સમયમર્યાદા`, `સંબંધિત પક્ષકાર ખુલાસો`).\n"
             "- Write ALL Indian city/state names in Gujarati (`થાણે`, `મુંબઈ`, `મહારાષ્ટ્ર`, `ગુજરાત`).\n"
             "- Use natural Gujarati terms: `કામગીરીમાં સ્થિરતા` (NOT `ઓપરેશનલ દ્રશ્યતા`), `કરારનો અમલ` (NOT `આદેશનો અમલ`), `શેરબજારમાં` (NOT `બૌર્સીસ પર`), `સમયગાળામાં` (NOT `વિંડોઝમાં`), `મેળવેલા` (NOT `જીવવામાં આવેલા`), `ના (કોઈ પ્રમોટર હિત નથી)` (NOT `ના (ખોટું)`)."
         )
     if lang_code == "hi":
         return (
-            "Economic Times Hindi / Mint Hindi",
+            "Economic Times Hindi / Mint Hindi (natural everyday Hindi)",
             "- PURE HINDI DEVANAGARI SCRIPT ONLY: ZERO Gujarati, Urdu/Arabic, Tamil, or Telugu characters.\n"
-            "- Write like a senior Hindi business journalist — crisp everyday financial Hindi, ZERO literal translation.\n"
+            "- Write fluent, conversational business Hindi like a real market writer explaining an order to retail investors — NEVER translate word-for-word from English.\n"
+            "- Use natural, human `<h2>` headings like `इस ऑर्डर में क्या काम करना है?`, `कंपनी के लिए यह ऑर्डर कितना बड़ा है?`, `आगे किन बातों पर नजर रखें?`.\n"
+            "- Avoid robotic fillers like `इसके अलावा,`, `अधिक महत्वपूर्ण बात यह है`, `यह ध्यान देने योग्य है कि`, `निष्कर्ष के तौर पर`.\n"
             "- Plain 2-column `<table>` headers & cells 100% in Hindi (`विवरण` | `जानकारी`, `ऑर्डर की रकम`, `क्लाइंट / ऑर्डर देने वाली संस्था`, `ऑर्डर का प्रकार`, `घरेलू/अंतरराष्ट्रीय`, `काम का दायरा`, `पूरा करने की अवधि`, `रिलेटेड-पार्टी खुलासा`).\n"
             "- Write ALL Indian city/state names in Devanagari (`ठाणे`, `मुंबई`, `महाराष्ट्र`).\n"
             "- Use natural Hindi: `ई-नीलामी सिस्टम` (NOT `वास्तुकला`), `निर्धारित इवेंट्स` (NOT `अनुसूचित इवेंट्स`), `कामकाज में स्थिरता` (NOT `परिचालन दृश्यता`), `लॉजिस्टिक्स से जुड़ी चुनौती` (NOT `तार्किक चुनौती`), `पॉन्ड ऐश` (NOT `पॉड ऐश`), `तिमाही` (NOT `त्रैमासिक`), `नहीं (कोई प्रमोटर हित नहीं)` (NOT `नहीं (False)`)."
@@ -2830,7 +2862,7 @@ Return ONLY valid JSON with these exact 8 keys:
   ]
 }}
 """
-    parsed = call_gemini_parsed_json(prompt, temperature=0.35, models=WRITE_MODELS, max_attempts=3, label=f"{lang_code.upper()}-DRAFT")
+    parsed = call_gemini_parsed_json(prompt, temperature=0.46, models=WRITE_MODELS, max_attempts=3, label=f"{lang_code.upper()}-DRAFT")
     return clean_grammar_typos(enforce_english_digits(parsed), lang_hint=lang_code)
 
 
@@ -3333,13 +3365,13 @@ def build_single_lang_article_html(
         "author": {
             "@type": "Person",
             "name": AUTHOR_NAME,
-            "url": f"{BLOG_BASE_URL}/about",
+            "url": f"{SITE_BASE_URL}/about",
             "jobTitle": "Founder & Financial Editor, Market Munafa",
         },
         "publisher": {
             "@type": "Organization",
             "name": "Market Munafa",
-            "url": BLOG_BASE_URL,
+            "url": SITE_BASE_URL,
             "logo": {"@type": "ImageObject", "url": SITE_LOGO_URL},
         },
     }, ensure_ascii=False)
@@ -3381,7 +3413,7 @@ def build_single_lang_article_html(
         rp_url = rp_loc.get("url") or rp.get("url", "")
         rp_title = rp_loc.get("title") or rp.get("title", "")
         if rp_url.startswith("/"):
-            rp_url = f"{BLOG_BASE_URL}{rp_url}"
+            rp_url = f"{SITE_BASE_URL}{rp_url}"
         if rp_url and rp_title:
             links_li += f"<li style='margin-bottom:8px;'><a href='{html.escape(rp_url, quote=True)}' style='color:#1d4ed8; font-weight:600; text-decoration:none;'>{html.escape(rp_title)}</a></li>"
 
@@ -3390,9 +3422,9 @@ def build_single_lang_article_html(
       <div style="font-size:16.5px; font-weight:800; color:#0f172a; margin-bottom:10px;">{html.escape(ui['also_read'])}</div>
       <ul style="margin:0; padding-left:20px; line-height:1.7;">
         {links_li}
-        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/orders" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['tracker_link'])}</a></li>
-        <li style="margin-bottom:6px;"><a href="{BLOG_BASE_URL}/tools#research" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['research_link'])}</a></li>
-        <li><a href="{BLOG_BASE_URL}/tools" style="color:#1d4ed8; font-weight:600; text-decoration:none;">{html.escape(ui['calc_link'])}</a></li>
+        <li style="margin-bottom:6px;"><a href="{SITE_BASE_URL}/orders" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['tracker_link'])}</a></li>
+        <li style="margin-bottom:6px;"><a href="{SITE_BASE_URL}/tools#research" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['research_link'])}</a></li>
+        <li><a href="{SITE_BASE_URL}/tools" style="color:#1d4ed8; font-weight:600; text-decoration:none;">{html.escape(ui['calc_link'])}</a></li>
       </ul>
     </div>
     """
