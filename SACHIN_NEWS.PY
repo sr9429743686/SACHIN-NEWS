@@ -884,11 +884,30 @@ def _extract_core_company_words(cname):
         "corporation", "corp", "company", "co", "engineers", "industries",
         "enterprises", "infrastructure", "infrastructures"
     }
+    generic_only = {
+        "power", "energy", "solar", "infra", "projects", "transmission",
+        "steel", "pharma", "chemicals", "motors", "finance", "capital",
+        "solutions", "systems", "technologies", "tech", "logistics", "rail",
+        "telecom", "metals", "textiles", "foods", "agro", "auto", "bank",
+        "housing", "constructions", "construction", "engineering",
+    }
     comp_clean = re.sub(r"[^a-z0-9\s]", " ", str(cname or "").lower()).strip()
-    words = [w for w in comp_clean.split() if w not in stop and len(w) > 2]
+    words = [w for w in comp_clean.split() if w not in stop and len(w) >= 2]
     if not words:
-        words = [w for w in comp_clean.split() if len(w) > 1]
-    return words[:2]
+        words = [w for w in comp_clean.split() if len(w) >= 1]
+    selected = words[:2]
+    # માત્ર 1 સામાન્ય સેક્ટર શબ્દ ("power", "solar" વગેરે) હોય તો બીજી કંપની સાથે ખોટું મેચ ન થાય
+    if len(selected) == 1 and selected[0] in generic_only:
+        return []
+    return selected
+
+
+def _matches_company_words(text, comp_words):
+    """Whole-word મેચિંગ: 'om' ક્યારેય 'company'/'from'/'telecom' અંદર ખોટી રીતે મેચ ન થાય."""
+    if not comp_words or not text:
+        return False
+    norm_text = re.sub(r"[^a-z0-9\s]", " ", str(text).lower())
+    return all(re.search(rf"\b{re.escape(w)}\b", norm_text) for w in comp_words)
 
 
 def is_company_posted_today(company_names, recent_posts):
@@ -904,7 +923,7 @@ def is_company_posted_today(company_names, recent_posts):
             p_date = str(p.get("date") or "").lower()
             is_same_day = (p_iso == today_tag) or (today_disp in p_date)
             p_title_low = str(p.get("title", "")).lower()
-            if is_same_day and all(w in p_title_low for w in comp_words):
+            if is_same_day and _matches_company_words(p_title_low, comp_words):
                 return True
     return False
 
@@ -952,7 +971,7 @@ def is_same_order_posted_recently(company_names, order_value_short, recent_posts
             except Exception:
                 pass
         p_title_low = str(p.get("title", "")).lower().replace(",", "")
-        if any(all(w in p_title_low for w in ws) for ws in comp_word_sets):
+        if any(_matches_company_words(p_title_low, ws) for ws in comp_word_sets):
             if val_num in p_title_low or val_int in p_title_low:
                 return True
 
@@ -971,7 +990,7 @@ def is_same_order_posted_recently(company_names, order_value_short, recent_posts
             except Exception:
                 pass
         o_comp = str(o.get("company_name") or "").lower()
-        if any(all(w in o_comp for w in ws) for ws in comp_word_sets):
+        if any(_matches_company_words(o_comp, ws) for ws in comp_word_sets):
             try:
                 o_val = float(o.get("order_value_cr") or 0)
             except Exception:
@@ -995,7 +1014,7 @@ def is_duplicate_post(company_name, seo_title, recent_posts, history_titles):
         if not old_norm or not new_norm:
             continue
         ratio = difflib.SequenceMatcher(None, new_norm, old_norm).ratio()
-        same_company = bool(comp_words) and all(w in old_norm for w in comp_words)
+        same_company = _matches_company_words(old_norm, comp_words)
 
         if (same_company and ratio >= 0.75) or ratio >= 0.88:
             print(f"   ℹ️ Duplicate matched ({ratio:.2f}) with existing title: {old_t}")
@@ -1084,7 +1103,7 @@ def compute_sebi_safe_analytics(company_names, order_val_cr, screener_info, exis
         if not isinstance(o, dict):
             continue
         o_comp = str(o.get("company_name") or "").lower()
-        if not any(all(w in o_comp for w in ws) for ws in core_word_sets):
+        if not any(_matches_company_words(o_comp, ws) for ws in core_word_sets):
             continue
         iso_raw = str(o.get("iso_date") or "").strip()
         if iso_raw[:10] == today_tag:
