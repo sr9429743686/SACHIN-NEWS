@@ -41,7 +41,8 @@ DRAFT_CACHE_FILE = os.environ.get("ORDER_DRAFT_CACHE", ".order_draft_cache.json"
 
 REQUIRED_TOTAL_SCORE = 200   # 100 (Hard Python Gate) + 100 (Editorial Audit)
 MAX_FIX_ROUNDS = 4           # દરેક ભાષા માટે અલગ ઓટો-ફિક્સ રાઉન્ડ્સ
-MIN_MARKET_CAP_CR = 500.0    # માત્ર Large, Mid અને Small Cap (>= ₹500 Cr); Micro Cap (< ₹500 Cr) બ્લોક
+MIN_MARKET_CAP_CR = 480.0       # >= ₹480 Cr માન્ય (< ₹480 Cr Micro Cap બ્લોક)
+SMALL_CAP_CONFIRMED_CR = 520.0  # ₹480-₹519 Cr બોર્ડરલાઇન કંપનીઓમાં Small Cap કે Micro Cap લેબલ નહીં લખાય
 MIN_ENGLISH_WORDS = 440      # ફાલતુ AI ફિલર વગર 460-580 શબ્દોની ધારદાર ન્યૂઝરૂમ સ્ટોરી
 MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "4"))
 
@@ -221,8 +222,8 @@ ORDER_WIN_PATTERN = re.compile(
     r"secur(?:ed|es|ing)\s+(?:a\s+|an\s+|new\s+|major\s+)?(?:orders?|contracts?|projects?)|"
     r"win(?:s|ning)?\s+(?:a\s+|an\s+|new\s+|major\s+)?(?:orders?|contracts?|projects?|tenders?)|"
     r"won\s+(?:a\s+|an\s+|new\s+|major\s+)?(?:orders?|contracts?|projects?|tenders?)|"
-    r"letter\s+of\s+(?:award|intent|acceptance)|"
-    r"loa|loi|l1\s+bidder|lowest\s+bidder|emerged\s+as\s+l1|declared\s+l1|"
+    r"(?:letter|notification|notice)\s+of\s+(?:award|intent|acceptance)|"
+    r"loa|loi|noa|l1\s+bidder|lowest\s+bidder|emerged\s+as\s+l1|declared\s+l1|"
     r"orders?\s+worth|contracts?\s+worth|projects?\s+worth|"
     r"new\s+orders?|major\s+orders?|export\s+orders?|domestic\s+orders?|international\s+orders?|"
     r"sub-?contracts?\s+(?:worth|for)|order\s+wins?"
@@ -231,7 +232,7 @@ ORDER_WIN_PATTERN = re.compile(
 )
 
 TITLE_ORDER_CHECK_PATTERN = re.compile(
-    r"\b(orders?|contracts?|loa|loi|l1|projects?|tenders?|deals?|epc|supply\s+agreement)\b",
+    r"\b(orders?|contracts?|loa|loi|noa|l1|projects?|tenders?|deals?|epc|supply\s+agreement)\b",
     flags=re.IGNORECASE,
 )
 
@@ -465,6 +466,10 @@ LEGAL_WHITELIST_PHRASES = [
 
 ARABIC_URDU_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
 UNSUPPORTED_SCRIPT_RE = re.compile(r"[\u0980-\u0A7F\u0B00-\u0B7F\u0C80-\u0D7F\u0400-\u04FF\u4E00-\u9FFF]")
+BORDERLINE_CAP_BANNED_RE = re.compile(
+    r"(\bsmall[\s-]*cap\b|\bmicro[\s-]*cap\b|સ્મોલ[\s-]*કેપ|મા[ઇઈ]ક્રો[\s-]*કેપ|स्मॉल[\s-]*कैप|माइक्रो[\s-]*कैप|ஸ்மால்[\s-]*கேப்|மைக்ரோ[\s-]*கேப்|స్మాల్[\s-]*క్యాప్|మైక్రో[\s-]*క్యాప్)",
+    flags=re.I,
+)
 
 INDIC_DIGIT_TRANS = str.maketrans({
     chr(base + d): str(d)
@@ -1662,6 +1667,18 @@ def fetch_official_feed(feed_info):
 
 
 # ================= SCREENER FUNDAMENTAL & DEBT-FREE SNAPSHOT =================
+def is_borderline_mcap(mcap_cr=None, cap_category=""):
+    if str(cap_category or "").strip().lower() in ("listed", "listed equity"):
+        return True
+    if mcap_cr is not None:
+        try:
+            v = float(mcap_cr)
+            return MIN_MARKET_CAP_CR <= v < SMALL_CAP_CONFIRMED_CR
+        except Exception:
+            pass
+    return False
+
+
 def classify_market_cap(mcap_cr):
     if mcap_cr is None:
         return "UNKNOWN"
@@ -1669,8 +1686,10 @@ def classify_market_cap(mcap_cr):
         return "Large Cap"
     if mcap_cr >= 5000:
         return "Mid Cap"
-    if mcap_cr >= MIN_MARKET_CAP_CR:
+    if mcap_cr >= SMALL_CAP_CONFIRMED_CR:
         return "Small Cap"
+    if mcap_cr >= MIN_MARKET_CAP_CR:
+        return "Listed"
     return "Micro Cap"
 
 
@@ -2350,6 +2369,14 @@ def run_hard_python_gate_en(en_data, source_text, screener_info=None):
     if overlaps:
         failures.append(f"Copyright overlap (15+ words matched source): {overlaps[:3]}.")
 
+    if screener_info and is_borderline_mcap(screener_info.get("mcap_cr"), screener_info.get("category", "")):
+        cap_hits = BORDERLINE_CAP_BANNED_RE.findall(all_en_text)
+        if cap_hits:
+            failures.append(
+                f"BORDERLINE MARKET-CAP RULE (₹{screener_info.get('mcap_cr'):,.0f} Cr): Remove {cap_hits[:3]} from title, meta, body & FAQs. "
+                "Do NOT label ₹480–₹519 Cr companies as 'small-cap' or 'micro-cap' — refer simply to the company or its exact ₹ market cap."
+            )
+
     failures.extend(verify_numeric_accuracy_en(en_data, source_text, screener_info=screener_info))
 
     py_score = 100 if not failures else max(0, 100 - (len(failures) * 15))
@@ -2451,6 +2478,14 @@ def run_hard_python_gate_native(lang_data, lang_code, en_data, source_text, scre
     if found_cliches:
         failures.append(f"Banned AI/SEBI-unsafe/literal-translation phrases in {lang_name}: {found_cliches}. Rewrite naturally.")
 
+    if screener_info and is_borderline_mcap(screener_info.get("mcap_cr"), screener_info.get("category", "")):
+        cap_hits = BORDERLINE_CAP_BANNED_RE.findall(all_text)
+        if cap_hits:
+            failures.append(
+                f"BORDERLINE MARKET-CAP RULE ({lang_name}): Remove {cap_hits[:3]} completely. "
+                "Do NOT call ₹480–₹519 Cr companies 'small-cap' or 'micro-cap' in any language."
+            )
+
     py_score = 100 if not failures else max(0, 100 - (len(failures) * 15))
     return py_score, failures
 
@@ -2504,7 +2539,7 @@ def pre_screen_order_filing(source, title, summary, doc_text, screener_info):
     today_ist_str = get_ist_now().strftime("%d %b %Y")
     prompt = f"""
 You are the Strict Order-Desk Managing Editor of a Google News approved Indian financial newspaper.
-This bot publishes ONLY genuine, substantive NEW BUSINESS ORDER / WORK ORDER / PURCHASE ORDER / EPC CONTRACT / LoA / L1 BIDDER WINS received by Large Cap, Mid Cap, or Small Cap Indian listed companies (Market Cap >= ₹500 Crore ONLY).
+This bot publishes ONLY genuine, substantive NEW BUSINESS ORDER / WORK ORDER / PURCHASE ORDER / EPC CONTRACT / LoA / Notification of Award (NOA) / L1 BIDDER WINS received by Indian listed companies with Market Cap >= ₹480 Crore ONLY.
 
 TODAY'S DATE (IST): {today_ist_str}
 SOURCE: {source}
@@ -2515,9 +2550,9 @@ OFFICIAL FILING DOCUMENT EXCERPT:
 {doc_text[:4000] if doc_text else "No document text extracted"}
 
 STRICT ELIGIBILITY RULES (REJECT EVERYTHING ELSE):
-1. ACCEPT ONLY IF: The filing discloses a NEW business order, work order, purchase order, supply contract, EPC/O&M contract, Letter of Award (LoA), Letter of Intent (LoI), or L1 bidder selection WON/RECEIVED by the company (or its subsidiary/JV) from a client/customer/government body.
+1. ACCEPT ONLY IF: The filing discloses a NEW business order, work order, purchase order, supply contract, EPC/O&M contract, Letter of Award (LoA), Notification of Award (NOA), Letter of Intent (LoI), or L1 bidder selection WON/RECEIVED by the company (or its subsidiary/JV) from a client/customer/government body.
 2. CONCRETE DETAILS REQUIRED (ANTI-THIN-CONTENT RULE): REJECT if BOTH the Order Value AND the Awarding Client / Project Scope are missing or "Not Disclosed". At least a concrete Order Value (e.g., ₹25 Cr / USD 5 Mn) OR a clearly named Client + specific Project Scope MUST be present in the document!
-3. SMALL CAP FLOOR (>= ₹500 CRORE ONLY): Strictly REJECT Micro Cap (< ₹500 Cr Market Cap) and SME/Emerge companies. Accept Large Cap (>= ₹20,000 Cr), Mid Cap (₹5,000-19,999 Cr), and Small Cap (₹500-4,999 Cr) ONLY.
+3. MARKET CAP FLOOR (>= ₹480 CRORE ONLY): Strictly REJECT Micro Cap (< ₹480 Cr Market Cap) and SME/Emerge companies. Accept Large Cap (>= ₹20,000 Cr), Mid Cap (₹5,000-19,999 Cr), Small Cap (>= ₹520 Cr), and Listed borderline companies (₹480-519 Cr) ONLY.
 4. REJECT NON-BUSINESS "ORDERS": Strictly reject GST/Income Tax/Customs demand or assessment orders, Court/High Court/Supreme Court/NCLT/NCLAT/SAT/CCI/SEBI orders, penalties, fines, show cause notices, arbitration orders, or merger/demerger sanction orders.
 5. REJECT ALL OTHER CORPORATE NEWS: Strictly reject quarterly results, dividends, bonus, splits, buybacks, insider trades, promoter stake sales/pledges, board meetings, fund-raising, acquisitions, non-binding MoUs without contract award, order cancellations/terminations, or derivative contract circulars.
 6. REJECT OLD / REPEAT DISCLOSURES: Strictly set "is_order_win": false if the filing is merely a corrigendum, clarification, XBRL re-filing, or repeat update of an order/LoA that was originally awarded or disclosed more than 2 days prior to today ({today_ist_str}).
@@ -2529,7 +2564,7 @@ Return ONLY valid JSON:
   "reject_reason": "Clear short reason if false, else empty",
   "company_name": "Official English Company Name",
   "short_company_name": "Clean short display name for thumbnail, max 20 chars",
-  "cap_category": "Large Cap or Mid Cap or Small Cap or Micro Cap",
+  "cap_category": "Large Cap or Mid Cap or Small Cap or Listed or Micro Cap",
   "order_value_short": "Exact numeric value e.g. Rs 472 Cr or USD 25 Mn, or Undisclosed",
   "client_name_short": "Client name if disclosed, else Undisclosed",
   "execution_timeline_short": "Exact duration e.g. 18 Months or By FY28, else -"
@@ -2627,7 +2662,8 @@ def create_local_thumbnail(short_company_name, headline_short, cap_category, sou
     draw.rounded_rectangle([CARD_L, CARD_T, CARD_R, CARD_B], radius=28, fill=(255, 255, 255, 252), outline=accent, width=5)
 
     font_pill = load_font(24)
-    top_tag = f"{cap_category.upper()}  •  {source_name.split()[0].upper()}"
+    pill_cap = "LISTED EQUITY" if is_borderline_mcap(cap_category=cap_category) else cap_category.upper()
+    top_tag = f"{pill_cap}  •  {source_name.split()[0].upper()}"
     tb1 = draw.textbbox((0, 0), top_tag, font=font_pill)
     pill_w = min(MAX_TEXT_W, (tb1[2] - tb1[0]) + 44)
     draw.rounded_rectangle([TEXT_X, 78, TEXT_X + pill_w, 126], radius=12, fill=(15, 23, 42, 255))
@@ -2706,6 +2742,7 @@ def wrap_tables_for_mobile(html_str):
 
 
 def step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, editorial_angle):
+    tag_cap_val = "Listed Equity" if is_borderline_mcap(cap_category=cap_category) else cap_category
     prompt = f"""
 You are Sachin Patel, an Indian equity analyst and market writer explaining new corporate order wins directly to retail investors in plain, clear, 100% HUMAN language.
 Your article MUST sound like a real human writer sitting at a desk talking straight to investors — NEVER like an AI bot, corporate PR note, or textbook report.
@@ -2763,7 +2800,7 @@ Return ONLY valid JSON:
   "execution_timeline": "Exact duration e.g. 18 Months or -",
   "order_nature": "Domestic or International",
   "thumb_headline": "Short crisp 4-6 word factual English headline with order value for thumbnail",
-  "tags": ["Market News", "Order Win", "{cap_category}", "{short_company_name}", "NSE", "BSE"],
+  "tags": ["Market News", "Order Win", "{tag_cap_val}", "{short_company_name}", "NSE", "BSE"],
   "impact_en": "1 crisp, plain-English newsroom sentence summarizing value, client, and work scope.",
   "quick_story_en": ["Fact-rich crisp bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
   "outlook_triggers_en": ["SEBI-safe business/revenue visibility trigger 1", "Operational/sector trigger 2"],
@@ -2866,7 +2903,7 @@ ZERO-ERROR HUMAN-JOURNALISM RULES:
 1. 100% PURE {lang_name.upper()} SCRIPT EVERYWHERE: Headline (`seo_title`), `meta_description`, `impact`, `quick_story`, every paragraph, every `<h2>`, EVERY `<th>` and `<td>` inside the 2-column HTML `<table>`, outlook bullets, and FAQs MUST be in natural {lang_name} script.
 2. SOUND 100% HUMAN: Do NOT translate word-for-word. Start `body_html` directly with `<p>` (NO leading `<h2>`). Keep paragraphs short (2-3 sentences).
 {lang_rules}
-3. 0% NUMERIC ERROR & DIRECT ANSWER-FIRST STYLE: Keep every rupee number (in ₹ Cr), client name, timeline, and fact from English 100% identical — double-check every digit in headline, body, and table. Put `-` only where English has `-`. Never guess company headquarters, NEVER write fake attributions ("બજારના નિરીક્ષકો", "बाजार पर्यवेक्षकों", "कंपनी के अधिकारियों ने पुष्टि की"), never invent quotes, and never add buy/sell advice or price targets. Give direct, useful answers upfront so readers get complete clarity without fluff.
+3. 0% NUMERIC ERROR & DIRECT ANSWER-FIRST STYLE (IF ENGLISH DOES NOT SAY SMALL-CAP/MICRO-CAP, NEVER ADD "સ્મોલ-કેપ"/"માઇક્રો-કેપ"/"स्मॉल-कैप"/"माइक्रो-कैप" ON YOUR OWN): Keep every rupee number (in ₹ Cr), client name, timeline, and fact from English 100% identical — double-check every digit in headline, body, and table. Put `-` only where English has `-`. Never guess company headquarters, NEVER write fake attributions ("બજારના નિરીક્ષકો", "बाजार पर्यवेक्षकों", "कंपनी के अधिकारियों ने पुष्टि की"), never invent quotes, and never add buy/sell advice or price targets. Give direct, useful answers upfront so readers get complete clarity without fluff.
 4. PRESERVE ENGLISH DIGITS & OFFICIAL COMPANY/ACRONYM NAMES ONLY:
    - Keep numbers in English digits (`0-9`, e.g., `₹48.96`).
    - Keep official company names and standard acronyms in English (`{company_name}`, `{short_company_name}`, `NSE`, `BSE`, `SEBI`, `PSU`, `GST`, `EPC`, `HVAC`, `CPU`, `LoA`, `P/E`, `ROE`, `ROCE`).
@@ -2926,7 +2963,7 @@ STRICT {lang_name.upper()} QUALITY RULES:
 - Ensure `body_html` starts with `<p>` (NO leading `<h2>`), has plain `<table>` (no `border`/`cellpadding`), and EVERY `<th>`/`<td>` is fully in {lang_name}.
 - Ensure ZERO foreign script characters (no mixed Hindi/Gujarati/Tamil/Telugu/Urdu).
 - Ensure `seo_title` (35-88 chars) and `meta_description` (90-148 chars) are natural, complete, high-CTR {lang_name}.
-- Ensure EVERY number, client name, and timeline matches the English Master 100%. Zero guessed HQ, zero buy/sell tips.
+- Ensure EVERY number, client name, and timeline matches the English Master 100%. Never add "small-cap"/"micro-cap" labels if the English Master omitted them. Zero guessed HQ, zero buy/sell tips.
 - Give `"editor_score": 100` AND `"issues_found": []` ONLY when ZERO errors and ZERO unnatural lines remain.
 
 VERIFIED ENGLISH MASTER FACTS:
@@ -3028,7 +3065,14 @@ def generate_and_verify_native_200(en_data, lang_code, source_blob, company_name
 
 def build_order_filing_context(uid, source, title, summary, doc_text, company_name, short_company_name, cap_category, screener_info, prelim_analytics):
     mcap_cr = screener_info.get("mcap_cr") if screener_info else None
-    mcap_note = f"₹{mcap_cr:,.0f} Crore ({cap_category})" if mcap_cr else cap_category
+    if is_borderline_mcap(mcap_cr, cap_category):
+        mcap_note = (
+            f"₹{mcap_cr:,.0f} Crore (BORDERLINE RULE: NEVER call this company 'small-cap' or 'micro-cap' "
+            "anywhere in title, meta description, body, or FAQs — refer simply to the company or its exact ₹ market cap)"
+            if mcap_cr else "Listed Company (DO NOT label as small-cap or micro-cap)"
+        )
+    else:
+        mcap_note = f"₹{mcap_cr:,.0f} Crore ({cap_category})" if mcap_cr else cap_category
     today_str = get_ist_now().strftime("%B %d, %Y")
     snap_bits = []
     if screener_info and screener_info.get("found"):
@@ -3280,7 +3324,11 @@ def render_screener_snapshot(screener_info, lang_code="en"):
 
     rows = []
     if screener_info.get("mcap_cr") is not None:
-        rows.append((lbls[0], f"₹{screener_info['mcap_cr']:,.0f} {lbls[8]} ({screener_info.get('category', '')})"))
+        cat_disp = screener_info.get("category", "")
+        if is_borderline_mcap(screener_info.get("mcap_cr"), cat_disp) or not cat_disp or cat_disp == "UNKNOWN":
+            rows.append((lbls[0], f"₹{screener_info['mcap_cr']:,.0f} {lbls[8]}"))
+        else:
+            rows.append((lbls[0], f"₹{screener_info['mcap_cr']:,.0f} {lbls[8]} ({cat_disp})"))
     if screener_info.get("cmp") is not None:
         rows.append((lbls[1], f"₹{screener_info['cmp']:,.2f}"))
     if screener_info.get("high_52w") is not None and screener_info.get("low_52w") is not None:
@@ -3345,7 +3393,10 @@ def build_single_lang_article_html(
     mcap_cr = screener_info.get("mcap_cr") if screener_info else None
     now_iso = now_ist.isoformat(timespec="seconds")
     ist_display = now_ist.strftime("%B %d, %Y, %I:%M %p IST")
-    mcap_text = f"{cap_category} (₹{mcap_cr:,.0f} Cr)" if mcap_cr else cap_category
+    if is_borderline_mcap(mcap_cr, cap_category):
+        mcap_text = f"₹{mcap_cr:,.0f} Cr" if mcap_cr else "NSE/BSE Listed"
+    else:
+        mcap_text = f"{cap_category} (₹{mcap_cr:,.0f} Cr)" if mcap_cr else cap_category
     hero_placeholder = "__MM_THUMB_URL__"
 
     clean_desc = clean_meta_description(meta_desc or impact_text or title_text, max_len=155, lang_code=lang_code)
@@ -3916,8 +3967,8 @@ def main():
                 short_company_name = (screen.get("short_company_name") or company_name).strip()[:22]
                 cap_category = screener_info["category"] if screener_info["found"] else (screen.get("cap_category") or "UNKNOWN")
 
-                if cap_category.lower() not in ("large cap", "mid cap", "small cap"):
-                    print(f"   ⏭️ Skipped ineligible category ({cap_category} — only Large/Mid/Small Cap allowed).")
+                if cap_category.lower() not in ("large cap", "mid cap", "small cap", "listed"):
+                    print(f"   ⏭️ Skipped ineligible category ({cap_category} — Market Cap < ₹{MIN_MARKET_CAP_CR:.0f} Cr).")
                     history_keys.add(uid)
                     history["keys"].append(uid)
                     save_history(history)
@@ -3967,7 +4018,7 @@ def main():
             )
 
             site_labels = ["MARKET NEWS"]
-            if cap_category and cap_category not in site_labels:
+            if cap_category and not is_borderline_mcap(screener_info.get("mcap_cr"), cap_category) and cap_category not in site_labels:
                 site_labels.append(cap_category)
             clean_labels = []
             for lbl in site_labels:
