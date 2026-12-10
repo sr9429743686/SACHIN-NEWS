@@ -1208,21 +1208,40 @@ def double_verify_order_value_cr(raw_val_cr, doc_text, english_html, seo_title):
     except Exception:
         v = 0.0
 
+    doc_clean = str(doc_text or "").replace(",", "")
     article_blob = f"{seo_title} {strip_html(english_html)}"
+    art_clean = article_blob.replace(",", "")
+
+    def _in_doc_check(val_num):
+        cands = {
+            f"{val_num:.2f}".rstrip("0").rstrip("."),
+            f"{val_num:.1f}".rstrip("0").rstrip("."),
+            str(int(round(val_num))),
+            str(int(val_num)),
+        }
+        lv = val_num * 100.0
+        if lv >= 10:
+            cands.add(str(int(round(lv))))
+            cands.add(f"{lv:.2f}".rstrip("0").rstrip("."))
+        return any(c in doc_clean for c in cands if len(c) >= 2)
+
+    # જો raw_val_cr == 0 (Undisclosed) હોય, તો આર્ટિકલમાંથી Market Cap કે 6-મહિનાના જૂના ઓર્ડરની રકમ (દા.ત. ₹73.18 Cr)
+    # ખોટી રીતે ન પકડાઈ જાય તે માટે માત્ર આજના સત્તાવાર PDF/XBRL (doc_text) માં હાજર હોય તેવો જ આંકડો માન્ય ગણો!
     if v <= 0:
-        m_cr = re.search(r"(?:rs\.?|₹|inr)\s*([0-9,]+(?:\.[0-9]+)?)\s*(?:cr|crores?)\b", article_blob, flags=re.I)
-        if m_cr:
-            v = round(float(m_cr.group(1).replace(",", "")), 2)
-        else:
-            m_lk = re.search(r"(?:rs\.?|₹|inr)\s*([0-9,]+(?:\.[0-9]+)?)\s*(?:lakh|lakhs)\b", article_blob, flags=re.I)
-            if m_lk:
-                v = round(float(m_lk.group(1).replace(",", "")) / 100.0, 2)
+        for m_cr in re.finditer(r"(?:rs\.?|₹|inr)\s*([0-9,]+(?:\.[0-9]+)?)\s*(?:cr|crores?)\b", article_blob, flags=re.I):
+            cand_v = round(float(m_cr.group(1).replace(",", "")), 2)
+            if cand_v > 0 and _in_doc_check(cand_v):
+                v = cand_v
+                break
+        if v <= 0:
+            for m_lk in re.finditer(r"(?:rs\.?|₹|inr)\s*([0-9,]+(?:\.[0-9]+)?)\s*(?:lakh|lakhs)\b", article_blob, flags=re.I):
+                cand_v = round(float(m_lk.group(1).replace(",", "")) / 100.0, 2)
+                if cand_v > 0 and _in_doc_check(cand_v):
+                    v = cand_v
+                    break
 
     if v <= 0:
         return 0.0, False
-
-    doc_clean = str(doc_text or "").replace(",", "")
-    art_clean = article_blob.replace(",", "")
 
     candidates = {
         f"{v:.2f}".rstrip("0").rstrip("."),
@@ -1230,12 +1249,7 @@ def double_verify_order_value_cr(raw_val_cr, doc_text, english_html, seo_title):
         str(int(round(v))),
         str(int(v)),
     }
-    lakh_val = v * 100.0
-    if lakh_val >= 10:
-        candidates.add(str(int(round(lakh_val))))
-        candidates.add(f"{lakh_val:.2f}".rstrip("0").rstrip("."))
-
-    in_doc = any(c in doc_clean for c in candidates if len(c) >= 1)
+    in_doc = _in_doc_check(v)
     in_art = any(c in art_clean for c in candidates if len(c) >= 1)
     return v, bool(in_doc and in_art)
 
@@ -4063,7 +4077,7 @@ def main():
                     en_data.get("english_html", ""),
                     en_data["seo_title_en"],
                 )
-                if val_cr > 0 and is_same_order_posted_recently(
+                if val_cr > 0 and is_num_verified and is_same_order_posted_recently(
                     [en_data["company_name"], short_company_name, raw_company, screener_info.get("screener_name", "")],
                     f"Rs {val_cr} Cr",
                     recent_posts,
