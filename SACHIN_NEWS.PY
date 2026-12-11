@@ -43,7 +43,7 @@ REQUIRED_TOTAL_SCORE = 200   # 100 (Hard Python Gate) + 100 (Editorial Audit)
 MAX_FIX_ROUNDS = 4           # દરેક ભાષા માટે અલગ ઓટો-ફિક્સ રાઉન્ડ્સ
 MIN_MARKET_CAP_CR = 480.0       # >= ₹480 Cr માન્ય (< ₹480 Cr Micro Cap બ્લોક)
 SMALL_CAP_CONFIRMED_CR = 520.0  # ₹480-₹519 Cr બોર્ડરલાઇન કંપનીઓમાં Small Cap કે Micro Cap લેબલ નહીં લખાય
-MIN_ENGLISH_WORDS = 440      # ફાલતુ AI ફિલર વગર 460-580 શબ્દોની ધારદાર ન્યૂઝરૂમ સ્ટોરી
+MIN_ENGLISH_WORDS = 420      # ફાલતુ AI ફિલર વગર 440-560 શબ્દોની ધારદાર ન્યૂઝરૂમ સ્ટોરી
 MAX_POSTS_PER_RUN = int(os.environ.get("MAX_POSTS_PER_RUN", "4"))
 
 ALL_SUPPORTED_LANGS = ("en", "gu", "hi", "ta", "te")
@@ -643,8 +643,128 @@ def parse_prelim_order_value_cr(order_value_short):
     return 0.0
 
 
-def build_dynamic_editorial_angle(prelim_analytics, screener_info, uid=""):
-    """દરેક પોસ્ટ અસલ, અલગ અને માણસે લખેલી લાગે તે માટે ડેટા અને વેરાયટી મુજબ એંગલ પસંદ કરે છે."""
+HUMAN_WRITING_STYLES = [
+    {
+        "id": "WIRE_DISPATCH",
+        "name": "Direct Newsroom Dispatch (Wire-Service Reporter)",
+        "en_voice": (
+            "STYLE 1 — WIRE-SERVICE BEAT REPORTER: Write like a sharp Mumbai market desk journalist filing a breaking exchange update. "
+            "Lead immediately with the exact ₹ order value, client name, and core work in the first 18 words. Keep sentences punchy (10-18 words), "
+            "avoid any commentary fluff, and let verified numbers carry the story."
+        ),
+        "en_h2_examples": (
+            "Write 2 or 3 thoughtful, story-specific <h2> headings with natural human rhythm — e.g. "
+            "'Inside the Deal: What Needs to Be Built and When', 'Where This Contract Fits in {short_comp}\'s Order Pipeline', "
+            "'Delivery Milestones and Billing Checkpoints'. Adapt the wording to the specific project."
+        ),
+        "gu_voice": "સીધો ન્યૂઝરૂમ રિપોર્ટર અંદાજ — કોઈ લાંબી પ્રસ્તાવના વગર પહેલા જ વાક્યમાં ઓર્ડરની રકમ, ક્લાયન્ટ અને કામની સીધી વાત.",
+        "gu_h2_examples": "દા.ત. `કરારની અંદરની વાત: શું કામ કરવાનું છે અને ક્યારે પૂરું થશે?`, `કંપનીના બિઝનેસમાં આ ઓર્ડરનું વજન કેટલું?`, `આગળના ક્વાર્ટરમાં કઈ બાબતો પર નજર રહેશે?`",
+        "hi_voice": "सीधा न्यूज़रूम रिपोर्टर अंदाज — बिना लंबी भूमिका के पहले ही वाक्य में ऑर्डर की रकम, क्लाइंट और काम की सीधी बात।",
+        "hi_h2_examples": "जैसे: `डील के अंदर की बात: क्या काम करना है और कब तक पूरा होगा?`, `कंपनी के कारोबार में इस ऑर्डर की अहमियत`, `आने वाली तिमाहियों में किन बातों पर नजर रहेगी?`",
+        "ta_voice": "நேரடி செய்தி அறை பாணி — முதல் வரியிலேயே ஆர்டர் மதிப்பு, வாடிக்கையாளர் மற்றும் பணி விவரங்களைத் தெளிவாகக் கூறுங்கள்.",
+        "te_voice": "నేరుగా న్యూస్‌రూమ్ రిపోర్టర్ శైలి — మొదటి వాక్యంలోనే ఆర్డర్ విలువ, క్లయింట్ మరియు పని వివరాలను సూటిగా చెప్పండి.",
+    },
+    {
+        "id": "INVESTOR_NOTEBOOK",
+        "name": "Thoughtful Investor Notebook (Grounded Analyst)",
+        "en_voice": (
+            "STYLE 2 — THOUGHTFUL INVESTOR NOTEBOOK: Write like an experienced Indian equity analyst jotting down practical notes for fellow retail investors. "
+            "Connect the contract size to the company's existing business scale, working-capital cycle, and execution bandwidth. "
+            "Use calm, reflective human phrasing ('What stands out in today's filing is...', 'For a business of this size, the real test lies in...')."
+        ),
+        "en_h2_examples": (
+            "Write 2 or 3 reflective, human-thoughtful <h2> headings — e.g. "
+            "'Looking Past the Headline Figure: Why This Job Matters', 'Reading the Fine Print on Execution and Working Capital', "
+            "'Practical Things to Watch Over the Next Few Quarters'. Tailor every heading to the actual deal."
+        ),
+        "gu_voice": "અનુભવી રોકાણકારની નોટબુક જેવો વિચારશીલ અંદાજ — આંકડાની પાછળનું ગણિત, વર્કિંગ કેપિટલ અને કંપનીની કામ કરવાની ક્ષમતા સમજાવતો ટોન.",
+        "gu_h2_examples": "દા.ત. `આંકડાની પાછળનું ગણિત: કંપની માટે આ કામ કેમ મહત્વનું છે?`, `માર્જિન અને વર્કિંગ કેપિટલ પર શું અસર પડી શકે?`, `ઓર્ડર બુક જોતી વખતે રોકાણકારે શું વિચારવું?`",
+        "hi_voice": "अनुभवी निवेशक की नोटबुक जैसा विचारशील अंदाज — आंकड़ों के पीछे का गणित, वर्किंग कैपिटल और कंपनी की क्षमता समझाने वाला टोन।",
+        "hi_h2_examples": "जैसे: `सिर्फ रकम नहीं, इस कॉन्ट्रैक्ट के असली मायने समझिए`, `मार्जिन और वर्किंग कैपिटल पर क्या असर पड़ सकता है?`, `ऑर्डर बुक का आकलन करते समय क्या देखें?`",
+        "ta_voice": "அனுபவமுள்ள முதலீட்டாளரின் சிந்தனைப் பார்வை — ஒப்பந்தத்தின் அளவு, நிறுவனத்தின் செயல்பாட்டுத் திறன் ஆகியவற்றை நிதானமாக விளக்குங்கள்.",
+        "te_voice": "అనుభవజ్ఞుడైన ఇన్వెస్టర్ నోట్‌బుక్ శైలి — ఆర్డర్ విలువ వెనుక ఉన్న వ్యాపార అర్థం, వర్కింగ్ క్యాపిటల్ అంశాలను వివరంగా చెప్పండి.",
+    },
+    {
+        "id": "QA_EXPLAINER",
+        "name": "Conversational Retail Q&A Explainer",
+        "en_voice": (
+            "STYLE 3 — CONVERSATIONAL Q&A EXPLAINER: Write as if you are answering the exact questions a retail shareholder asks over morning tea "
+            "after seeing an NSE/BSE alert. Frame the H2 headings as natural investor questions and answer each one directly in the very first sentence underneath."
+        ),
+        "en_h2_examples": (
+            "Write 2 or 3 natural question-style <h2> headings — e.g. "
+            "'Who Awarded This Contract and What Exactly Will {short_comp} Deliver?', 'Is This a Routine Order or a Meaningful Revenue Driver?', "
+            "'What Ground-Level Risks Could Affect Timely Completion?'. Make the questions specific to the filing."
+        ),
+        "gu_voice": "સામાન્ય રોકાણકારના મનમાં ઊઠતા સવાલોના સીધા જવાબ આપતો સંવાદ શૈલીનો લેખ — H2 હેડિંગ્સ જાણે રોકાણકાર પોતે પૂછતો હોય તેવા રાખો.",
+        "gu_h2_examples": "દા.ત. `ઓર્ડર કોણે આપ્યો છે અને ગ્રાઉન્ડ પર શું કામ થશે?`, `આ નિયમિત કામ છે કે આવકમાં મોટો ટેકો આપનાર ઓર્ડર?`, `સમયસર કામ પૂરું કરવામાં કયા પડકારો આવી શકે?`",
+        "hi_voice": "आम निवेशक के मन में उठने वाले सवालों के सीधे जवाब देने वाली संवादात्मक शैली — H2 हेडिंग ऐसे हों जैसे कोई निवेशक खुद पूछ रहा हो।",
+        "hi_h2_examples": "जैसे: `ऑर्डर किसने दिया है और जमीन पर क्या काम होना है?`, `यह रूटीन काम है या रेवेन्यू को बड़ा सहारा देने वाला ऑर्डर?`, `समय पर प्रोजेक्ट पूरा करने में क्या चुनौतियां आ सकती हैं?`",
+        "ta_voice": "சாமானிய முதலீட்டாளரின் கேள்விகளுக்கு நேரடியாகப் பதிலளிக்கும் உரையாடல் நடை — தலைப்புகளை இயல்பான கேள்விகளாக அமையுங்கள்.",
+        "te_voice": "సాధారణ ఇన్వెస్టర్ మనసులో వచ్చే ప్రశ్నలకు సూటిగా సమాధానమిచ్చే సంభాషణ శైలి — హెడ్డింగ్‌లను సహజమైన ప్రశ్నలుగా రాయండి.",
+    },
+    {
+        "id": "SECTOR_CONTEXT",
+        "name": "Industry & Order-Book Context Story",
+        "en_voice": (
+            "STYLE 4 — INDUSTRY & ORDER-BOOK CONTEXT: Open by situating the order inside the company's core operating vertical "
+            "(such as power transmission, railway engineering, solar EPC, defence electronics, or civil infrastructure), then unpack the exact deal terms, "
+            "client profile, and how this addition supports near-term execution visibility."
+        ),
+        "en_h2_examples": (
+            "Write 2 or 3 context-rich <h2> headings — e.g. "
+            "'How {short_comp} Secured This Mandate and What Comes Next', 'Sizing the Deal Against Current Business Scale', "
+            "'Client Profile, Execution Timeline, and Balance-Sheet Comfort'. Keep wording crisp and human."
+        ),
+        "gu_voice": "કંપનીના મુખ્ય સેક્ટર અને બિઝનેસ ટ્રેન્ડના સંદર્ભ સાથે ઓર્ડરનું મહત્વ સમજાવતો લેખ — સેક્ટરની માંગ અને કંપનીના ટ્રેક રેકોર્ડને જોડો.",
+        "gu_h2_examples": "દા.ત. `સેક્ટરની માંગ વચ્ચે {short_comp} ને મળેલા આ કામની વિગત`, `કંપનીના કદ સામે આ કોન્ટ્રેક્ટ કેટલો વજનદાર છે?`, `ડિલિવરી ટાઈમલાઈન અને બેલેન્સ શીટની સ્થિતિ`",
+        "hi_voice": "कंपनी के मुख्य सेक्टर और बिजनेस ट्रेंड के संदर्भ में ऑर्डर की अहमियत समझाने वाला लेख — सेक्टर की मांग और कंपनी के ट्रैक रिकॉर्ड को जोड़ें।",
+        "hi_h2_examples": "जैसे: `सेक्टर की रफ्तार के बीच {short_comp} को मिले इस काम का पूरा ब्योरा`, `कंपनी के आकार के मुकाबले यह कॉन्ट्रैक्ट कितना बड़ा है?`, `डिलीवरी शेड्यूल और बैलेंस शीट की स्थिति`",
+        "ta_voice": "நிறுவனத்தின் துறை சார்ந்த பின்னணியுடன் இந்த புதிய ஆர்டரின் முக்கியத்துவத்தை விளக்கும் கட்டுரை நடை.",
+        "te_voice": "కంపెనీ ప్రధాన రంగం మరియు వ్యాపార నేపథ్యంతో ఈ కొత్త ఆర్డర్ ప్రాముఖ్యతను వివరించే కథన శైలి.",
+    },
+    {
+        "id": "COMPACT_BULLETIN",
+        "name": "Crisp Structured Market Bulletin",
+        "en_voice": (
+            "STYLE 5 — CRISP STRUCTURED MARKET BULLETIN: Write for a busy reader who wants zero-fluff clarity in 2 minutes. "
+            "Use tight 2-sentence paragraphs, include one short <ul> bullet list inside `english_html` breaking down the exact scope/deliverables, "
+            "and end on a concrete operational checkpoint."
+        ),
+        "en_h2_examples": (
+            "Write 2 or 3 crisp, direct <h2> headings — e.g. "
+            "'What Today\'s Exchange Disclosure Covers', 'Scope of Work and Execution Schedule Explained', "
+            "'What Matters Most for Execution Over Coming Quarters'. Avoid stiff corporate jargon."
+        ),
+        "gu_voice": "વ્યસ્ત વાચક માટે એકદમ મુદ્દાસર, બિનજરૂરી શબ્દો વગરનું સ્પષ્ટ માર્કેટ બુલેટિન — ટૂંકા ફકરા અને કામના મુદ્દાઓનું સરળ વિભાજન.",
+        "gu_h2_examples": "દા.ત. `આજની એક્સચેન્જ ફાઈલિંગના સૌથી મહત્વના આંકડા`, `કામનો વ્યાપ અને સમયમર્યાદાની સરળ સમજ`, `રોકાણકારો માટે જાણવા જેવા મુખ્ય મુદ્દા`",
+        "hi_voice": "व्यस्त पाठक के लिए एकदम मुद्दे की बात करने वाला स्पष्ट मार्केट बुलेटिन — छोटे पैराग्राफ और काम के बिंदुओं का सीधा विवरण।",
+        "hi_h2_examples": "जैसे: `आज की एक्सचेंज फाइलिंग के सबसे जरूरी आंकड़े`, `काम के दायरे और समयसीमा की सीधी समझ`, `निवेशकों के लिए काम की मुख्य बातें`",
+        "ta_voice": "சுருக்கமான, நேரடியான சந்தை செய்தி அறிக்கை — சிறிய பத்திகள் மற்றும் முக்கிய அம்சங்களின் தெளிவான தொகுப்பு.",
+        "te_voice": "సూటిగా, ముఖ్యాంశాలతో కూడిన మార్కెట్ బులెటిన్ — చిన్న పేరాలు మరియు పని వివరాల స్పష్టమైన విశ్లేషణ.",
+    },
+]
+
+
+def select_human_writing_style(uid="", recent_posts=None):
+    """ક્રમિક પોસ્ટ્સમાં 5 અલગ-અલગ માનવીય લેખન અને લેઆઉટ સ્ટાઇલ રોટેટ કરે છે જેથી કોઈ બે પોસ્ટ એકસરખી ન લાગે."""
+    idx_base = len(recent_posts or [])
+    if uid:
+        try:
+            idx_base += int(uid[:4], 16)
+        except Exception:
+            pass
+    chosen = HUMAN_WRITING_STYLES[idx_base % len(HUMAN_WRITING_STYLES)]
+    # જો છેલ્લી પબ્લિશ થયેલી પોસ્ટમાં એ જ સ્ટાઇલ વપરાઈ હોય તો આગળની સ્ટાઇલ લો
+    if recent_posts and isinstance(recent_posts[0], dict):
+        last_style = str(recent_posts[0].get("writing_style") or "").strip()
+        if last_style == chosen["id"]:
+            chosen = HUMAN_WRITING_STYLES[(idx_base + 1) % len(HUMAN_WRITING_STYLES)]
+    return chosen
+
+
+def build_dynamic_editorial_angle(prelim_analytics, screener_info, uid="", style_cfg=None, short_comp=""):
+    """દરેક પોસ્ટ અસલ, અલગ અને માણસે લખેલી લાગે તે માટે ડેટા + 5-સ્ટાઇલ પર્સોના મુજબ એંગલ તૈયાર કરે છે."""
     ratio = prelim_analytics.get("ratio_pct")
     prev_6m = int(prelim_analytics.get("prev_count_6m") or 0)
     total_6m = int(prelim_analytics.get("total_orders_6m") or 1)
@@ -652,43 +772,39 @@ def build_dynamic_editorial_angle(prelim_analytics, screener_info, uid=""):
     roce = (screener_info or {}).get("roce")
     d_to_e = (screener_info or {}).get("debt_to_equity")
 
-    open_styles = [
-        "Open directly with the exact rupee figure and client name in the first 15 words (wire-service style).",
-        "Open by framing the contract against the company's core business segment, then state the value and delivery window.",
-        "Open with the exact scope of work and awarding entity, keeping sentence 1 under 22 words.",
-    ]
-    opener_hint = open_styles[int(uid[:2], 16) % len(open_styles)] if uid else open_styles[0]
+    style_obj = style_cfg or select_human_writing_style(uid=uid)
+    sc = short_comp or "the company"
+    h2_guide = style_obj["en_h2_examples"].replace("{short_comp}", sc)
 
     if ratio is not None and ratio >= 5.0:
-        core = (
-            f"HIGH-IMPACT DEAL ANGLE: This single contract equals roughly {ratio:.2f}% of the company's market cap — "
-            "large enough to matter meaningfully to its top line over the execution window. Highlight the scale of the win "
-            "relative to company size, then break down deliverables, timeline, and margin/working-capital checkpoints."
+        data_hook = (
+            f"DATA HOOK (HIGH-IMPACT DEAL): This single contract equals roughly {ratio:.2f}% of the company's market cap — "
+            "large enough to matter meaningfully to its top line over the execution window."
         )
     elif prev_6m >= 1:
-        core = (
-            f"ORDER-MOMENTUM STREAK ANGLE: This is order #{total_6m} tracked for the company in the last 6 months "
-            f"(taking cumulative tracked wins to ~₹{total_val_6m:,.2f} crore). Frame the story around steady order flow "
-            "and what repeat client wins mean for execution bandwidth."
+        data_hook = (
+            f"DATA HOOK (ORDER STREAK): This is order #{total_6m} tracked for the company in the last 6 months "
+            f"(taking cumulative tracked wins to ~₹{total_val_6m:,.2f} crore)."
         )
     elif roce is not None and roce < 0:
-        core = (
-            f"TURNAROUND & EXECUTION DISCIPLINE ANGLE: Fresh contract inflow arrives while public data shows profitability "
-            f"pressure (ROCE at {roce:.1f}%). Report neutrally like a sharp business journalist — cover the win cleanly while "
-            "noting why billing discipline and cost control matter more than headline order size."
+        data_hook = (
+            f"DATA HOOK (PROFITABILITY WATCH): Fresh contract inflow arrives while public data shows profitability "
+            f"pressure (ROCE at {roce:.1f}%). Note neutrally why billing discipline and cost control matter."
         )
     elif d_to_e is not None and d_to_e <= 0.20:
-        core = (
-            "LOW-DEBT BUSINESS ANGLE: The company runs a lean balance sheet with low leverage. Keep the report tight, "
-            "grounded in the client profile, exact deliverables, and how this job fits its existing vertical."
+        data_hook = (
+            "DATA HOOK (LEAN BALANCE SHEET): The company runs a low-debt balance sheet, giving it working-capital comfort to execute this job."
         )
     else:
-        core = (
-            "CRISP NEWSROOM DISPATCH ANGLE: Straight, factual beat reporting — who awarded the contract, exact rupee value, "
-            "deliverables, timeline, and real operational checkpoints without a single line of corporate PR fluff."
+        data_hook = (
+            "DATA HOOK (BEAT REPORTING): Focus on exact contract deliverables, client profile, timeline, and real operational checkpoints."
         )
 
-    return f"{core}\nOPENING VARIATION: {opener_hint}"
+    return (
+        f"ASSIGNED HUMAN PERSONA [{style_obj['id']}]: {style_obj['en_voice']}\n"
+        f"{data_hook}\n"
+        f"HEADING CRAFT INSTRUCTION: {h2_guide}"
+    )
 
 
 def enforce_english_digits(obj):
@@ -1223,6 +1339,9 @@ def double_verify_order_value_cr(raw_val_cr, doc_text, english_html, seo_title):
         if lv >= 10:
             cands.add(str(int(round(lv))))
             cands.add(f"{lv:.2f}".rstrip("0").rstrip("."))
+        inr_v = val_num * 10000000.0
+        if inr_v >= 100000:
+            cands.add(str(int(round(inr_v))))
         return any(c in doc_clean for c in cands if len(c) >= 2)
 
     # જો raw_val_cr == 0 (Undisclosed) હોય, તો આર્ટિકલમાંથી Market Cap કે 6-મહિનાના જૂના ઓર્ડરની રકમ (દા.ત. ₹73.18 Cr)
@@ -1347,6 +1466,10 @@ def _num_token_variants(val_cr: float) -> set[str]:
     if mn_v >= 1:
         tokens.add(f"{mn_v:.2f}".rstrip("0").rstrip("."))
         tokens.add(str(int(round(mn_v))))
+    inr_v = val_cr * 10000000.0
+    if inr_v >= 100000:
+        tokens.add(str(int(round(inr_v))))
+        tokens.add(f"{inr_v:.2f}".rstrip("0").rstrip("."))
     return tokens
 
 
@@ -2089,7 +2212,15 @@ def _read_xbrl_xml_bytes(xml_bytes):
             if not val_clean:
                 continue
             label = re.sub(r"(?<!^)(?=[A-Z])", " ", tag_local)
-            line = f"{label}: {val_clean}"
+            disp_val = val_clean
+            if re.fullmatch(r"\d+(?:\.\d+)?", val_clean) and not re.search(r"(code|scrip|cin|isin|pin|phone|mobile|fax|year|date|number|no)", tag_local, flags=re.I):
+                try:
+                    num_f = float(val_clean)
+                    if num_f >= 10000000:
+                        disp_val = f"{val_clean} (= ₹{num_f / 10000000.0:,.2f} Cr)"
+                except Exception:
+                    pass
+            line = f"{label}: {disp_val}"
             if line not in lines:
                 lines.append(line)
         full_txt = "\n".join(lines).strip()
@@ -2283,7 +2414,7 @@ def check_unverified_headquarters_single(html_str, lang_code, source_text):
     return []
 
 
-def find_copyright_overlaps(source_text, article_html, ngram_size=15):
+def find_copyright_overlaps(source_text, article_html, ngram_size=18):
     if not source_text or len(source_text) < 250:
         return []
     src_words = re.findall(r"[a-z0-9]+", source_text.lower())
@@ -2337,7 +2468,7 @@ def run_hard_python_gate_en(en_data, source_text, screener_info=None):
 
     en_words = count_english_words(en_html, faqs_en)
     if en_words < MIN_ENGLISH_WORDS:
-        failures.append(f"English article + FAQs is {en_words} words; add concrete, non-filler context to reach 480-590 words (minimum {MIN_ENGLISH_WORDS}).")
+        failures.append(f"English article + FAQs is {en_words} words; add concrete, non-filler context to reach 445-560 words (minimum {MIN_ENGLISH_WORDS}).")
 
     if len(en_data.get("quick_story_en") or []) < 4:
         failures.append("quick_story_en must have 4 crisp factual bullet points.")
@@ -2379,9 +2510,9 @@ def run_hard_python_gate_en(en_data, source_text, screener_info=None):
     if found_cliches:
         failures.append(f"Banned AI/SEBI-unsafe phrases in English: {found_cliches}. Rewrite like a human Mumbai business reporter.")
 
-    overlaps = find_copyright_overlaps(source_text, en_html, ngram_size=15)
+    overlaps = find_copyright_overlaps(source_text, en_html, ngram_size=18)
     if overlaps:
-        failures.append(f"Copyright overlap (15+ words matched source): {overlaps[:3]}.")
+        failures.append(f"Copyright overlap (18+ words matched source): {overlaps[:3]}. Paraphrase technical tender descriptions in plain English.")
 
     if screener_info and is_borderline_mcap(screener_info.get("mcap_cr"), screener_info.get("category", "")):
         cap_hits = BORDERLINE_CAP_BANNED_RE.findall(all_en_text)
@@ -2652,70 +2783,88 @@ def fit_single_or_two_line_title(draw, text, max_width, start_size=50, min_size=
     return fnt, wrap_lines_to_pixel_width(draw, text, fnt, max_width)[:max_lines]
 
 
-def create_local_thumbnail(short_company_name, headline_short, cap_category, source_name, file_hash, ratio_pct=None):
+def create_local_thumbnail(short_company_name, headline_short, cap_category, source_name, file_hash, ratio_pct=None, order_val_cr=0.0):
+    """
+    Google Discover & Google News ઑપ્ટિમાઇઝ્ડ થમ્બનેલ:
+    - 1280 x 720 px (16:9 રેશિયો, Google Discover ના 1200px+ નિયમ મુજબ)
+    - મોબાઇલ ફીડમાં સ્ક્રોલ કરતાં જ વંચાય તેવું કંપની નામ + ₹ ઓર્ડર મૂલ્ય હાઈલાઈટ બેજ
+    """
     W, H = 1280, 720
-    base = Image.new("RGBA", (W, H), (245, 247, 250, 255))
+    base = Image.new("RGBA", (W, H), (241, 245, 249, 255))
     draw = ImageDraw.Draw(base)
 
-    if ratio_pct is not None and ratio_pct >= 5.0:
-        badge_text = "BIG ORDER WIN"
-        accent, glow = (5, 150, 105, 255), (16, 185, 129, 60)
-    elif ratio_pct is not None and ratio_pct >= 1.0:
-        badge_text = "ORDER WIN"
-        accent, glow = (29, 78, 216, 255), (59, 130, 246, 55)
+    val_num = float(order_val_cr or 0.0)
+    if val_num > 0:
+        val_disp = f"RS {val_num:,.0f} CR" if val_num >= 100 or val_num == int(val_num) else f"RS {val_num:,.2f} CR"
     else:
-        badge_text = "ORDER WIN"
-        accent, glow = (15, 118, 110, 255), (20, 184, 166, 55)
+        val_disp = ""
 
-    draw.ellipse([700, 60, 1250, 610], fill=glow)
+    if ratio_pct is not None and ratio_pct >= 5.0:
+        badge_text = f"BIG ORDER  •  {val_disp}" if val_disp else "BIG ORDER WIN"
+        accent, glow = (5, 150, 105, 255), (16, 185, 129, 65)
+    elif ratio_pct is not None and ratio_pct >= 1.0:
+        badge_text = f"ORDER WIN  •  {val_disp}" if val_disp else "ORDER WIN"
+        accent, glow = (29, 78, 216, 255), (59, 130, 246, 60)
+    else:
+        badge_text = f"NEW ORDER  •  {val_disp}" if val_disp else "NEW ORDER WIN"
+        accent, glow = (15, 118, 110, 255), (20, 184, 166, 60)
 
-    CARD_L, CARD_T, CARD_R, CARD_B = 42, 42, 682, 678
-    TEXT_X = 78
-    MAX_TEXT_W = (CARD_R - 36) - TEXT_X
+    glow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    g_draw = ImageDraw.Draw(glow_layer)
+    g_draw.ellipse([705, 50, 1255, 600], fill=glow)
+    base = Image.alpha_composite(base, glow_layer)
+    draw = ImageDraw.Draw(base)
 
-    draw.rounded_rectangle([CARD_L, CARD_T, CARD_R, CARD_B], radius=28, fill=(255, 255, 255, 252), outline=accent, width=5)
+    CARD_L, CARD_T, CARD_R, CARD_B = 38, 38, 704, 682
+    TEXT_X = 74
+    MAX_TEXT_W = (CARD_R - 34) - TEXT_X
 
-    font_pill = load_font(24)
+    draw.rounded_rectangle([CARD_L, CARD_T, CARD_R, CARD_B], radius=26, fill=(255, 255, 255, 255), outline=accent, width=5)
+
+    font_pill = load_font(23)
     pill_cap = "LISTED EQUITY" if is_borderline_mcap(cap_category=cap_category) else cap_category.upper()
     top_tag = f"{pill_cap}  •  {source_name.split()[0].upper()}"
     tb1 = draw.textbbox((0, 0), top_tag, font=font_pill)
-    pill_w = min(MAX_TEXT_W, (tb1[2] - tb1[0]) + 44)
-    draw.rounded_rectangle([TEXT_X, 78, TEXT_X + pill_w, 126], radius=12, fill=(15, 23, 42, 255))
-    draw.text((TEXT_X + 22, 89), top_tag, fill=(255, 255, 255, 255), font=font_pill)
+    pill_w = min(MAX_TEXT_W, (tb1[2] - tb1[0]) + 42)
+    draw.rounded_rectangle([TEXT_X, 72, TEXT_X + pill_w, 120], radius=12, fill=(15, 23, 42, 255))
+    draw.text((TEXT_X + 21, 83), top_tag, fill=(255, 255, 255, 255), font=font_pill)
 
-    font_badge = load_font(26)
+    font_badge = load_font(27)
     tb2 = draw.textbbox((0, 0), badge_text, font=font_badge)
-    badge_w = min(MAX_TEXT_W, (tb2[2] - tb2[0]) + 48)
-    draw.rounded_rectangle([TEXT_X, 146, TEXT_X + badge_w, 200], radius=12, fill=accent)
-    draw.text((TEXT_X + 24, 159), badge_text, fill=(255, 255, 255, 255), font=font_badge)
+    if (tb2[2] - tb2[0]) + 44 > MAX_TEXT_W:
+        font_badge = load_font(23)
+        tb2 = draw.textbbox((0, 0), badge_text, font=font_badge)
+    badge_w = min(MAX_TEXT_W, (tb2[2] - tb2[0]) + 44)
+    draw.rounded_rectangle([TEXT_X, 140, TEXT_X + badge_w, 198], radius=12, fill=accent)
+    draw.text((TEXT_X + 22, 154), badge_text, fill=(255, 255, 255, 255), font=font_badge)
 
     clean_comp = " ".join(re.sub(r"[^\x20-\x7E&]", "", short_company_name).split()).upper()
-    font_comp, comp_lines = fit_single_or_two_line_title(draw, clean_comp, MAX_TEXT_W, start_size=52, min_size=32, max_lines=2)
-    y_cur = 232
+    font_comp, comp_lines = fit_single_or_two_line_title(draw, clean_comp, MAX_TEXT_W, start_size=54, min_size=34, max_lines=2)
+    y_cur = 228
     for cl in comp_lines:
         draw.text((TEXT_X, y_cur), cl, fill=(15, 23, 42, 255), font=font_comp)
         cb = draw.textbbox((0, 0), cl, font=font_comp)
-        y_cur += (cb[3] - cb[1]) + 14
+        y_cur += (cb[3] - cb[1]) + 18
 
-    y_cur += 10
-    draw.rectangle([TEXT_X, y_cur, TEXT_X + 120, y_cur + 6], fill=accent)
+    y_cur += 12
+    draw.rectangle([TEXT_X, y_cur, TEXT_X + 130, y_cur + 6], fill=accent)
     y_cur += 26
 
     clean_hl = " ".join(re.sub(r"[^\x20-\x7E₹%+.-]", "", headline_short).split())
-    font_hl, hl_lines = fit_single_or_two_line_title(draw, clean_hl, MAX_TEXT_W, start_size=38, min_size=26, max_lines=3)
+    font_hl, hl_lines = fit_single_or_two_line_title(draw, clean_hl, MAX_TEXT_W, start_size=36, min_size=26, max_lines=2)
     for hl in hl_lines:
         draw.text((TEXT_X, y_cur), hl, fill=(51, 65, 85, 255), font=font_hl)
         hb = draw.textbbox((0, 0), hl, font=font_hl)
-        y_cur += (hb[3] - hb[1]) + 16
+        y_cur += (hb[3] - hb[1]) + 14
 
     font_meta = load_font(22)
     date_str = get_ist_now().strftime("%d %b %Y").upper()
-    draw.text((TEXT_X, CARD_B - 62), f"ORDER TRACKER DESK   •   {date_str}", fill=(100, 116, 139, 255), font=font_meta)
+    draw.text((TEXT_X, CARD_B - 58), f"MARKET MUNAFA  •  {date_str}", fill=(100, 116, 139, 255), font=font_meta)
 
-    draw.rounded_rectangle([715, 610, 1238, 678], radius=20, fill=(15, 23, 42, 255))
+    draw.rounded_rectangle([726, 610, 1242, 682], radius=20, fill=(15, 23, 42, 255))
     font_brand = load_font(30)
     bb = draw.textbbox((0, 0), "MARKET MUNAFA", font=font_brand)
-    draw.text((715 + (523 - (bb[2] - bb[0])) // 2, 628), "MARKET MUNAFA", fill=(255, 255, 255, 255), font=font_brand)
+    draw.text((726 + (516 - (bb[2] - bb[0])) // 2, 630), "MARKET MUNAFA", fill=(255, 255, 255, 255), font=font_brand)
 
     author = load_author_image()
     if author is not None:
@@ -2723,18 +2872,18 @@ def create_local_thumbnail(short_company_name, headline_short, cap_category, sou
         bbox = author.getbbox()
         if bbox:
             author = author.crop(bbox)
-        author.thumbnail((510, 520), Image.Resampling.LANCZOS)
+        author.thumbnail((510, 530), Image.Resampling.LANCZOS)
         author = add_sticker_outline(author, border_size=6)
         shadow = Image.new("RGBA", author.size, (0, 0, 0, 80))
         shadow.putalpha(author.split()[3])
         shadow = shadow.filter(ImageFilter.GaussianBlur(10))
-        pos_x = 715 + (523 - author.width) // 2
+        pos_x = 726 + (516 - author.width) // 2
         pos_y = 612 - author.height
         base.paste(shadow, (pos_x + 8, pos_y + 8), shadow)
         base.paste(author, (pos_x, pos_y), author)
 
     out_path = os.path.join(THUMBNAIL_DIR, f"thumb_{file_hash}.jpg")
-    base.convert("RGB").save(out_path, "JPEG", quality=90, optimize=True)
+    base.convert("RGB").save(out_path, "JPEG", quality=92, optimize=True, subsampling=0)
     return out_path
 
 
@@ -2795,8 +2944,8 @@ CRITICAL TABLE RULE:
 GOOGLE NEWS #1 SEO & SEBI RULES:
 1. NO REPETITION WITH PAGE WIDGETS: A Financial Snapshot table and a 52-Week Price Zone box are shown below the article. NEVER write the 52-week high/low range or recite all ratios in prose — weave at most 1 brief balance-sheet or order-to-MCap observation naturally.
 2. STRICT SEBI COMPLIANCE: ZERO price targets, ZERO stock-price predictions, ZERO Buy/Sell/Hold advice.
-3. CRISP DEPTH (470 to 580 WORDS in `english_html`, EXCLUDING FAQs): Every sentence must add real facts or practical execution context — zero padding. Use 2 or 3 fresh, story-specific `<h2>` headings.
-4. HIGH-CTR GOOGLE DISCOVER TITLE: 48-74 chars, company name first, exact ₹ value, client/project hook, strictly factual.
+3. CRISP DEPTH (445 to 560 WORDS in `english_html`, EXCLUDING FAQs): Every sentence must add real facts or practical execution context — zero padding. Always include 2 or 3 fresh, story-specific `<h2>` headings, and paraphrase long technical tender titles in plain everyday English (never copy 16+ consecutive words verbatim from the filing).
+4. HIGH-CTR GOOGLE DISCOVER TITLE: 48-74 chars, company name first, exact ₹ value (or project capacity if value is undisclosed), client/PSU name, and order-to-MCap % hook if >= 5% — strictly factual, zero clickbait.
 5. COMPLETE META DESCRIPTION: 120-148 char complete English sentence ending with a period.
 6. Put 3 crisp, high-search-intent FAQs strictly in `faqs_en` (NOT inside `english_html`).
 7. Always write "a Rs 472 crore order" or "a ₹472 crore order" — NEVER "an Rs".
@@ -2819,7 +2968,7 @@ Return ONLY valid JSON:
   "quick_story_en": ["Fact-rich crisp bullet 1", "Bullet 2", "Bullet 3", "Bullet 4"],
   "outlook_triggers_en": ["SEBI-safe business/revenue visibility trigger 1", "Operational/sector trigger 2"],
   "outlook_risks_en": ["Key execution/margin/working-capital risk 1", "Client/timeline checkpoint 2"],
-  "english_html": "<p>Crisp 2-3 sentence opening lead...</p><p>...</p><h2>Story-Specific Human Heading</h2>...(470-580 words, NO leading H2, NO FAQs).",
+  "english_html": "<p>Crisp 2-3 sentence opening lead...</p><p>...</p><h2>Story-Specific Human Heading</h2>...(445-560 words, NO leading H2, NO FAQs).",
   "faqs_en": [
     {{"q": "What is the exact value of the new order won by {short_company_name}?", "a": "Direct 2-sentence factual answer."}},
     {{"q": "Who awarded the contract to {short_company_name} and what is the scope of work?", "a": "Direct 2-sentence factual answer."}},
@@ -2831,7 +2980,7 @@ Return ONLY valid JSON:
     return clean_grammar_typos(enforce_english_digits(parsed), lang_hint="en")
 
 
-def audit_and_fix_english(en_data, filing_context, python_failures):
+def audit_and_fix_english(en_data, filing_context, python_failures, editorial_angle=''):
     failure_block = (
         "CRITICAL ERRORS FOUND BY PYTHON GATE (MUST FIX 100%):\n- " + "\n- ".join(python_failures)
         if python_failures else
@@ -2842,6 +2991,9 @@ You are the Ruthless Chief Editor of 'Market Munafa'. Audit and polish this Engl
 
 {filing_context}
 
+ASSIGNED HUMAN WRITING STYLE (KEEP THIS VOICE & HEADING TONE INTACT):
+{editorial_angle}
+
 {failure_block}
 
 CHECKLIST:
@@ -2849,7 +3001,7 @@ CHECKLIST:
 2. ZERO FAKE ATTRIBUTIONS: Delete any invented claims like "Market observers note", "Company officials confirmed", "Analysts say", guessed headquarters, or fabricated share-price reactions.
 3. ZERO BOT/AI/THESAURUS LANGUAGE: Rewrite ANY stiff AI words or transitions ("moreover,", "furthermore,", "additionally,", "notably,", "operational efficiency", "growth trajectory", "showcasing", "demonstrating", "flight platforms", "nocturnal and diurnal", "inclement weather", "supplant", "entails", "bolsters", "reinforces", "baseline financial parameters", "liquidity pools", "in a significant development", "looking ahead") and replace robotic H2s ("Project Execution and Operational Scope", "Technical Specifications and Integration Details") with plain, natural human headings and crisp everyday English.
 4. ANSWER-FIRST & TRENDING QUERY COVERAGE: Confirm the top investor search queries from Google Trends/Suggest are clearly answered in the text/FAQs without fluff, and paragraphs stay crisp (2-3 sentences, under 75 words each).
-5. TECHNICAL & SEO CHECK: Start `english_html` with `<p>` (NO leading `<h2>`), include plain `<table>` without inline attributes, NO 52-week high/low in prose, NO raw `(False)` booleans, NO 15+ word verbatim copying, `english_html` + `faqs_en` >= {MIN_ENGLISH_WORDS} words, `seo_title_en` 45-76 chars, and `meta_description` a NATURALLY COMPLETE 115-146 char sentence (never ending on a dangling word like "with advanced.").
+5. TECHNICAL & SEO CHECK: Start `english_html` with `<p>` (NO leading `<h2>`), KEEP at least 2 story-specific `<h2>` headings inside `english_html`, include plain `<table>` without inline attributes, NO 52-week high/low in prose, NO raw `(False)` booleans, NO 18+ word verbatim copying from filing, `english_html` + `faqs_en` >= {MIN_ENGLISH_WORDS} words, `seo_title_en` 45-76 chars (high-CTR Google Discover style: Company + ₹ Value + Client), and `meta_description` a NATURALLY COMPLETE 115-146 char sentence (never ending on a dangling word like "with advanced.").
 6. Give `"editor_score": 100` and `"issues_found": []` ONLY when ZERO numeric errors and ZERO AI/bot-sounding sentences remain.
 
 Return ONLY valid JSON with all keys of the input object PLUS `"editor_score"` (int 0-100) and `"issues_found"` (list).
@@ -2861,24 +3013,31 @@ CURRENT ENGLISH JSON:
     return clean_grammar_typos(enforce_english_digits(parsed), lang_hint="en")
 
 
-def _get_native_style_instructions(lang_code):
+def _get_native_style_instructions(lang_code, style_id="WIRE_DISPATCH", short_comp=""):
+    st_obj = next((s for s in HUMAN_WRITING_STYLES if s["id"] == style_id), HUMAN_WRITING_STYLES[0])
+    sc = short_comp or "કંપની"
+
     if lang_code == "gu":
+        gu_h2 = st_obj["gu_h2_examples"].replace("{short_comp}", sc)
         return (
             "Divya Bhaskar Business / Gujarat Samachar Business (natural everyday Gujarati)",
+            f"- ASSIGNED HUMAN WRITING TONE [{st_obj['id']}]: {st_obj['gu_voice']}\n"
             "- PURE GUJARATI SCRIPT ONLY: ZERO Hindi/Devanagari (`कि`) or Urdu/Arabic (`مال`) or Tamil/Telugu characters.\n"
             "- Write the way a knowledgeable Gujarati investor explains a new order to another reader in plain, natural Gujarati — NEVER translate English word-for-word.\n"
-            "- Use natural, human `<h2>` headings like `આ ઓર્ડરમાં શું કામ કરવાનું છે?`, `કંપની માટે આ ઓર્ડર કેટલો મોટો છે?`, `આગળ શું ધ્યાનમાં રાખવું?`.\n"
+            f"- Craft 2 or 3 fresh, story-specific human `<h2>` headings matching this tone ({gu_h2}) — vary the wording for every story so no two posts repeat identical headings.\n"
             "- Avoid robotic connectors like `વધુમાં જણાવીએ તો`, `ખાસ નોંધનીય છે કે`, `એકંદરે જોઈએ તો`, `અંતમાં કહીએ તો`.\n"
             "- Plain 2-column `<table>` headers & cells 100% in Gujarati (`વિગત` | `માહિતી`, `ઓર્ડરનું મૂલ્ય`, `ક્લાયન્ટ / કંપની`, `ઓર્ડરનો પ્રકાર`, `ડોમેસ્ટિક/ઇન્ટરનેશનલ`, `કામની વિગત`, `સમયમર્યાદા`, `સંબંધિત પક્ષકાર ખુલાસો`).\n"
             "- Write ALL Indian city/state names in Gujarati (`થાણે`, `મુંબઈ`, `મહારાષ્ટ્ર`, `ગુજરાત`).\n"
             "- Use natural Gujarati terms: `કામગીરીમાં સ્થિરતા` (NOT `ઓપરેશનલ દ્રશ્યતા`), `કરારનો અમલ` (NOT `આદેશનો અમલ`), `શેરબજારમાં` (NOT `બૌર્સીસ પર`), `સમયગાળામાં` (NOT `વિંડોઝમાં`), `મેળવેલા` (NOT `જીવવામાં આવેલા`), `ના (કોઈ પ્રમોટર હિત નથી)` (NOT `ના (ખોટું)`)."
         )
     if lang_code == "hi":
+        hi_h2 = st_obj["hi_h2_examples"].replace("{short_comp}", sc)
         return (
             "Economic Times Hindi / Mint Hindi (natural everyday Hindi)",
+            f"- ASSIGNED HUMAN WRITING TONE [{st_obj['id']}]: {st_obj['hi_voice']}\n"
             "- PURE HINDI DEVANAGARI SCRIPT ONLY: ZERO Gujarati, Urdu/Arabic, Tamil, or Telugu characters.\n"
             "- Write fluent, conversational business Hindi like a real market writer explaining an order to retail investors — NEVER translate word-for-word from English.\n"
-            "- Use natural, human `<h2>` headings like `इस ऑर्डर में क्या काम करना है?`, `कंपनी के लिए यह ऑर्डर कितना बड़ा है?`, `आगे किन बातों पर नजर रखें?`.\n"
+            f"- Craft 2 or 3 fresh, story-specific human `<h2>` headings matching this tone ({hi_h2}) — vary the wording for every story so no two posts repeat identical headings.\n"
             "- Avoid robotic fillers like `इसके अलावा,`, `अधिक महत्वपूर्ण बात यह है`, `यह ध्यान देने योग्य है कि`, `निष्कर्ष के तौर पर`.\n"
             "- Plain 2-column `<table>` headers & cells 100% in Hindi (`विवरण` | `जानकारी`, `ऑर्डर की रकम`, `क्लाइंट / ऑर्डर देने वाली संस्था`, `ऑर्डर का प्रकार`, `घरेलू/अंतरराष्ट्रीय`, `काम का दायरा`, `पूरा करने की अवधि`, `रिलेटेड-पार्टी खुलासा`).\n"
             "- Write ALL Indian city/state names in Devanagari (`ठाणे`, `मुंबई`, `महाराष्ट्र`).\n"
@@ -2887,8 +3046,10 @@ def _get_native_style_instructions(lang_code):
     if lang_code == "ta":
         return (
             "Dinamalar Business / Dinamani / Vikatan Business (contemporary spoken-journalism Tamil)",
+            f"- ASSIGNED HUMAN WRITING TONE [{st_obj['id']}]: {st_obj['ta_voice']}\n"
             "- PURE TAMIL SCRIPT ONLY: ZERO Hindi, Gujarati, Telugu, or Arabic/Urdu characters.\n"
             "- Write like a fluent Chennai stock-market journalist for everyday Tamil investors — natural, crisp contemporary Tamil, NEVER robotic word-for-word translation or archaic literary Tamil.\n"
+            "- Craft 2 or 3 fresh, story-specific human `<h2>` headings tailored to this contract.\n"
             "- Use natural contemporary Tamil market terms (`ஆர்டர்`, `ஒப்பந்தம்`, `கோடி`, `லட்சம்`, `பங்குச்சந்தை`, `உள்நாட்டு`, `சர்வதேச`).\n"
             "- Plain 2-column `<table>` headers & cells 100% in Tamil (`விவரம்` | `தகவல்`, `ஆர்டர் மதிப்பு`, `வாடிக்கையாளர் / நிறுவனம்`, `ஆர்டர் வகை`, `உள்நாட்டு/சர்வதேச`, `பணி விவரம்`, `நிறைவேற்றும் காலம்`, `தொடர்புடைய தரப்பு அறிவிப்பு`).\n"
             "- Write `இல்லை (புரொமோட்டர் தொடர்பு இல்லை)` — NEVER `(False)` or `(தவறு)`.\n"
@@ -2896,8 +3057,10 @@ def _get_native_style_instructions(lang_code):
         )
     return (
         "Eenadu Business / Sakshi Business (contemporary Telugu financial journalism)",
+        f"- ASSIGNED HUMAN WRITING TONE [{st_obj['id']}]: {st_obj['te_voice']}\n"
         "- PURE TELUGU SCRIPT ONLY: ZERO Hindi, Gujarati, Tamil, or Arabic/Urdu characters.\n"
         "- Write like a fluent Hyderabad stock-market journalist for everyday Telugu investors — crisp, natural modern Telugu, NEVER robotic literal translation or archaic bookish Telugu.\n"
+        "- Craft 2 or 3 fresh, story-specific human `<h2>` headings tailored to this contract.\n"
         "- Use natural contemporary Telugu market terms (`ఆర్డర్`, `కాంట్రాక్ట్`, `కోట్లు`, `లక్షలు`, `స్టాక్ మార్కెట్`, `దేశీయ`, `అంతర్జాతీయ`).\n"
         "- Plain 2-column `<table>` headers & cells 100% in Telugu (`వివరం` | `సమాచారం`, `ఆర్డర్ విలువ`, `క్లయింట్ / సంస్థ`, `ఆర్డర్ రకం`, `దేశీయ/అంతర్జాతీయ`, `పని వివరాలు`, `పూర్తి చేసే గడువు`, `సంబంధిత పార్టీ ప్రకటన`).\n"
         "- Write `కాదు (ప్రమోటర్ ఆసక్తి లేదు)` — NEVER `(False)` or `(తప్పు)`.\n"
@@ -2905,9 +3068,9 @@ def _get_native_style_instructions(lang_code):
     )
 
 
-def write_native_language_article(en_data, lang_code, company_name, short_company_name):
+def write_native_language_article(en_data, lang_code, company_name, short_company_name, style_id="WIRE_DISPATCH"):
     lang_name = LANG_DISPLAY[lang_code]["name"]
-    style_ref, lang_rules = _get_native_style_instructions(lang_code)
+    style_ref, lang_rules = _get_native_style_instructions(lang_code, style_id=style_id, short_comp=short_company_name)
 
     prompt = f"""
 You are a veteran native {lang_name} stock-market journalist writing in the authentic, human newspaper style of {style_ref}.
@@ -2956,9 +3119,9 @@ Return ONLY valid JSON with these exact 8 keys:
     return clean_grammar_typos(enforce_english_digits(parsed), lang_hint=lang_code)
 
 
-def audit_and_fix_native(lang_data, lang_code, en_data, python_failures):
+def audit_and_fix_native(lang_data, lang_code, en_data, python_failures, style_id="WIRE_DISPATCH", short_company_name=""):
     lang_name = LANG_DISPLAY[lang_code]["name"]
-    style_ref, lang_rules = _get_native_style_instructions(lang_code)
+    style_ref, lang_rules = _get_native_style_instructions(lang_code, style_id=style_id, short_comp=short_company_name)
     failure_block = (
         "CRITICAL ERRORS FOUND BY PYTHON GATE (MUST FIX 100%):\n- " + "\n- ".join(python_failures)
         if python_failures else
@@ -3018,9 +3181,10 @@ def generate_and_verify_english_200(filing_context, source_blob, company_name, s
     last_fails, last_notes = [], []
     for rnd in range(1, MAX_FIX_ROUNDS + 1):
         _, pre_fails = run_hard_python_gate_en(en_data, source_blob, screener_info=screener_info)
-        audited = audit_and_fix_english(en_data, filing_context, pre_fails)
+        audited = audit_and_fix_english(en_data, filing_context, pre_fails, editorial_angle=editorial_angle)
         for tk, tv in tracker_backup.items():
-            if not audited.get(tk):
+            cur_v = audited.get(tk)
+            if cur_v is None or (isinstance(cur_v, (str, list)) and len(cur_v) == 0):
                 audited[tk] = tv
 
         ed_score = int(audited.get("editor_score", 0))
@@ -3045,16 +3209,16 @@ def generate_and_verify_english_200(filing_context, source_blob, company_name, s
     raise ValueError(f"[EN] REJECTED after {MAX_FIX_ROUNDS} rounds. Py: {last_fails} | Ed: {last_notes}")
 
 
-def generate_and_verify_native_200(en_data, lang_code, source_blob, company_name, short_company_name, screener_info=None):
+def generate_and_verify_native_200(en_data, lang_code, source_blob, company_name, short_company_name, screener_info=None, style_id="WIRE_DISPATCH"):
     lang_name = LANG_DISPLAY[lang_code]["name"]
-    print(f"   ✍️ [{lang_code.upper()}] Writing native {lang_name} report (100% human newsroom tone)...")
-    l_data = write_native_language_article(en_data, lang_code, company_name, short_company_name)
+    print(f"   ✍️ [{lang_code.upper()}] Writing native {lang_name} report [{style_id}] (100% human newsroom tone)...")
+    l_data = write_native_language_article(en_data, lang_code, company_name, short_company_name, style_id=style_id)
     time.sleep(1.2)
 
     last_fails, last_notes = [], []
     for rnd in range(1, MAX_FIX_ROUNDS + 1):
         _, pre_fails = run_hard_python_gate_native(l_data, lang_code, en_data, source_blob, screener_info=screener_info)
-        audited = audit_and_fix_native(l_data, lang_code, en_data, pre_fails)
+        audited = audit_and_fix_native(l_data, lang_code, en_data, pre_fails, style_id=style_id, short_company_name=short_company_name)
 
         ed_score = int(audited.get("editor_score", 0))
         ed_issues = [str(x).strip() for x in (audited.get("issues_found") or []) if str(x).strip()]
@@ -3077,7 +3241,7 @@ def generate_and_verify_native_200(en_data, lang_code, source_blob, company_name
     raise ValueError(f"[{lang_code.upper()}] REJECTED after {MAX_FIX_ROUNDS} rounds. Py: {last_fails} | Ed: {last_notes}")
 
 
-def build_order_filing_context(uid, source, title, summary, doc_text, company_name, short_company_name, cap_category, screener_info, prelim_analytics):
+def build_order_filing_context(uid, source, title, summary, doc_text, company_name, short_company_name, cap_category, screener_info, prelim_analytics, style_cfg=None):
     mcap_cr = screener_info.get("mcap_cr") if screener_info else None
     if is_borderline_mcap(mcap_cr, cap_category):
         mcap_note = (
@@ -3109,7 +3273,7 @@ def build_order_filing_context(uid, source, title, summary, doc_text, company_na
             f"6-Month Order Streak: Order #{prelim_analytics['total_orders_6m']} (Cumulative ~₹{prelim_analytics['total_val_6m']:,.2f} Cr)"
         )
 
-    editorial_angle = build_dynamic_editorial_angle(prelim_analytics, screener_info, uid=uid)
+    editorial_angle = build_dynamic_editorial_angle(prelim_analytics, screener_info, uid=uid, style_cfg=style_cfg, short_comp=short_company_name)
     trending_queries = fetch_live_order_trending_queries(company_name, short_company_name)
     if trending_queries:
         print(f"   📈 Google Trends / Search Queries recovered ({len(trending_queries)}): {', '.join(trending_queries[:4])}")
@@ -3281,16 +3445,41 @@ def render_sebi_safe_outlook_box(analytics, triggers, risks, lang_code, short_co
     """
 
 
-def render_faq_section_html(faqs_list, short_comp, lang_code, accent_color):
+def render_faq_section_html(faqs_list, short_comp, lang_code, accent_color, style_id="WIRE_DISPATCH"):
     if not faqs_list:
         return ""
-    headings = {
-        "en": f"Frequently Asked Questions ({short_comp} Order)",
-        "gu": f"{short_comp} ઓર્ડર વિશે વારંવાર પૂછાતા પ્રશ્નો (FAQs)",
-        "hi": f"{short_comp} ऑर्डर से जुड़े मुख्य सवाल (FAQs)",
-        "ta": f"{short_comp} ஆர்டர் குறித்த கேள்விகள் (FAQs)",
-        "te": f"{short_comp} ఆర్డర్‌పై తరచుగా అడిగే ప్రశ్నలు (FAQs)",
-    }
+    if style_id == "QA_EXPLAINER":
+        headings = {
+            "en": f"Quick Investor Q&A on {short_comp}'s Order",
+            "gu": f"{short_comp} ઓર્ડર અંગે રોકાણકારોના ટૂંકા સવાલ-જવાબ",
+            "hi": f"{short_comp} ऑर्डर पर निवेशकों के छोटे सवाल-जवाब",
+            "ta": f"{short_comp} ஆர்டர் குறித்த சுருக்கமான கேள்வி-பதில்",
+            "te": f"{short_comp} ఆర్డర్‌పై ఇన్వెస్టర్ల ప్రశ్నలు-సమాధానాలు",
+        }
+    elif style_id == "INVESTOR_NOTEBOOK":
+        headings = {
+            "en": f"Common Questions Around {short_comp}'s New Contract",
+            "gu": f"{short_comp} ના નવા કોન્ટ્રેક્ટ વિશે સામાન્ય પ્રશ્નો",
+            "hi": f"{short_comp} के नए कॉन्ट्रैक्ट से जुड़े आम सवाल",
+            "ta": f"{short_comp} புதிய ஒப்பந்தம் குறித்த பொதுவான கேள்விகள்",
+            "te": f"{short_comp} కొత్త కాంట్రాక్ట్‌పై సాధారణ ప్రశ్నలు",
+        }
+    elif style_id == "COMPACT_BULLETIN":
+        headings = {
+            "en": f"{short_comp} Deal: Quick Answers",
+            "gu": f"{short_comp} ડીલ: ઝડપી જવાબો",
+            "hi": f"{short_comp} डील: फटाफट जवाब",
+            "ta": f"{short_comp} ஒப்பந்தம்: விரைவான பதில்கள்",
+            "te": f"{short_comp} డీల్: త్వరిత సమాధానాలు",
+        }
+    else:
+        headings = {
+            "en": f"Frequently Asked Questions ({short_comp} Order)",
+            "gu": f"{short_comp} ઓર્ડર વિશે વારંવાર પૂછાતા પ્રશ્નો (FAQs)",
+            "hi": f"{short_comp} ऑर्डर से जुड़े मुख्य सवाल (FAQs)",
+            "ta": f"{short_comp} ஆர்டர் குறித்த கேள்விகள் (FAQs)",
+            "te": f"{short_comp} ఆర్డర్‌పై తరచుగా అడిగే ప్రశ్నలు (FAQs)",
+        }
     prefixes = {"en": "Q:", "gu": "પ્ર:", "hi": "प्र:", "ta": "கே:", "te": "ప్ర:"}
     q_prefix = prefixes.get(lang_code, "Q:")
     heading = headings.get(lang_code, headings["en"])
@@ -3401,6 +3590,7 @@ def build_single_lang_article_html(
     uid_short,
     now_ist,
     available_langs=None,
+    style_id="WIRE_DISPATCH",
 ):
     accent_color = "#0f766e"
     ui = LANG_DISPLAY[lang_code]
@@ -3424,7 +3614,20 @@ def build_single_lang_article_html(
         "articleSection": "Indian Stock Market",
         "inLanguage": ui["in_lang"],
         "isAccessibleForFree": True,
-        "image": [hero_placeholder],
+        "mainEntityOfPage": {
+            "@type": "WebPage",
+            "@id": f"__MM_URL_{lang_code.upper()}__",
+        },
+        "image": [
+            {
+                "@type": "ImageObject",
+                "url": hero_placeholder,
+                "width": 1280,
+                "height": 720,
+                "representativeOfPage": True,
+            },
+            hero_placeholder,
+        ],
         "datePublished": now_iso,
         "dateModified": now_iso,
         "author": {
@@ -3523,13 +3726,98 @@ def build_single_lang_article_html(
     esc_title = html.escape(title_text, quote=True)
     snapshot_html = render_screener_snapshot(screener_info, lang_code)
     outlook_html = render_sebi_safe_outlook_box(analytics, triggers, risks, lang_code, short_comp)
-    faq_html = render_faq_section_html(faqs_list, short_comp, lang_code, accent_color)
+    faq_html = render_faq_section_html(faqs_list, short_comp, lang_code, accent_color, style_id=style_id)
+
+    # 5 અલગ-અલગ માનવીય લેઆઉટ અને વિભાગ ક્રમ — જેથી કોઈ બે પોસ્ટ એકસરખા ટેમ્પલેટ જેવી ન લાગે
+    style_labels = {
+        "WIRE_DISPATCH": {
+            "en": ("In Brief", "Filing Highlights"),
+            "gu": ("ટૂંકો સાર", "ફાઈલિંગના મુખ્ય મુદ્દા"),
+            "hi": ("संक्षिप्त सार", "फाइलिंग की मुख्य बातें"),
+            "ta": ("சுருக்கமாக", "அறிவிப்பின் முக்கிய அம்சங்கள்"),
+            "te": ("క్లుప్తంగా", "ఫైలింగ్ ముఖ్యాంశాలు"),
+        },
+        "INVESTOR_NOTEBOOK": {
+            "en": ("Analyst Desk Note", "Deal Checkpoints"),
+            "gu": ("એનાલિસ્ટ નોટ", "કરારના મુખ્ય મુદ્દા"),
+            "hi": ("एनालिस्ट नोट", "कॉन्ट्रैक्ट के मुख्य बिंदु"),
+            "ta": ("ஆய்வாளர் குறிப்பு", "ஒப்பந்த முக்கிய அம்சங்கள்"),
+            "te": ("విశ్లేషకుల నోట్", "కాంట్రాక్ట్ ముఖ్యాంశాలు"),
+        },
+        "QA_EXPLAINER": {
+            "en": ("At a Glance", "What Investors Should Know"),
+            "gu": ("એક નજરમાં", "રોકાણકારો માટે કામની વાત"),
+            "hi": ("एक नजर में", "निवेशकों के लिए काम की बात"),
+            "ta": ("ஒரு பார்வையில்", "முதலீட்டாளர்கள் அறிய வேண்டியவை"),
+            "te": ("ఒక చూపులో", "ఇన్వెస్టర్లు తెలుసుకోవాల్సినవి"),
+        },
+        "SECTOR_CONTEXT": {
+            "en": ("Deal Snapshot", "Contract Highlights"),
+            "gu": ("ડીલ સ્નેપશોટ", "કોન્ટ્રેક્ટની મુખ્ય બાબતો"),
+            "hi": ("डील स्नैपशॉट", "कॉन्ट्रैक्ट की मुख्य बातें"),
+            "ta": ("ஒப்பந்த சுருக்கம்", "முக்கிய விவரங்கள்"),
+            "te": ("డీల్ స్నాప్‌షాట్", "కాంట్రాక్ట్ వివరాలు"),
+        },
+        "COMPACT_BULLETIN": {
+            "en": ("Market Bulletin", "Key Points"),
+            "gu": ("માર્કેટ બુલેટિન", "મહત્વના મુદ્દા"),
+            "hi": ("मार्केट बुलेटिन", "अहम बिंदु"),
+            "ta": ("சந்தை செய்தி", "முக்கிய குறிப்புகள்"),
+            "te": ("మార్కెట్ బులెటిన్", "ముఖ్య అంశాలు"),
+        },
+    }
+    st_key = style_id if style_id in style_labels else "WIRE_DISPATCH"
+    sum_lbl_dyn, hi_lbl_dyn = style_labels[st_key].get(lang_code, style_labels[st_key]["en"])
+    impact_box_html = render_impact_box(sum_lbl_dyn, impact_text, accent_color)
+    highlights_box_html = render_quick_story_box(quick_story, hi_lbl_dyn, accent_color)
+
+    if st_key == "WIRE_DISPATCH":
+        # સીધો ન્યૂઝ લીડ પહેલા, પછી Highlights, પછી Snapshot & Outlook
+        main_sections_html = f"""
+  {body_html}
+  {highlights_box_html}
+  {snapshot_html}
+  {outlook_html}
+  {faq_html}"""
+    elif st_key == "INVESTOR_NOTEBOOK":
+        # સંપાદકીય નોટ પહેલા, પછી સીધો લેખ, પછી Outlook -> Snapshot -> FAQs
+        main_sections_html = f"""
+  {impact_box_html}
+  {body_html}
+  {outlook_html}
+  {snapshot_html}
+  {faq_html}"""
+    elif st_key == "QA_EXPLAINER":
+        # Highlights પહેલા, પછી સવાલ-જવાબ શૈલીનો લેખ, પછી Quick Investor Q&A, Snapshot & Outlook (FAQPage JSON-LD સાથે 100% સુસંગત)
+        main_sections_html = f"""
+  {highlights_box_html}
+  {body_html}
+  {faq_html}
+  {snapshot_html}
+  {outlook_html}"""
+    elif st_key == "SECTOR_CONTEXT":
+        # Quick Take -> Article -> Snapshot -> Highlights -> Outlook -> FAQs
+        main_sections_html = f"""
+  {impact_box_html}
+  {body_html}
+  {snapshot_html}
+  {highlights_box_html}
+  {outlook_html}
+  {faq_html}"""
+    else:
+        # COMPACT_BULLETIN: Quick Take + Highlights -> Crisp Article -> Snapshot -> FAQs
+        main_sections_html = f"""
+  {impact_box_html}
+  {highlights_box_html}
+  {body_html}
+  {snapshot_html}
+  {faq_html}"""
 
     return f"""
 <script type="application/ld+json">{news_schema}</script>
 {faq_schema_tag}
 
-<article id="mm-post-{uid_short}-{lang_code}" style="font-family: {ui['font_css']}; line-height: 1.85; color: #1e293b;">
+<article id="mm-post-{uid_short}-{lang_code}" data-writing-style="{html.escape(st_key)}" style="font-family: {ui['font_css']}; line-height: 1.85; color: #1e293b;">
   <style>
     #mm-post-{uid_short}-{lang_code} .mm-table-wrap {{ width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; margin:16px 0 22px 0; border-radius:8px; border:1px solid #cbd5e1; }}
     #mm-post-{uid_short}-{lang_code} table {{ width:100%; border-collapse:collapse; margin:0; font-size:14.5px; table-layout:auto; }}
@@ -3560,13 +3848,7 @@ def build_single_lang_article_html(
   <nav class="mm-langbar" aria-label="Language Switcher" style="display:flex; gap:10px; justify-content:center; background:#f8fafc; padding:12px 14px; border-radius:10px; border:1px solid #e2e8f0; margin-bottom:22px; flex-wrap:wrap;">
     {lang_bar_html}
   </nav>{pending_notice_html}
-
-  {render_impact_box(ui['summary_lbl'], impact_text, accent_color)}
-  {render_quick_story_box(quick_story, ui['highlights_lbl'], accent_color)}
-  {body_html}
-  {snapshot_html}
-  {outlook_html}
-  {faq_html}
+  {main_sections_html}
 
   {related_html}
 
@@ -3672,6 +3954,7 @@ def _publish_order_languages_progressively(
             source,
             uid[:10],
             ratio_pct=analytics.get("ratio_pct"),
+            order_val_cr=val_cr,
         )
 
     lang_payloads = {}
@@ -3704,6 +3987,7 @@ def _publish_order_languages_progressively(
             uid_short=uid[:8],
             now_ist=pg_dt,
             available_langs=ready_langs,
+            style_id=uid_state.get("writing_style") or "WIRE_DISPATCH",
         )
         lang_payloads[lc] = {
             "title": pg["title"],
@@ -3795,6 +4079,7 @@ def _publish_order_languages_progressively(
         "url": post_url,
         "labels": clean_labels[:3],
         "iso_date": now_ist.isoformat(),
+        "writing_style": uid_state.get("writing_style") or "WIRE_DISPATCH",
         "langs": langs_meta_local,
     })
     return post_url
@@ -4025,10 +4310,19 @@ def main():
                 existing_orders,
             )
 
+            saved_style_id = str(uid_state.get("writing_style") or "").strip()
+            style_cfg = (
+                next((s for s in HUMAN_WRITING_STYLES if s["id"] == saved_style_id), None)
+                or select_human_writing_style(uid=uid, recent_posts=recent_posts)
+            )
+            uid_state["writing_style"] = style_cfg["id"]
+            print(f"   🎨 Selected Human Writing & Layout Style: {style_cfg['id']} ({style_cfg['name']})")
+
             filing_context, source_blob, editorial_angle = build_order_filing_context(
                 uid, source, title, summary, doc_text,
                 company_name, short_company_name, cap_category,
                 screener_info, prelim_analytics,
+                style_cfg=style_cfg,
             )
 
             site_labels = ["MARKET NEWS"]
@@ -4148,7 +4442,7 @@ def main():
                     break
                 try:
                     nd = generate_and_verify_native_200(
-                        en_data, lc, source_blob, en_data["company_name"], short_company_name, screener_info=screener_info
+                        en_data, lc, source_blob, en_data["company_name"], short_company_name, screener_info=screener_info, style_id=style_cfg["id"]
                     )
                 except DailyGeminiQuotaExhausted:
                     raise
