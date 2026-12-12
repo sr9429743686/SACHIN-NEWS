@@ -2717,7 +2717,7 @@ Return ONLY valid JSON:
 
 
 # ================= EDITORIAL REAL-PHOTO NEWS THUMBNAIL ENGINE =================
-def create_local_thumbnail(short_company_name, headline_short, cap_category, source_name, file_hash, ratio_pct=None, order_val_cr=0.0):
+def create_local_thumbnail(short_company_name, headline_short, cap_category, source_name, file_hash, ratio_pct=None, order_val_cr=0.0, full_headline=""):
     val_num = float(order_val_cr or 0.0)
     if val_num > 0:
         val_disp = f"₹{val_num:,.0f} Cr" if val_num >= 100 or val_num == int(val_num) else f"₹{val_num:,.2f} Cr"
@@ -2731,15 +2731,19 @@ def create_local_thumbnail(short_company_name, headline_short, cap_category, sou
         badge_prefix = "NEW ORDER"
     ex_short = (source_name or "NSE/BSE").split()[0].upper()
     badge_text = f"{badge_prefix} | {ex_short}"
+    hl_clean = str(headline_short or "").strip()
+    has_val_in_hl = bool(re.search(r"(?:₹|rs\.?|inr|\bcr\b|\bcrore\b)", hl_clean, flags=re.I))
     sub_parts = []
-    if val_disp:
+    if val_disp and not has_val_in_hl:
         sub_parts.append(f"Order {val_disp}")
-    if headline_short:
-        sub_parts.append(str(headline_short).strip())
-    sub_info = "  •  ".join(sub_parts)
+    if hl_clean:
+        sub_parts.append(hl_clean)
+    elif val_disp:
+        sub_parts.append(f"New Order Worth {val_disp}")
+    sub_info = " | ".join(sub_parts)
     return create_editorial_news_thumbnail(
         company_name=short_company_name or "Corporate Order",
-        headline=f"{short_company_name} {headline_short} {cap_category}".strip(),
+        headline=f"{short_company_name} {full_headline} {hl_clean} {cap_category}".strip(),
         badge_text=badge_text,
         sub_info=sub_info,
         slug_id=f"ord_{file_hash}",
@@ -3807,12 +3811,13 @@ def _publish_order_languages_progressively(
     if not existing_thumb_url:
         local_thumb_path = create_local_thumbnail(
             short_comp_final,
-            en_data["thumb_headline"],
+            en_data.get("thumb_headline") or en_data["seo_title_en"][:48],
             cap_category,
             source,
             uid[:10],
             ratio_pct=analytics.get("ratio_pct"),
             order_val_cr=val_cr,
+            full_headline=en_data.get("seo_title_en", ""),
         )
 
     lang_payloads = {}
