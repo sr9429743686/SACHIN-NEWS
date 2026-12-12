@@ -6,14 +6,17 @@ import json
 import os
 import re
 import time
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 from xml.sax.saxutils import escape as xml_escape
 import requests
 
 IST_TZ = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 PRIMARY_INDEX_PATH = "posts/index.json"
 BACKUP_INDEX_PATH = "posts.json"
+INDEX_META_PATH = "posts/meta.json"
 ORDERS_DATA_PATH = "orders/data.json"
+INDEX_PAGE_SIZE = int(os.getenv("INDEX_PAGE_SIZE", "150"))
+MAX_ARCHIVE_PAGES = int(os.getenv("MAX_ARCHIVE_PAGES", "30"))
 AUTHOR_NAME = os.getenv("AUTHOR_NAME", "Sachin Patel").strip('"\' ')
 GA_MEASUREMENT_ID = os.getenv("GA_MEASUREMENT_ID", "G-N1L369CWM4").strip('"\' ')
 WHATSAPP_CHANNEL_URL = os.getenv(
@@ -43,6 +46,8 @@ LANG_META = {
         "font_css": "'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
         "pub_label": "Published",
         "by_label": "By",
+        "verified_badge": "NSE/BSE Filing Desk",
+        "share_wa": "Share on WhatsApp",
         "wa_cta": "Join Market Munafa WhatsApp Channel for Live NSE/BSE Order Alerts",
         "wa_btn": "Join WhatsApp",
     },
@@ -56,6 +61,8 @@ LANG_META = {
         "font_css": "'Noto Sans Gujarati', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
         "pub_label": "પ્રકાશિત",
         "by_label": "લેખક",
+        "verified_badge": "NSE/BSE ફાઈલિંગ ડેસ્ક",
+        "share_wa": "WhatsApp પર શેર કરો",
         "wa_cta": "લાઈવ NSE/BSE ઓર્ડર અને રિઝલ્ટ અલર્ટ્સ માટે Market Munafa WhatsApp ચેનલ જોડાઓ",
         "wa_btn": "WhatsApp જોડાઓ",
     },
@@ -69,6 +76,8 @@ LANG_META = {
         "font_css": "'Noto Sans Devanagari', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
         "pub_label": "प्रकाशित",
         "by_label": "लेखक",
+        "verified_badge": "NSE/BSE फाइलिंग डेस्क",
+        "share_wa": "WhatsApp पर शेयर करें",
         "wa_cta": "लाइव NSE/BSE ऑर्डर और रिजल्ट अलर्ट के लिए Market Munafa WhatsApp चैनल से जुड़ें",
         "wa_btn": "WhatsApp जुड़ें",
     },
@@ -82,6 +91,8 @@ LANG_META = {
         "font_css": "'Noto Sans Tamil', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
         "pub_label": "வெளியிடப்பட்டது",
         "by_label": "எழுதியவர்",
+        "verified_badge": "NSE/BSE தரவுப் பிரிவு",
+        "share_wa": "WhatsApp-இல் பகிர்க",
         "wa_cta": "நேரடி NSE/BSE ஆர்டர் மற்றும் காலாண்டு முடிவுகளுக்கு Market Munafa WhatsApp சேனலில் இணையுங்கள்",
         "wa_btn": "WhatsApp சேருங்கள்",
     },
@@ -95,6 +106,8 @@ LANG_META = {
         "font_css": "'Noto Sans Telugu', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
         "pub_label": "ప్రచురించబడింది",
         "by_label": "రచయిత",
+        "verified_badge": "NSE/BSE ఫైలింగ్ డెస్క్",
+        "share_wa": "WhatsApp లో షేర్ చేయండి",
         "wa_cta": "లైవ్ NSE/BSE ఆర్డర్ మరియు ఫలితాల అలర్ట్‌ల కోసం Market Munafa WhatsApp ఛానెల్‌లో చేరండి",
         "wa_btn": "WhatsApp చేరండి",
     },
@@ -209,7 +222,6 @@ class WebPublisher:
             if s and s[-1] not in ".!?।":
                 s += end_punct
             return s
-        # પ્રથમ પૂર્ણ વાક્ય max_len અંદર સમાઈ જતું હોય તો તેને જ અકબંધ રાખો
         sentences = re.split(r"(?<=[.!?।])\s+", s)
         if sentences and 85 <= len(sentences[0]) <= max_len:
             return sentences[0].strip()
@@ -226,7 +238,6 @@ class WebPublisher:
         return cut
 
     def _clean_internal_static_links(self, body_html: str) -> str:
-        """જો CLEAN_POST_URLS ચાલુ હોય તો બોડીની અંદર આવેલી સ્ટેટિક .html લિંક્સને પણ Clean URL માં ફેરવે છે."""
         if not body_html or not self.use_clean_urls:
             return body_html
         base_esc = re.escape(self.site_base_url)
@@ -274,7 +285,6 @@ class WebPublisher:
                     if "isAccessibleForFree" not in obj:
                         obj["isAccessibleForFree"] = True
                         changed = True
-                    # Google Discover 1280x720 ImageObject auto-upgrade (તમામ બોટ્સ માટે સુસંગત)
                     if thumb_url:
                         cur_img = obj.get("image")
                         has_img_obj = (
@@ -384,7 +394,6 @@ class WebPublisher:
         raise RuntimeError(f"Failed to upload {clean_path} after {max_retries} attempts.")
 
     def _resolve_branch_head_and_tree(self) -> tuple[str, str]:
-        """બ્રાન્ચનો HEAD SHA અને Tree SHA લાવે છે; જરૂર પડે તો repo નો default_branch ઓટો-ડિટેક્ટ કરે છે."""
         br_url = f"{self.repo_api}/branches/{self.branch}"
         r = requests.get(br_url, headers=self.headers, timeout=25)
         if r.status_code == 404:
@@ -392,7 +401,7 @@ class WebPublisher:
             if repo_r.status_code == 404:
                 raise RuntimeError(
                     f"GitHub API 404 on repo '{self.repo}' (using {self.token_source}). "
-                    "Add WEB_GH_TOKEN secret with Contents Read/Write permission on marketmunafa-web in this repository's Actions secrets & workflow YAML."
+                    "Add WEB_GH_TOKEN secret with Contents Read/Write permission on marketmunafa-web in Actions secrets."
                 )
             repo_r.raise_for_status()
             default_br = str(repo_r.json().get("default_branch") or "").strip()
@@ -405,10 +414,6 @@ class WebPublisher:
         return commit_obj["sha"], commit_obj["commit"]["tree"]["sha"]
 
     def _commit_files_atomic(self, files_map: dict[str, bytes], message: str) -> str:
-        """
-        બધી ફાઈલો (5 HTML + થમ્બનેલ + index + sitemaps) માત્ર 1 જ GitHub કમિટ (= 1 Cloudflare બિલ્ડ) માં અપલોડ કરે છે.
-        સમાન બાઈટ્સ (દા.ત. posts/index.json અને posts.json) માટે ડુપ્લિકેટ Blob અપલોડ ટાળે છે.
-        """
         if not self.is_configured():
             raise RuntimeError("WEB_GH_TOKEN or WEB_REPO is missing for WebPublisher.")
         if not files_map:
@@ -511,11 +516,37 @@ class WebPublisher:
         except Exception:
             return []
 
+    def _read_json_dict(self, path: str) -> dict:
+        raw = self._read_text_file(path, default="{}")
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
     def fetch_existing_posts(self, limit: int = 50) -> list[dict]:
+        """posts/index.json અને જરૂર પડે તો ઓટોમેટિક આર્કાઇવ પેજ (posts/page-2.json...) વાંચે છે."""
         try:
             items = self._read_json_list(PRIMARY_INDEX_PATH)
             if not items:
                 items = self._read_json_list(BACKUP_INDEX_PATH)
+            if len(items) < limit:
+                meta = self._read_json_dict(INDEX_META_PATH)
+                total_pages = int(meta.get("total_pages") or 1)
+                seen_keys = {self._normalize_url_key(x.get("url", "")) for x in items if isinstance(x, dict)}
+                for page_no in range(2, min(total_pages, MAX_ARCHIVE_PAGES) + 1):
+                    if len(items) >= limit:
+                        break
+                    extra = self._read_json_list(f"posts/page-{page_no}.json")
+                    if not extra:
+                        break
+                    for x in extra:
+                        if not isinstance(x, dict):
+                            continue
+                        k = self._normalize_url_key(x.get("url", ""))
+                        if k and k not in seen_keys:
+                            seen_keys.add(k)
+                            items.append(x)
             return items[:limit]
         except Exception as e:
             print(f"⚠️ Could not load posts index: {e}")
@@ -553,8 +584,11 @@ class WebPublisher:
         safe_canonical = html.escape(canonical_url, quote=True)
         safe_thumb = html.escape(thumb_url, quote=True)
         safe_logo = html.escape(f"{self.site_base_url}/logo.png?v=2", quote=True)
+        wa_share_href = html.escape(
+            f"https://api.whatsapp.com/send?text={quote(f'{title} — {canonical_url}')}",
+            quote=True,
+        )
 
-        # બધી સ્ટેટિક લિંક્સ CLEAN_POST_URLS મુજબ Clean URL (/results, /orders, /tools, /about...) રાખો
         url_results = html.escape(self._static_page_url("results"), quote=True)
         url_orders = html.escape(self._static_page_url("orders"), quote=True)
         url_tools = html.escape(self._static_page_url("tools"), quote=True)
@@ -639,12 +673,10 @@ class WebPublisher:
   <meta name="author" content="{safe_author}" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="{safe_canonical}" />{hreflang_tags}{preload_thumb_tag}
-  <!-- Website Favicon & Google News Logo -->
   <link rel="icon" type="image/png" sizes="48x48" href="{safe_logo}" />
   <link rel="icon" type="image/png" sizes="192x192" href="{safe_logo}" />
   <link rel="shortcut icon" type="image/png" href="{safe_logo}" />
   <link rel="apple-touch-icon" sizes="180x180" href="{safe_logo}" />
-  <!-- Open Graph / Social & Google Discover Preview -->
   <meta property="og:site_name" content="Market Munafa" />
   <meta property="og:locale" content="{lm['og_locale']}" />{og_alt_locales}
   <meta property="og:type" content="article" />
@@ -656,7 +688,6 @@ class WebPublisher:
   <meta property="article:modified_time" content="{pub_date}" />{og_image_tags}
   <meta name="twitter:title" content="{safe_title}" />
   <meta name="twitter:description" content="{safe_desc}" />
-  <!-- Google Reader Revenue Manager -->
   <script async type="application/javascript" src="https://news.google.com/swg/js/v1/swg-basic.js"></script>
   <script>
     (self.SWG_BASIC = self.SWG_BASIC || []).push( basicSubscriptions => {{
@@ -668,53 +699,83 @@ class WebPublisher:
       }});
     }});
   </script>
-  <!-- Google AdSense -->
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2926661046211880" crossorigin="anonymous"></script>
-  <!-- Smart Google Font -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
   <link href="{lm['font_href']}" rel="stylesheet" />
   <style>
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-    body {{ font-family: {lm['font_css']}; background: #f1f5f9; color: #0f172a; line-height: 1.75; }}
-    header {{ background: #0f172a; color: #fff; padding: 14px 20px; text-align: center; }}
-    header a.brand {{ color: #facc15; text-decoration: none; font-weight: 800; font-size: 21px; }}
-    nav {{ margin-top: 8px; display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; font-size: 14px; }}
-    nav a {{ color: #cbd5e1; text-decoration: none; font-weight: 600; }}
-    nav a:hover {{ color: #fff; }}
-    .wrap {{ max-width: 880px; margin: 22px auto; padding: 0 14px; }}
-    .post-shell {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; box-shadow: 0 2px 10px rgba(15,23,42,0.05); }}
-    .badge {{ display: inline-block; background: #e0f2fe; color: #0369a1; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 20px; margin-bottom: 10px; }}
-    h1 {{ font-size: 25px; line-height: 1.35; margin-bottom: 10px; color: #0f172a; }}
-    .meta {{ font-size: 13px; color: #64748b; margin-bottom: 16px; }}
-    .wa-cta-box {{ margin-top: 20px; padding: 14px 16px; background: linear-gradient(90deg, #064e3b 0%, #0f766e 100%); color: #fff; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; font-weight: 600; }}
-    .wa-cta-box a {{ background: #25d366; color: #052e16; text-decoration: none; font-weight: 800; padding: 8px 16px; border-radius: 6px; white-space: nowrap; }}
-    footer {{ text-align: center; padding: 24px 14px; color: #64748b; font-size: 13px; }}
-    footer a {{ color: #1d4ed8; text-decoration: none; margin: 0 8px; }}
-    @media (max-width: 560px) {{
+    body {{ font-family: {lm['font_css']}; background: #f3f5f8; color: #0f172a; line-height: 1.75; padding-bottom: 64px; }}
+    .mm-topstrip {{ background: #071122; color: #cbd5e1; font-size: 12px; padding: 6px 16px; border-bottom: 1px solid #1e293b; }}
+    .mm-topstrip-in {{ max-width: 1120px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }}
+    .mm-topstrip a {{ color: #fbbf24; text-decoration: none; font-weight: 700; }}
+    header {{ background: #0b162c; color: #fff; border-bottom: 3px solid #f59e0b; position: sticky; top: 0; z-index: 40; box-shadow: 0 2px 12px rgba(2,6,23,0.22); }}
+    .hdr-in {{ max-width: 1120px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }}
+    a.brand {{ display: inline-flex; align-items: center; gap: 8px; color: #facc15; text-decoration: none; font-weight: 800; font-size: 21px; letter-spacing: 0.3px; }}
+    a.brand span.sub {{ font-size: 11px; background: #0f766e; color: #fff; padding: 2px 7px; border-radius: 4px; font-weight: 700; }}
+    nav.main-nav {{ display: flex; gap: 16px; flex-wrap: wrap; font-size: 13.5px; }}
+    nav.main-nav a {{ color: #e2e8f0; text-decoration: none; font-weight: 600; }}
+    nav.main-nav a:hover {{ color: #facc15; }}
+    .wrap {{ max-width: 920px; margin: 20px auto; padding: 0 14px; }}
+    .breadcrumb {{ font-size: 12.5px; color: #64748b; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }}
+    .breadcrumb a {{ color: #1d4ed8; text-decoration: none; font-weight: 600; }}
+    .post-shell {{ background: #fff; border: 1px solid #dbe3ee; border-radius: 12px; padding: 26px; box-shadow: 0 2px 12px rgba(15,23,42,0.05); }}
+    .tag-row {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }}
+    .badge {{ display: inline-block; background: #0b162c; color: #facc15; font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 4px; letter-spacing: 0.4px; text-transform: uppercase; }}
+    .verified-pill {{ font-size: 11.5px; font-weight: 700; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 3px 9px; border-radius: 20px; }}
+    h1 {{ font-size: 27px; line-height: 1.32; margin-bottom: 12px; color: #0b162c; font-weight: 800; }}
+    .meta-bar {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0 14px 0; border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; margin-bottom: 18px; font-size: 13px; color: #475569; }}
+    .meta-bar a.author {{ color: #1d4ed8; text-decoration: none; font-weight: 700; }}
+    .share-wa {{ display: inline-flex; align-items: center; gap: 6px; background: #16a34a; color: #fff; text-decoration: none; font-weight: 700; font-size: 12.5px; padding: 6px 12px; border-radius: 6px; }}
+    .wa-cta-box {{ margin-top: 22px; padding: 15px 18px; background: linear-gradient(90deg, #064e3b 0%, #0f766e 100%); color: #fff; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; font-weight: 600; }}
+    .wa-cta-box a {{ background: #25d366; color: #052e16; text-decoration: none; font-weight: 800; padding: 9px 16px; border-radius: 6px; white-space: nowrap; }}
+    footer {{ text-align: center; padding: 24px 14px; color: #64748b; font-size: 13px; border-top: 1px solid #dbe3ee; margin-top: 26px; background: #fff; }}
+    footer a {{ color: #1d4ed8; text-decoration: none; margin: 0 8px; font-weight: 600; }}
+    .mob-bar {{ display: none; position: fixed; bottom: 0; left: 0; right: 0; background: #0b162c; border-top: 2px solid #f59e0b; z-index: 50; padding: 7px 6px; }}
+    .mob-bar-in {{ display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; gap: 4px; }}
+    .mob-bar a {{ color: #e2e8f0; text-decoration: none; font-size: 11.5px; font-weight: 700; padding: 4px 2px; border-radius: 6px; }}
+    @media (max-width: 680px) {{
       .post-shell {{ padding: 16px; }}
       h1 {{ font-size: 21px; }}
+      nav.main-nav {{ display: none; }}
+      .mob-bar {{ display: block; }}
     }}
   </style>
 </head>
 <body>
+  <div class="mm-topstrip">
+    <div class="mm-topstrip-in">
+      <span>NSE / BSE Verified Filings &amp; Equity Desk</span>
+      <span><a href="{url_orders}">Order Tracker</a> &nbsp;|&nbsp; <a href="{url_results}">Quarterly Results</a> &nbsp;|&nbsp; <a href="{url_tools}">Free Tools</a></span>
+    </div>
+  </div>
   <header>
-    <a class="brand" href="{self.site_base_url}/">MARKET MUNAFA</a>
-    <nav>
-      <a href="{self.site_base_url}/">Home</a>
-      <a href="{url_results}">Quarterly Results</a>
-      <a href="{url_orders}">Order Tracker</a>
-      <a href="{url_tools}">Free Tools</a>
-      <a href="{url_about}">About</a>
-      <a href="{url_contact}">Contact</a>
-      <a href="{url_disclaimer}">Disclaimer</a>
-    </nav>
+    <div class="hdr-in">
+      <a class="brand" href="{self.site_base_url}/">MARKET MUNAFA <span class="sub">LIVE DESK</span></a>
+      <nav class="main-nav">
+        <a href="{self.site_base_url}/">Home</a>
+        <a href="{url_orders}">Order Tracker</a>
+        <a href="{url_results}">Quarterly Results</a>
+        <a href="{url_tools}">Free Tools</a>
+        <a href="{url_about}">About</a>
+        <a href="{url_disclaimer}">Disclaimer</a>
+      </nav>
+    </div>
   </header>
   <main class="wrap">
+    <div class="breadcrumb">
+      <a href="{self.site_base_url}/">Home</a> &rsaquo; <span>{primary_cat}</span>
+    </div>
     <div class="post-shell">
-      <span class="badge">{primary_cat}</span>
+      <div class="tag-row">
+        <span class="badge">{primary_cat}</span>
+        <span class="verified-pill">&#10003; {html.escape(lm['verified_badge'])}</span>
+      </div>
       <h1>{safe_title}</h1>
-      <div class="meta">{lm['pub_label']}: <time datetime="{pub_date}">{pub_display}</time> | {lm['by_label']} <a href="{url_about}" style="color:#1d4ed8;text-decoration:none;font-weight:600;">{safe_author}</a></div>{thumb_block}
+      <div class="meta-bar">
+        <div>{lm['pub_label']}: <time datetime="{pub_date}">{pub_display}</time> &nbsp;|&nbsp; {lm['by_label']} <a class="author" href="{url_about}">{safe_author}</a></div>
+        <a class="share-wa" href="{wa_share_href}" target="_blank" rel="noopener noreferrer">{html.escape(lm['share_wa'])}</a>
+      </div>{thumb_block}
       <div class="content">
         {body_html}
       </div>{wa_box}
@@ -729,31 +790,92 @@ class WebPublisher:
       <a href="{url_disclaimer}">Disclaimer</a>
     </p>
   </footer>
+  <nav class="mob-bar" aria-label="Mobile Navigation">
+    <div class="mob-bar-in">
+      <a href="{self.site_base_url}/">Home</a>
+      <a href="{url_orders}">Orders</a>
+      <a href="{url_results}">Results</a>
+      <a href="{url_tools}">Tools</a>
+    </div>
+  </nav>
 </body>
 </html>
 """
 
-    def _build_merged_index_bytes(self, post_entry: dict, max_items: int = 200) -> bytes:
-        primary_items = self._read_json_list(PRIMARY_INDEX_PATH)
-        backup_items = self._read_json_list(BACKUP_INDEX_PATH)
+    def _normalize_post_entry(self, raw_item: dict) -> dict:
+        thumb_val = raw_item.get("thumb") or raw_item.get("thumbnail") or ""
+        desc_val = raw_item.get("excerpt") or raw_item.get("description") or ""
+        normalized = dict(raw_item)
+        normalized["thumb"] = thumb_val
+        normalized["thumbnail"] = thumb_val
+        normalized["excerpt"] = desc_val
+        normalized["description"] = desc_val
+        return normalized
+
+    def _dedup_post_list(self, raw_items: list[dict]) -> list[dict]:
         merged = []
         seen_urls = set()
-        for raw_item in [post_entry] + primary_items + backup_items:
+        for raw_item in raw_items:
             if not isinstance(raw_item, dict):
                 continue
-            u = (raw_item.get("url") or "").strip()
-            u_key = self._normalize_url_key(u)
+            u_key = self._normalize_url_key(raw_item.get("url", ""))
             if not u_key or u_key in seen_urls:
                 continue
             seen_urls.add(u_key)
-            thumb_val = raw_item.get("thumb") or raw_item.get("thumbnail") or ""
-            desc_val = raw_item.get("excerpt") or raw_item.get("description") or ""
-            normalized = dict(raw_item)
-            normalized["thumb"] = thumb_val
-            normalized["thumbnail"] = thumb_val
-            normalized["excerpt"] = desc_val
-            normalized["description"] = desc_val
-            merged.append(normalized)
+            merged.append(self._normalize_post_entry(raw_item))
+        return merged
+
+    def _build_paginated_index_files(
+        self,
+        post_entry: dict,
+        page_size: int = INDEX_PAGE_SIZE,
+        max_archive_pages: int = MAX_ARCHIVE_PAGES,
+    ) -> dict[str, bytes]:
+        """
+        ઓટોમેટિક આર્કાઇવ પેજિનેશન:
+        - તાજી `page_size` (ડિફોલ્ટ 150) પોસ્ટ્સ `posts/index.json` અને `posts.json` માં રહે છે.
+        - જ્યારે લિમિટ ફુલ થાય ત્યારે જૂની પોસ્ટ્સ ગાયબ થવાને બદલે આપમેળે `posts/page-2.json`, `posts/page-3.json` માં શિફ્ટ થાય છે.
+        - `posts/meta.json` માં `total_pages` અને `page_size` સેવ થાય છે જેથી હોમપેજ પર Load More બટન સ્મૂધ ચાલે.
+        """
+        primary_items = self._read_json_list(PRIMARY_INDEX_PATH)
+        backup_items = self._read_json_list(BACKUP_INDEX_PATH)
+        meta_old = self._read_json_dict(INDEX_META_PATH)
+        existing_total_pages = max(1, int(meta_old.get("total_pages") or 1))
+
+        page1_merged = self._dedup_post_list([post_entry] + primary_items + backup_items)
+        page1_slice = page1_merged[:page_size]
+        overflow = page1_merged[page_size:]
+
+        files_out: dict[str, bytes] = {}
+        p1_bytes = json.dumps(page1_slice, ensure_ascii=False, indent=2).encode("utf-8")
+        files_out[PRIMARY_INDEX_PATH] = p1_bytes
+        files_out[BACKUP_INDEX_PATH] = p1_bytes
+
+        new_total_pages = existing_total_pages
+        page_no = 2
+        while overflow and page_no <= max_archive_pages:
+            arch_path = f"posts/page-{page_no}.json"
+            existing_arch = self._read_json_list(arch_path)
+            combined_arch = self._dedup_post_list(overflow + existing_arch)
+            page_slice = combined_arch[:page_size]
+            overflow = combined_arch[page_size:]
+            files_out[arch_path] = json.dumps(page_slice, ensure_ascii=False, indent=2).encode("utf-8")
+            new_total_pages = max(new_total_pages, page_no)
+            page_no += 1
+
+        meta_obj = {
+            "page_size": page_size,
+            "total_pages": new_total_pages,
+            "page1_count": len(page1_slice),
+            "updated_at": datetime.datetime.now(IST_TZ).isoformat(timespec="seconds"),
+        }
+        files_out[INDEX_META_PATH] = json.dumps(meta_obj, ensure_ascii=False, indent=2).encode("utf-8")
+        return files_out
+
+    def _build_merged_index_bytes(self, post_entry: dict, max_items: int = INDEX_PAGE_SIZE) -> bytes:
+        primary_items = self._read_json_list(PRIMARY_INDEX_PATH)
+        backup_items = self._read_json_list(BACKUP_INDEX_PATH)
+        merged = self._dedup_post_list([post_entry] + primary_items + backup_items)
         return json.dumps(merged[:max_items], ensure_ascii=False, indent=2).encode("utf-8")
 
     def _build_updated_sitemap_bytes(self, urls: list[str], lastmod: str | None = None) -> bytes:
@@ -885,12 +1007,12 @@ class WebPublisher:
         )
         return news_xml.encode("utf-8")
 
-    def update_posts_index(self, post_entry: dict, max_items: int = 200) -> None:
+    def update_posts_index(self, post_entry: dict, max_items: int = INDEX_PAGE_SIZE) -> None:
         def _do_update():
-            encoded = self._build_merged_index_bytes(post_entry, max_items=max_items)
+            idx_files = self._build_paginated_index_files(post_entry, page_size=max_items)
             self._commit_files_atomic(
-                {PRIMARY_INDEX_PATH: encoded, BACKUP_INDEX_PATH: encoded},
-                f"Update posts index: {post_entry.get('slug', 'post')}",
+                idx_files,
+                f"Update paginated posts index: {post_entry.get('slug', 'post')}",
             )
         self._run_with_conflict_retry(_do_update)
 
@@ -1058,9 +1180,7 @@ class WebPublisher:
             files_map = {post_path: page_html.encode("utf-8")}
             if thumb_rel_path and thumb_raw_bytes:
                 files_map[thumb_rel_path] = thumb_raw_bytes
-            idx_bytes = self._build_merged_index_bytes(post_index_entry)
-            files_map[PRIMARY_INDEX_PATH] = idx_bytes
-            files_map[BACKUP_INDEX_PATH] = idx_bytes
+            files_map.update(self._build_paginated_index_files(post_index_entry))
             files_map["sitemap.xml"] = self._build_updated_sitemap_bytes([post_url], lastmod=now.strftime("%Y-%m-%d"))
             files_map["news-sitemap.xml"] = self._build_updated_news_sitemap_bytes(
                 [{"url": post_url, "title": title, "language": "en"}],
@@ -1198,9 +1318,7 @@ class WebPublisher:
             for lc in active_langs:
                 _, page_html = built_pages[lc]
                 files_map[file_paths[lc]] = page_html.encode("utf-8")
-            idx_bytes = self._build_merged_index_bytes(post_index_entry)
-            files_map[PRIMARY_INDEX_PATH] = idx_bytes
-            files_map[BACKUP_INDEX_PATH] = idx_bytes
+            files_map.update(self._build_paginated_index_files(post_index_entry))
             files_map["sitemap.xml"] = self._build_updated_sitemap_bytes(
                 [public_urls[lc] for lc in active_langs],
                 lastmod=now.strftime("%Y-%m-%d"),
