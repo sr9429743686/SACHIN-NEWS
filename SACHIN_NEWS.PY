@@ -4188,7 +4188,7 @@ def main():
                 style_cfg=style_cfg,
             )
 
-            site_labels = ["MARKET NEWS"]
+            site_labels = ["ORDER WINS", "MARKET NEWS"]
             if cap_category and not is_borderline_mcap(screener_info.get("mcap_cr"), cap_category) and cap_category not in site_labels:
                 site_labels.append(cap_category)
             clean_labels = []
