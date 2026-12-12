@@ -13,11 +13,9 @@ import xml.etree.ElementTree as ET
 from collections import deque
 import requests
 import feedparser
-import numpy as np
 from pypdf import PdfReader
 from datetime import datetime, timezone, timedelta
 from dateutil import parser as date_parser
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from google import genai
 from google.genai import types
 
@@ -26,6 +24,7 @@ from web_publisher import (
     publish_multilingual_to_website,
     update_order_tracker,
 )
+from news_photo_thumb import create_editorial_news_thumbnail
 
 # ================= CONFIGURATION =================
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -479,7 +478,6 @@ INDIC_DIGIT_TRANS = str.maketrans({
 
 HISTORY_FILE = "posted_history.json"
 THUMBNAIL_DIR = "thumbnails"
-AUTHOR_IMG_CANDIDATES = ["author.png", "1001185905_2.png", "1001185905.png", "author.jpg", "author.jpeg"]
 os.makedirs(THUMBNAIL_DIR, exist_ok=True)
 
 HEADERS = {
@@ -2718,175 +2716,35 @@ Return ONLY valid JSON:
     return call_gemini_parsed_json(prompt, temperature=0.1, models=SCREEN_MODELS, max_attempts=3, label="SCREEN")
 
 
-# ================= CLEAN EDITORIAL THUMBNAIL ENGINE =================
-def load_author_image():
-    for fname in AUTHOR_IMG_CANDIDATES:
-        if os.path.exists(fname):
-            return Image.open(fname)
-    return None
-
-
-def remove_white_bg(img):
-    img = img.convert("RGBA")
-    data = np.array(img)
-    r, g, b = data[:, :, 0], data[:, :, 1], data[:, :, 2]
-    data[(r > 235) & (g > 235) & (b > 235), 3] = 0
-    return Image.fromarray(data)
-
-
-def add_sticker_outline(img, border_size=6, border_color=(255, 255, 255, 255)):
-    alpha = img.split()[3]
-    dilated = alpha.filter(ImageFilter.MaxFilter(border_size * 2 + 1))
-    outline = Image.new("RGBA", img.size, border_color)
-    outline.putalpha(dilated)
-    return Image.alpha_composite(outline, img)
-
-
-def load_font(size):
-    for p in [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "arialbd.ttf",
-    ]:
-        if os.path.exists(p):
-            try:
-                return ImageFont.truetype(p, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
-
-
-def wrap_lines_to_pixel_width(draw, text, font, max_width):
-    words = text.split()
-    lines, cur = [], ""
-    for w in words:
-        test = f"{cur} {w}".strip()
-        bbox = draw.textbbox((0, 0), test, font=font)
-        if (bbox[2] - bbox[0]) <= max_width:
-            cur = test
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-    return lines
-
-
-def fit_single_or_two_line_title(draw, text, max_width, start_size=50, min_size=30, max_lines=2):
-    for sz in range(start_size, min_size - 1, -2):
-        fnt = load_font(sz)
-        lines = wrap_lines_to_pixel_width(draw, text, fnt, max_width)
-        if len(lines) <= max_lines and all((draw.textbbox((0, 0), l, font=fnt)[2] - draw.textbbox((0, 0), l, font=fnt)[0]) <= max_width for l in lines):
-            return fnt, lines
-    fnt = load_font(min_size)
-    return fnt, wrap_lines_to_pixel_width(draw, text, fnt, max_width)[:max_lines]
-
-
+# ================= EDITORIAL REAL-PHOTO NEWS THUMBNAIL ENGINE =================
 def create_local_thumbnail(short_company_name, headline_short, cap_category, source_name, file_hash, ratio_pct=None, order_val_cr=0.0):
-    """
-    Google Discover & Google News ઑપ્ટિમાઇઝ્ડ થમ્બનેલ:
-    - 1280 x 720 px (16:9 રેશિયો, Google Discover ના 1200px+ નિયમ મુજબ)
-    - મોબાઇલ ફીડમાં સ્ક્રોલ કરતાં જ વંચાય તેવું કંપની નામ + ₹ ઓર્ડર મૂલ્ય હાઈલાઈટ બેજ
-    """
-    W, H = 1280, 720
-    base = Image.new("RGBA", (W, H), (241, 245, 249, 255))
-    draw = ImageDraw.Draw(base)
-
     val_num = float(order_val_cr or 0.0)
     if val_num > 0:
-        val_disp = f"RS {val_num:,.0f} CR" if val_num >= 100 or val_num == int(val_num) else f"RS {val_num:,.2f} CR"
+        val_disp = f"₹{val_num:,.0f} Cr" if val_num >= 100 or val_num == int(val_num) else f"₹{val_num:,.2f} Cr"
     else:
         val_disp = ""
-
     if ratio_pct is not None and ratio_pct >= 5.0:
-        badge_text = f"BIG ORDER  •  {val_disp}" if val_disp else "BIG ORDER WIN"
-        accent, glow = (5, 150, 105, 255), (16, 185, 129, 65)
+        badge_prefix = "BIG ORDER"
     elif ratio_pct is not None and ratio_pct >= 1.0:
-        badge_text = f"ORDER WIN  •  {val_disp}" if val_disp else "ORDER WIN"
-        accent, glow = (29, 78, 216, 255), (59, 130, 246, 60)
+        badge_prefix = "ORDER WIN"
     else:
-        badge_text = f"NEW ORDER  •  {val_disp}" if val_disp else "NEW ORDER WIN"
-        accent, glow = (15, 118, 110, 255), (20, 184, 166, 60)
-
-    glow_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    g_draw = ImageDraw.Draw(glow_layer)
-    g_draw.ellipse([705, 50, 1255, 600], fill=glow)
-    base = Image.alpha_composite(base, glow_layer)
-    draw = ImageDraw.Draw(base)
-
-    CARD_L, CARD_T, CARD_R, CARD_B = 38, 38, 704, 682
-    TEXT_X = 74
-    MAX_TEXT_W = (CARD_R - 34) - TEXT_X
-
-    draw.rounded_rectangle([CARD_L, CARD_T, CARD_R, CARD_B], radius=26, fill=(255, 255, 255, 255), outline=accent, width=5)
-
-    font_pill = load_font(23)
-    pill_cap = "LISTED EQUITY" if is_borderline_mcap(cap_category=cap_category) else cap_category.upper()
-    top_tag = f"{pill_cap}  •  {source_name.split()[0].upper()}"
-    tb1 = draw.textbbox((0, 0), top_tag, font=font_pill)
-    pill_w = min(MAX_TEXT_W, (tb1[2] - tb1[0]) + 42)
-    draw.rounded_rectangle([TEXT_X, 72, TEXT_X + pill_w, 120], radius=12, fill=(15, 23, 42, 255))
-    draw.text((TEXT_X + 21, 83), top_tag, fill=(255, 255, 255, 255), font=font_pill)
-
-    font_badge = load_font(27)
-    tb2 = draw.textbbox((0, 0), badge_text, font=font_badge)
-    if (tb2[2] - tb2[0]) + 44 > MAX_TEXT_W:
-        font_badge = load_font(23)
-        tb2 = draw.textbbox((0, 0), badge_text, font=font_badge)
-    badge_w = min(MAX_TEXT_W, (tb2[2] - tb2[0]) + 44)
-    draw.rounded_rectangle([TEXT_X, 140, TEXT_X + badge_w, 198], radius=12, fill=accent)
-    draw.text((TEXT_X + 22, 154), badge_text, fill=(255, 255, 255, 255), font=font_badge)
-
-    clean_comp = " ".join(re.sub(r"[^\x20-\x7E&]", "", short_company_name).split()).upper()
-    font_comp, comp_lines = fit_single_or_two_line_title(draw, clean_comp, MAX_TEXT_W, start_size=54, min_size=34, max_lines=2)
-    y_cur = 228
-    for cl in comp_lines:
-        draw.text((TEXT_X, y_cur), cl, fill=(15, 23, 42, 255), font=font_comp)
-        cb = draw.textbbox((0, 0), cl, font=font_comp)
-        y_cur += (cb[3] - cb[1]) + 18
-
-    y_cur += 12
-    draw.rectangle([TEXT_X, y_cur, TEXT_X + 130, y_cur + 6], fill=accent)
-    y_cur += 26
-
-    clean_hl = " ".join(re.sub(r"[^\x20-\x7E₹%+.-]", "", headline_short).split())
-    font_hl, hl_lines = fit_single_or_two_line_title(draw, clean_hl, MAX_TEXT_W, start_size=36, min_size=26, max_lines=2)
-    for hl in hl_lines:
-        draw.text((TEXT_X, y_cur), hl, fill=(51, 65, 85, 255), font=font_hl)
-        hb = draw.textbbox((0, 0), hl, font=font_hl)
-        y_cur += (hb[3] - hb[1]) + 14
-
-    font_meta = load_font(22)
-    date_str = get_ist_now().strftime("%d %b %Y").upper()
-    draw.text((TEXT_X, CARD_B - 58), f"MARKET MUNAFA  •  {date_str}", fill=(100, 116, 139, 255), font=font_meta)
-
-    draw.rounded_rectangle([726, 610, 1242, 682], radius=20, fill=(15, 23, 42, 255))
-    font_brand = load_font(30)
-    bb = draw.textbbox((0, 0), "MARKET MUNAFA", font=font_brand)
-    draw.text((726 + (516 - (bb[2] - bb[0])) // 2, 630), "MARKET MUNAFA", fill=(255, 255, 255, 255), font=font_brand)
-
-    author = load_author_image()
-    if author is not None:
-        author = remove_white_bg(author)
-        bbox = author.getbbox()
-        if bbox:
-            author = author.crop(bbox)
-        author.thumbnail((510, 530), Image.Resampling.LANCZOS)
-        author = add_sticker_outline(author, border_size=6)
-        shadow = Image.new("RGBA", author.size, (0, 0, 0, 80))
-        shadow.putalpha(author.split()[3])
-        shadow = shadow.filter(ImageFilter.GaussianBlur(10))
-        pos_x = 726 + (516 - author.width) // 2
-        pos_y = 612 - author.height
-        base.paste(shadow, (pos_x + 8, pos_y + 8), shadow)
-        base.paste(author, (pos_x, pos_y), author)
-
-    out_path = os.path.join(THUMBNAIL_DIR, f"thumb_{file_hash}.jpg")
-    base.convert("RGB").save(out_path, "JPEG", quality=92, optimize=True, subsampling=0)
-    return out_path
-
-
+        badge_prefix = "NEW ORDER"
+    ex_short = (source_name or "NSE/BSE").split()[0].upper()
+    badge_text = f"{badge_prefix} | {ex_short}"
+    sub_parts = []
+    if val_disp:
+        sub_parts.append(f"Order {val_disp}")
+    if headline_short:
+        sub_parts.append(str(headline_short).strip())
+    sub_info = "  •  ".join(sub_parts)
+    return create_editorial_news_thumbnail(
+        company_name=short_company_name or "Corporate Order",
+        headline=f"{short_company_name} {headline_short} {cap_category}".strip(),
+        badge_text=badge_text,
+        sub_info=sub_info,
+        slug_id=f"ord_{file_hash}",
+        exchange=ex_short,
+    )
 # ================= HUMAN-FIRST, ORGANIC 5-LANGUAGE PIPELINE (RESUMABLE) =================
 def wrap_tables_for_mobile(html_str):
     cleaned = re.sub(r"<table\b[^>]*>", "<table>", str(html_str or ""), flags=re.IGNORECASE)
