@@ -3454,7 +3454,7 @@ def build_single_lang_article_html(
     available_langs=None,
     style_id="WIRE_DISPATCH",
 ):
-    accent_color = "#0f766e"
+    accent_color = "#b91c1c"
     ui = LANG_DISPLAY[lang_code]
     mcap_cr = screener_info.get("mcap_cr") if screener_info else None
     now_iso = now_ist.isoformat(timespec="seconds")
