@@ -35,6 +35,11 @@ DANGLING_META_ENDINGS = {
     "certain", "additional", "specialized", "indigenous", "robust", "strong",
 }
 
+TICKER_WORKER_URL = os.getenv(
+    "TICKER_WORKER_URL",
+    "https://mm-live-tracker.sr9429743686.workers.dev",
+).strip('"\' ')
+
 LANG_META = {
     "en": {
         "html_lang": "en-IN",
@@ -42,13 +47,14 @@ LANG_META = {
         "swg_lang": "en-GB",
         "news_lang": "en",
         "hreflang": "en-IN",
-        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;display=swap",
-        "font_css": "'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Merriweather:wght@700;900&amp;display=swap",
+        "font_css": "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif",
+        "serif_css": "'Merriweather', Georgia, serif",
         "pub_label": "Published",
         "by_label": "By",
         "verified_badge": "NSE/BSE Filing Desk",
         "share_wa": "Share on WhatsApp",
-        "wa_cta": "Join Market Munafa WhatsApp Channel for Live NSE/BSE Order Alerts",
+        "wa_cta": "Join Market Munafa WhatsApp Channel for Live NSE/BSE Order & Result Alerts",
         "wa_btn": "Join WhatsApp",
     },
     "gu": {
@@ -57,8 +63,9 @@ LANG_META = {
         "swg_lang": "gu",
         "news_lang": "gu",
         "hreflang": "gu-IN",
-        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&amp;family=Noto+Sans+Gujarati:wght@400;600;700;800&amp;display=swap",
-        "font_css": "'Noto Sans Gujarati', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=Merriweather:wght@700;900&amp;family=Noto+Sans+Gujarati:wght@400;600;700;800&amp;display=swap",
+        "font_css": "'Inter', 'Noto Sans Gujarati', -apple-system, BlinkMacSystemFont, sans-serif",
+        "serif_css": "'Merriweather', 'Noto Sans Gujarati', Georgia, serif",
         "pub_label": "પ્રકાશિત",
         "by_label": "લેખક",
         "verified_badge": "NSE/BSE ફાઈલિંગ ડેસ્ક",
@@ -72,8 +79,9 @@ LANG_META = {
         "swg_lang": "hi",
         "news_lang": "hi",
         "hreflang": "hi-IN",
-        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&amp;family=Noto+Sans+Devanagari:wght@400;600;700;800&amp;display=swap",
-        "font_css": "'Noto Sans Devanagari', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=Merriweather:wght@700;900&amp;family=Noto+Sans+Devanagari:wght@400;600;700;800&amp;display=swap",
+        "font_css": "'Inter', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, sans-serif",
+        "serif_css": "'Merriweather', 'Noto Sans Devanagari', Georgia, serif",
         "pub_label": "प्रकाशित",
         "by_label": "लेखक",
         "verified_badge": "NSE/BSE फाइलिंग डेस्क",
@@ -87,8 +95,9 @@ LANG_META = {
         "swg_lang": "ta",
         "news_lang": "ta",
         "hreflang": "ta-IN",
-        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&amp;family=Noto+Sans+Tamil:wght@400;600;700;800&amp;display=swap",
-        "font_css": "'Noto Sans Tamil', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=Merriweather:wght@700;900&amp;family=Noto+Sans+Tamil:wght@400;600;700;800&amp;display=swap",
+        "font_css": "'Inter', 'Noto Sans Tamil', -apple-system, BlinkMacSystemFont, sans-serif",
+        "serif_css": "'Merriweather', 'Noto Sans Tamil', Georgia, serif",
         "pub_label": "வெளியிடப்பட்டது",
         "by_label": "எழுதியவர்",
         "verified_badge": "NSE/BSE தரவுப் பிரிவு",
@@ -102,8 +111,9 @@ LANG_META = {
         "swg_lang": "te",
         "news_lang": "te",
         "hreflang": "te-IN",
-        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&amp;family=Noto+Sans+Telugu:wght@400;600;700;800&amp;display=swap",
-        "font_css": "'Noto Sans Telugu', 'Inter', 'Segoe UI', Roboto, Arial, sans-serif",
+        "font_href": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=Merriweather:wght@700;900&amp;family=Noto+Sans+Telugu:wght@400;600;700;800&amp;display=swap",
+        "font_css": "'Inter', 'Noto Sans Telugu', -apple-system, BlinkMacSystemFont, sans-serif",
+        "serif_css": "'Merriweather', 'Noto Sans Telugu', Georgia, serif",
         "pub_label": "ప్రచురించబడింది",
         "by_label": "రచయిత",
         "verified_badge": "NSE/BSE ఫైలింగ్ డెస్క్",
@@ -579,11 +589,14 @@ class WebPublisher:
         pub_date = published_iso or datetime.datetime.now(IST_TZ).isoformat(timespec="seconds")
         pub_display = pub_date[:10]
         pub_year = pub_date[:4]
-        primary_cat = html.escape(labels[0] if labels else "MARKET NEWS", quote=True)
+        primary_cat_raw = labels[0] if labels else "MARKET NEWS"
+        primary_cat = html.escape(primary_cat_raw, quote=True)
+        cat_href = html.escape(f"{self.site_base_url}/?cat={quote(primary_cat_raw)}", quote=True)
         safe_author = html.escape(self._author_for_lang(lc), quote=True)
         safe_canonical = html.escape(canonical_url, quote=True)
         safe_thumb = html.escape(thumb_url, quote=True)
         safe_logo = html.escape(f"{self.site_base_url}/logo.png?v=2", quote=True)
+        safe_ticker_url = html.escape(TICKER_WORKER_URL, quote=True)
         wa_share_href = html.escape(
             f"https://api.whatsapp.com/send?text={quote(f'{title} — {canonical_url}')}",
             quote=True,
@@ -592,6 +605,7 @@ class WebPublisher:
         url_results = html.escape(self._static_page_url("results"), quote=True)
         url_orders = html.escape(self._static_page_url("orders"), quote=True)
         url_tools = html.escape(self._static_page_url("tools"), quote=True)
+        url_score = html.escape(f"{self._static_page_url('tools')}#score", quote=True)
         url_about = html.escape(self._static_page_url("about"), quote=True)
         url_contact = html.escape(self._static_page_url("contact"), quote=True)
         url_privacy = html.escape(self._static_page_url("privacy"), quote=True)
@@ -599,6 +613,8 @@ class WebPublisher:
 
         hreflang_tags = ""
         og_alt_locales = ""
+        lang_top_links = []
+        lang_short_labels = {"en": "EN", "gu": "ગુજ", "hi": "हिन्दी", "ta": "தமிழ்", "te": "తెలుగు"}
         if hreflang_urls:
             hl_lines = []
             alt_loc_lines = []
@@ -610,6 +626,8 @@ class WebPublisher:
                 hl_lines.append(f'  <link rel="alternate" hreflang="{LANG_META[code]["hreflang"]}" href="{esc_u}" />')
                 if code != lc:
                     alt_loc_lines.append(f'  <meta property="og:locale:alternate" content="{LANG_META[code]["og_locale"]}" />')
+                active_cls = " active" if code == lc else ""
+                lang_top_links.append(f'<a class="lang-btn{active_cls}" href="{esc_u}" hreflang="{LANG_META[code]["hreflang"]}">{lang_short_labels[code]}</a>')
             default_u = hreflang_urls.get("en") or canonical_url
             if default_u:
                 hl_lines.append(f'  <link rel="alternate" hreflang="x-default" href="{html.escape(default_u, quote=True)}" />')
@@ -617,6 +635,8 @@ class WebPublisher:
                 hreflang_tags = "\n" + "\n".join(hl_lines)
             if alt_loc_lines:
                 og_alt_locales = "\n" + "\n".join(alt_loc_lines)
+
+        ed_langs_html = "".join(lang_top_links) if lang_top_links else f'<span class="lang-btn active">{lang_short_labels.get(lc, "EN")}</span>'
 
         preload_thumb_tag = ""
         if safe_thumb:
@@ -649,9 +669,9 @@ class WebPublisher:
         thumb_block = ""
         if safe_thumb and "<img" not in body_html.lower():
             thumb_block = (
-                f'\n      <img src="{safe_thumb}" alt="{safe_title}" width="1280" height="720" '
-                f'loading="eager" fetchpriority="high" '
-                f'style="width:100%;height:auto;border-radius:10px;margin:14px 0;" />'
+                f'\n      <figure class="lead-fig">'
+                f'<img src="{safe_thumb}" alt="{safe_title}" width="1280" height="720" loading="eager" fetchpriority="high" />'
+                f'</figure>'
             )
 
         wa_box = ""
@@ -704,100 +724,292 @@ class WebPublisher:
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
   <link href="{lm['font_href']}" rel="stylesheet" />
   <style>
+    :root {{
+      --paper: #ffffff;
+      --paper-alt: #f7f8fa;
+      --ink: #111827;
+      --ink-soft: #374151;
+      --muted: #6b7280;
+      --rule: #e5e7eb;
+      --rule-strong: #111827;
+      --accent: #b91c1c;
+      --accent-blue: #1d4ed8;
+      --accent-green: #047857;
+      --up: #15803d;
+      --dn: #b91c1c;
+      --serif: {lm['serif_css']};
+      --sans: {lm['font_css']};
+    }}
+    body.dark-mode {{
+      --paper: #0f141c;
+      --paper-alt: #161d28;
+      --ink: #f3f4f6;
+      --ink-soft: #d1d5db;
+      --muted: #9ca3af;
+      --rule: #253041;
+      --rule-strong: #f3f4f6;
+      --accent: #ef4444;
+      --accent-blue: #60a5fa;
+      --accent-green: #34d399;
+      --up: #4ade80;
+      --dn: #f87171;
+    }}
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-    body {{ font-family: {lm['font_css']}; background: #f3f5f8; color: #0f172a; line-height: 1.75; padding-bottom: 64px; }}
-    .mm-topstrip {{ background: #071122; color: #cbd5e1; font-size: 12px; padding: 6px 16px; border-bottom: 1px solid #1e293b; }}
-    .mm-topstrip-in {{ max-width: 1120px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }}
-    .mm-topstrip a {{ color: #fbbf24; text-decoration: none; font-weight: 700; }}
-    header {{ background: #0b162c; color: #fff; border-bottom: 3px solid #f59e0b; position: sticky; top: 0; z-index: 40; box-shadow: 0 2px 12px rgba(2,6,23,0.22); }}
-    .hdr-in {{ max-width: 1120px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }}
-    a.brand {{ display: inline-flex; align-items: center; gap: 8px; color: #facc15; text-decoration: none; font-weight: 800; font-size: 21px; letter-spacing: 0.3px; }}
-    a.brand span.sub {{ font-size: 11px; background: #0f766e; color: #fff; padding: 2px 7px; border-radius: 4px; font-weight: 700; }}
-    nav.main-nav {{ display: flex; gap: 16px; flex-wrap: wrap; font-size: 13.5px; }}
-    nav.main-nav a {{ color: #e2e8f0; text-decoration: none; font-weight: 600; }}
-    nav.main-nav a:hover {{ color: #facc15; }}
-    .wrap {{ max-width: 920px; margin: 20px auto; padding: 0 14px; }}
-    .breadcrumb {{ font-size: 12.5px; color: #64748b; margin-bottom: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }}
-    .breadcrumb a {{ color: #1d4ed8; text-decoration: none; font-weight: 600; }}
-    .post-shell {{ background: #fff; border: 1px solid #dbe3ee; border-radius: 12px; padding: 26px; box-shadow: 0 2px 12px rgba(15,23,42,0.05); }}
-    .tag-row {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }}
-    .badge {{ display: inline-block; background: #0b162c; color: #facc15; font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 4px; letter-spacing: 0.4px; text-transform: uppercase; }}
-    .verified-pill {{ font-size: 11.5px; font-weight: 700; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 3px 9px; border-radius: 20px; }}
-    h1 {{ font-size: 27px; line-height: 1.32; margin-bottom: 12px; color: #0b162c; font-weight: 800; }}
-    .meta-bar {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0 14px 0; border-top: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; margin-bottom: 18px; font-size: 13px; color: #475569; }}
-    .meta-bar a.author {{ color: #1d4ed8; text-decoration: none; font-weight: 700; }}
-    .share-wa {{ display: inline-flex; align-items: center; gap: 6px; background: #16a34a; color: #fff; text-decoration: none; font-weight: 700; font-size: 12.5px; padding: 6px 12px; border-radius: 6px; }}
-    .wa-cta-box {{ margin-top: 22px; padding: 15px 18px; background: linear-gradient(90deg, #064e3b 0%, #0f766e 100%); color: #fff; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; font-weight: 600; }}
-    .wa-cta-box a {{ background: #25d366; color: #052e16; text-decoration: none; font-weight: 800; padding: 9px 16px; border-radius: 6px; white-space: nowrap; }}
-    footer {{ text-align: center; padding: 24px 14px; color: #64748b; font-size: 13px; border-top: 1px solid #dbe3ee; margin-top: 26px; background: #fff; }}
-    footer a {{ color: #1d4ed8; text-decoration: none; margin: 0 8px; font-weight: 600; }}
-    .mob-bar {{ display: none; position: fixed; bottom: 0; left: 0; right: 0; background: #0b162c; border-top: 2px solid #f59e0b; z-index: 50; padding: 7px 6px; }}
-    .mob-bar-in {{ display: grid; grid-template-columns: repeat(4, 1fr); text-align: center; gap: 4px; }}
-    .mob-bar a {{ color: #e2e8f0; text-decoration: none; font-size: 11.5px; font-weight: 700; padding: 4px 2px; border-radius: 6px; }}
-    @media (max-width: 680px) {{
-      .post-shell {{ padding: 16px; }}
-      h1 {{ font-size: 21px; }}
-      nav.main-nav {{ display: none; }}
-      .mob-bar {{ display: block; }}
+    html, body {{ width: 100%; background: var(--paper); color: var(--ink); }}
+    body {{ font-family: var(--sans); font-size: 15.5px; line-height: 1.72; -webkit-font-smoothing: antialiased; }}
+    a {{ color: inherit; text-decoration: none; }}
+    a:hover {{ color: var(--accent-blue); }}
+    img {{ max-width: 100%; height: auto; }}
+
+    /* 1. Ultra-Slim Newspaper Edition Bar (Matches index.html) */
+    .edition-bar {{ background: var(--paper-alt); border-bottom: 1px solid var(--rule); font-size: 12px; color: var(--muted); }}
+    .edition-in {{ max-width: 1240px; margin: 0 auto; padding: 6px 16px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }}
+    .ed-left {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+    .dot-live {{ width: 7px; height: 7px; border-radius: 50%; background: #9ca3af; display: inline-block; }}
+    .dot-live.open {{ background: #16a34a; box-shadow: 0 0 6px #16a34a; }}
+    .ed-langs {{ display: flex; align-items: center; gap: 4px; }}
+    .lang-btn {{ background: transparent; border: 1px solid transparent; color: var(--muted); font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: 3px; text-decoration: none; }}
+    .lang-btn.active {{ background: var(--ink); color: var(--paper); font-weight: 700; }}
+
+    /* 2. Crisp Single-Row Newspaper Masthead */
+    .masthead {{ background: var(--paper); border-bottom: 2px solid var(--rule-strong); position: sticky; top: 0; z-index: 90; }}
+    .mast-in {{ max-width: 1240px; margin: 0 auto; padding: 10px 16px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; }}
+    .icon-btn {{ background: transparent; border: 1px solid var(--rule); color: var(--ink); width: 36px; height: 36px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 17px; font-weight: 700; }}
+    .icon-btn:hover {{ background: var(--paper-alt); }}
+    .mast-brand {{ display: inline-flex; align-items: center; justify-content: center; gap: 9px; }}
+    .mast-brand img {{ width: 30px; height: 30px; border-radius: 6px; object-fit: cover; }}
+    .mast-name {{ font-family: var(--serif); font-size: 24px; font-weight: 900; letter-spacing: -0.5px; color: var(--ink); line-height: 1; }}
+    .mast-name span {{ color: var(--accent); }}
+    .mast-right {{ display: flex; align-items: center; gap: 6px; }}
+
+    /* 3. Clean Section Strip */
+    .section-strip {{ background: var(--paper); border-bottom: 1px solid var(--rule); }}
+    .sec-nav-in {{ max-width: 1240px; margin: 0 auto; padding: 0 16px; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }}
+    .sec-nav-in::-webkit-scrollbar {{ display: none; }}
+    .sec-nav-in a {{ padding: 10px 11px; font-size: 12.8px; font-weight: 700; color: var(--ink-soft); white-space: nowrap; border-bottom: 2px solid transparent; }}
+    .sec-nav-in a:hover {{ color: var(--accent); border-bottom-color: var(--accent); }}
+    .sec-nav-in a.sec-tool-link {{ color: var(--accent-green); }}
+
+    /* 4. Live Indices Ticker Strip */
+    .ticker-bar {{ background: var(--paper-alt); border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }}
+    .ticker-in {{ max-width: 1240px; margin: 0 auto; padding: 7px 16px; display: flex; align-items: center; gap: 16px; overflow-x: auto; scrollbar-width: none; font-size: 12.5px; }}
+    .ticker-in::-webkit-scrollbar {{ display: none; }}
+    .idx-item {{ display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding-right: 16px; border-right: 1px solid var(--rule); }}
+    .idx-item:last-child {{ border-right: none; }}
+    .idx-name {{ font-weight: 800; color: var(--ink); }}
+    .idx-val {{ font-weight: 600; color: var(--ink-soft); }}
+    .idx-up {{ color: var(--up); font-weight: 700; }}
+    .idx-dn {{ color: var(--dn); font-weight: 700; }}
+
+    /* Slide-out Drawer Menu */
+    .drawer-backdrop {{ display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 200; }}
+    .drawer-backdrop.open {{ display: block; }}
+    .side-drawer {{ position: fixed; top: 0; left: -300px; width: 285px; height: 100%; background: var(--paper); color: var(--ink); z-index: 210; padding: 18px; overflow-y: auto; transition: left 0.22s ease; border-right: 1px solid var(--rule); }}
+    .side-drawer.open {{ left: 0; }}
+    .drawer-hdr {{ display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 2px solid var(--rule-strong); }}
+    .drawer-grp-title {{ font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.7px; margin: 14px 0 6px 0; }}
+    .drawer-links {{ list-style: none; }}
+    .drawer-links li {{ border-bottom: 1px solid var(--rule); }}
+    .drawer-links a {{ display: block; padding: 9px 2px; font-size: 14px; font-weight: 600; color: var(--ink); }}
+
+    /* 5. Clean Newspaper Article Canvas (No Heavy Grey Card Box) */
+    .article-wrap {{ max-width: 820px; margin: 0 auto; padding: 20px 16px 34px; }}
+    .breadcrumb {{ font-size: 12px; color: var(--muted); margin-bottom: 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }}
+    .breadcrumb a {{ color: var(--muted); font-weight: 600; }}
+    .breadcrumb a:hover {{ color: var(--accent); }}
+    .kicker-row {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }}
+    .kicker {{ font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: var(--accent); }}
+    .verified-tag {{ font-size: 11.5px; font-weight: 700; color: var(--accent-green); }}
+    h1.article-h1 {{ font-family: var(--serif); font-size: 29px; line-height: 1.3; font-weight: 900; color: var(--ink); margin-bottom: 12px; letter-spacing: -0.2px; }}
+    .byline-bar {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 0 12px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin-bottom: 18px; font-size: 13px; color: var(--muted); }}
+    .byline-bar a.author {{ color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }}
+    .share-wa {{ display: inline-flex; align-items: center; gap: 5px; background: #15803d; color: #ffffff !important; font-weight: 700; font-size: 12px; padding: 5px 11px; border-radius: 4px; }}
+    .lead-fig {{ margin: 0 0 18px 0; }}
+    .lead-fig img {{ width: 100%; height: auto; border-radius: 4px; display: block; }}
+    .content {{ color: var(--ink); font-family: var(--sans); }}
+    .content h2, .content h3 {{ font-family: var(--serif); color: var(--ink); }}
+    body.dark-mode .content, body.dark-mode .content p, body.dark-mode .content li, body.dark-mode .content td {{ color: var(--ink-soft) !important; }}
+    body.dark-mode .content h2, body.dark-mode .content h3, body.dark-mode .content strong {{ color: var(--ink) !important; }}
+    body.dark-mode .content div[style*="background:#fff"], body.dark-mode .content div[style*="background: #fff"], body.dark-mode .content div[style*="background:#f8fafc"], body.dark-mode .content div[style*="background: #f8fafc"] {{ background: var(--paper-alt) !important; border-color: var(--rule) !important; }}
+    body.dark-mode .content table tr {{ background: transparent !important; border-color: var(--rule) !important; }}
+    .wa-cta-box {{ margin-top: 24px; padding: 14px 16px; background: var(--paper-alt); border: 1px solid var(--rule); border-left: 4px solid #15803d; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; font-weight: 600; color: var(--ink); }}
+    .wa-cta-box a {{ background: #15803d; color: #ffffff !important; font-weight: 700; font-size: 13px; padding: 8px 15px; border-radius: 4px; white-space: nowrap; }}
+
+    /* Clean Newspaper Footer */
+    .news-footer {{ background: var(--paper-alt); border-top: 3px solid var(--rule-strong); margin-top: 30px; padding: 26px 16px 22px; font-size: 13px; color: var(--muted); text-align: center; }}
+    .ftr-title {{ font-family: var(--serif); font-size: 19px; font-weight: 900; color: var(--ink); margin-bottom: 6px; }}
+    .ftr-title span {{ color: var(--accent); }}
+    .ftr-links {{ margin-top: 10px; display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; }}
+    .ftr-links a {{ color: var(--ink-soft); font-weight: 600; }}
+    .ftr-links a:hover {{ color: var(--accent); }}
+
+    @media (max-width: 720px) {{
+      .edition-in {{ padding: 5px 12px; }}
+      .mast-in {{ padding: 8px 12px; }}
+      .mast-name {{ font-size: 20px; }}
+      .article-wrap {{ padding: 16px 14px 28px; }}
+      h1.article-h1 {{ font-size: 22px; line-height: 1.32; }}
     }}
   </style>
 </head>
 <body>
-  <div class="mm-topstrip">
-    <div class="mm-topstrip-in">
-      <span>NSE / BSE Verified Filings &amp; Equity Desk</span>
-      <span><a href="{url_orders}">Order Tracker</a> &nbsp;|&nbsp; <a href="{url_results}">Quarterly Results</a> &nbsp;|&nbsp; <a href="{url_tools}">Free Tools</a></span>
+  <!-- Slide-out Navigation Drawer -->
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+  <aside class="side-drawer" id="side-drawer" aria-label="All Sections">
+    <div class="drawer-hdr">
+      <strong style="font-family:var(--serif);font-size:18px;">Market Munafa</strong>
+      <button class="icon-btn" id="drawer-close" type="button" aria-label="Close Menu">&times;</button>
+    </div>
+    <div class="drawer-grp-title">Live Dashboards &amp; Tools</div>
+    <ul class="drawer-links">
+      <li><a href="{url_orders}">Corporate Order Wins Tracker</a></li>
+      <li><a href="{url_results}">Quarterly Results Dashboard</a></li>
+      <li><a href="{url_tools}">Free Stock Market Calculators</a></li>
+      <li><a href="{url_score}">Fundamental Scorecard</a></li>
+    </ul>
+    <div class="drawer-grp-title">News Sections</div>
+    <ul class="drawer-links">
+      <li><a href="{self.site_base_url}/">Top Headlines</a></li>
+      <li><a href="{self.site_base_url}/?cat=MARKET%20NEWS">Order Wins &amp; Market News</a></li>
+      <li><a href="{self.site_base_url}/?cat=STOCKS%20RESULT">Quarterly Results</a></li>
+      <li><a href="{self.site_base_url}/?cat=INTRADAY">Intraday &amp; Nifty Pivots</a></li>
+      <li><a href="{self.site_base_url}/?cat=IPO">IPO &amp; Listings</a></li>
+      <li><a href="{self.site_base_url}/?cat=DEBT%20FREE%2010%20STOCKS">Debt-Free 10 Stocks</a></li>
+    </ul>
+    <div class="drawer-grp-title">Policies</div>
+    <ul class="drawer-links">
+      <li><a href="{url_about}">About Us</a></li>
+      <li><a href="{url_contact}">Contact</a></li>
+      <li><a href="{url_privacy}">Privacy Policy</a></li>
+      <li><a href="{url_disclaimer}">Disclaimer</a></li>
+    </ul>
+  </aside>
+
+  <!-- 1. Edition & Language Utility Bar -->
+  <div class="edition-bar">
+    <div class="edition-in">
+      <div class="ed-left">
+        <span id="mkt-dot" class="dot-live"></span>
+        <span id="mkt-status">Markets Desk</span>
+      </div>
+      <div class="ed-langs" aria-label="Article Languages">
+        {ed_langs_html}
+      </div>
     </div>
   </div>
-  <header>
-    <div class="hdr-in">
-      <a class="brand" href="{self.site_base_url}/">MARKET MUNAFA <span class="sub">LIVE DESK</span></a>
-      <nav class="main-nav">
-        <a href="{self.site_base_url}/">Home</a>
-        <a href="{url_orders}">Order Tracker</a>
-        <a href="{url_results}">Quarterly Results</a>
-        <a href="{url_tools}">Free Tools</a>
-        <a href="{url_about}">About</a>
-        <a href="{url_disclaimer}">Disclaimer</a>
-      </nav>
+
+  <!-- 2. Crisp Newspaper Masthead -->
+  <header class="masthead">
+    <div class="mast-in">
+      <button class="icon-btn" id="menu-open-btn" type="button" aria-label="Open Menu">&#9776;</button>
+      <a class="mast-brand" href="{self.site_base_url}/">
+        <img src="{safe_logo}" alt="Market Munafa" />
+        <span class="mast-name">Market <span>Munafa</span></span>
+      </a>
+      <div class="mast-right">
+        <a class="icon-btn" href="{self.site_base_url}/" aria-label="Search">&#128269;</a>
+        <button class="icon-btn" id="dark-mode-btn" type="button" aria-label="Toggle Dark Mode">&#9790;</button>
+      </div>
     </div>
   </header>
-  <main class="wrap">
-    <div class="breadcrumb">
-      <a href="{self.site_base_url}/">Home</a> &rsaquo; <span>{primary_cat}</span>
-    </div>
-    <div class="post-shell">
-      <div class="tag-row">
-        <span class="badge">{primary_cat}</span>
-        <span class="verified-pill">&#10003; {html.escape(lm['verified_badge'])}</span>
-      </div>
-      <h1>{safe_title}</h1>
-      <div class="meta-bar">
-        <div>{lm['pub_label']}: <time datetime="{pub_date}">{pub_display}</time> &nbsp;|&nbsp; {lm['by_label']} <a class="author" href="{url_about}">{safe_author}</a></div>
-        <a class="share-wa" href="{wa_share_href}" target="_blank" rel="noopener noreferrer">{html.escape(lm['share_wa'])}</a>
-      </div>{thumb_block}
-      <div class="content">
-        {body_html}
-      </div>{wa_box}
-    </div>
-  </main>
-  <footer>
-    <p>&copy; {pub_year} Market Munafa | Independent Indian Equity News &amp; Financial Data</p>
-    <p style="margin-top:6px;">
-      <a href="{url_about}">About Us</a> |
-      <a href="{url_contact}">Contact</a> |
-      <a href="{url_privacy}">Privacy Policy</a> |
-      <a href="{url_disclaimer}">Disclaimer</a>
-    </p>
-  </footer>
-  <nav class="mob-bar" aria-label="Mobile Navigation">
-    <div class="mob-bar-in">
-      <a href="{self.site_base_url}/">Home</a>
-      <a href="{url_orders}">Orders</a>
-      <a href="{url_results}">Results</a>
-      <a href="{url_tools}">Tools</a>
+
+  <!-- 3. Clean Horizontal Section Tabs -->
+  <nav class="section-strip" aria-label="News Sections">
+    <div class="sec-nav-in">
+      <a href="{self.site_base_url}/">Top News</a>
+      <a href="{self.site_base_url}/?cat=MARKET%20NEWS">Order Wins</a>
+      <a href="{self.site_base_url}/?cat=STOCKS%20RESULT">Results</a>
+      <a href="{self.site_base_url}/?cat=INTRADAY">Nifty &amp; Intraday</a>
+      <a href="{self.site_base_url}/?cat=IPO">IPO</a>
+      <a href="{self.site_base_url}/?cat=DEBT%20FREE%2010%20STOCKS">Debt-Free</a>
+      <a class="sec-tool-link" href="{url_orders}">Order Tracker &#8599;</a>
+      <a class="sec-tool-link" href="{url_results}">Results Hub &#8599;</a>
+      <a class="sec-tool-link" href="{url_tools}">Calculators &#8599;</a>
+      <a class="sec-tool-link" href="{url_score}">Scorecard &#8599;</a>
     </div>
   </nav>
+
+  <!-- 4. Sleek Live NSE/BSE Indices Bar -->
+  <div class="ticker-bar" id="mm-live-strip" style="display:none;">
+    <div class="ticker-in" id="mm-live-indices"></div>
+  </div>
+
+  <!-- 5. Clean Newspaper Article Canvas -->
+  <main class="article-wrap">
+    <div class="breadcrumb">
+      <a href="{self.site_base_url}/">Home</a> &rsaquo; <a href="{cat_href}">{primary_cat}</a>
+    </div>
+    <div class="kicker-row">
+      <a class="kicker" href="{cat_href}">{primary_cat}</a>
+      <span class="verified-tag">&#10003; {html.escape(lm['verified_badge'])}</span>
+    </div>
+    <h1 class="article-h1">{safe_title}</h1>
+    <div class="byline-bar">
+      <div>{lm['pub_label']}: <time datetime="{pub_date}">{pub_display}</time> &nbsp;&bull;&nbsp; {lm['by_label']} <a class="author" href="{url_about}">{safe_author}</a></div>
+      <a class="share-wa" href="{wa_share_href}" target="_blank" rel="noopener noreferrer">{html.escape(lm['share_wa'])}</a>
+    </div>{thumb_block}
+    <div class="content">
+      {body_html}
+    </div>{wa_box}
+  </main>
+
+  <footer class="news-footer">
+    <div class="ftr-title">Market <span>Munafa</span></div>
+    <p>&copy; {pub_year} Market Munafa &bull; Independent Indian Equity News &amp; Financial Data</p>
+    <div class="ftr-links">
+      <a href="{url_orders}">Order Tracker</a>
+      <a href="{url_results}">Results Hub</a>
+      <a href="{url_tools}">Calculators</a>
+      <a href="{url_about}">About Us</a>
+      <a href="{url_contact}">Contact</a>
+      <a href="{url_privacy}">Privacy Policy</a>
+      <a href="{url_disclaimer}">Disclaimer</a>
+    </div>
+  </footer>
+
+  <script>
+    (function () {{
+      var dr = document.getElementById("side-drawer");
+      var bd = document.getElementById("drawer-backdrop");
+      function closeDr() {{ dr.classList.remove("open"); bd.classList.remove("open"); }}
+      document.getElementById("menu-open-btn").addEventListener("click", function () {{ dr.classList.add("open"); bd.classList.add("open"); }});
+      document.getElementById("drawer-close").addEventListener("click", closeDr);
+      bd.addEventListener("click", closeDr);
+
+      var darkBtn = document.getElementById("dark-mode-btn");
+      if (localStorage.getItem("mm_dark") === "1") {{
+        document.body.classList.add("dark-mode");
+        darkBtn.innerHTML = "&#9728;";
+      }}
+      darkBtn.addEventListener("click", function () {{
+        document.body.classList.toggle("dark-mode");
+        var isDark = document.body.classList.contains("dark-mode");
+        localStorage.setItem("mm_dark", isDark ? "1" : "0");
+        darkBtn.innerHTML = isDark ? "&#9728;" : "&#9790;";
+      }});
+
+      var istNow = new Date(new Date().toLocaleString("en-US", {{ timeZone: "Asia/Kolkata" }}));
+      var day = istNow.getDay(), mins = istNow.getHours() * 60 + istNow.getMinutes();
+      var isOpen = (day >= 1 && day <= 5) && (mins >= 555 && mins <= 930);
+      document.getElementById("mkt-dot").classList.toggle("open", isOpen);
+      document.getElementById("mkt-status").textContent = isOpen ? "Markets Live" : "Markets Desk";
+
+      function esc(s) {{ return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }}
+      fetch("{safe_ticker_url}")
+        .then(function (r) {{ return r.ok ? r.json() : null; }})
+        .then(function (data) {{
+          if (!data || !Array.isArray(data.indices) || !data.indices.length) return;
+          var box = document.getElementById("mm-live-indices");
+          box.innerHTML = data.indices.map(function (idx) {{
+            var cls = idx.isUp ? "idx-up" : "idx-dn";
+            var arrow = idx.isUp ? "&#9650;" : "&#9660;";
+            return '<span class="idx-item"><span class="idx-name">' + esc(idx.name) + '</span><span class="idx-val">' + esc(idx.priceStr) + '</span><span class="' + cls + '">' + arrow + ' ' + esc(idx.pctStr) + '</span></span>';
+          }}).join("");
+          document.getElementById("mm-live-strip").style.display = "block";
+        }})
+        .catch(function () {{}});
+    }})();
+  </script>
 </body>
 </html>
 """
