@@ -1231,7 +1231,7 @@ def compute_sebi_safe_analytics(company_names, order_val_cr, screener_info, exis
                 "ta": "அதிக வருவாய் தாக்கம் (High Impact)",
                 "te": "అధిక ఆదాయ ప్రభావం (High Impact)",
             }
-            impact_color = "#059669"
+            impact_color = "#b91c1c"
         elif ratio_pct >= 1.0:
             impact_levels = {
                 "en": "Moderate Business Impact",
@@ -1240,7 +1240,7 @@ def compute_sebi_safe_analytics(company_names, order_val_cr, screener_info, exis
                 "ta": "மிதமான வணிகத் தாக்கம் (Moderate)",
                 "te": "మధ్యస్థ వ్యాపార ప్రభావం (Moderate)",
             }
-            impact_color = "#0284c7"
+            impact_color = "#111827"
         else:
             impact_levels = {
                 "en": "Routine Order Addition",
@@ -3278,19 +3278,19 @@ def render_sebi_safe_outlook_box(analytics, triggers, risks, lang_code, short_co
     if trig_li or risk_li:
         tr_block = f"""
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px; margin-top:14px;">
-          <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:8px; padding:12px 14px;">
-            <div style="font-size:13.5px; font-weight:800; color:#166534; margin-bottom:7px;">&#9650; {html.escape(trig_lbl)}</div>
-            <ul style="margin:0; padding-left:18px; font-size:13.5px; color:#1e293b; line-height:1.65;">{trig_li}</ul>
+          <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #b91c1c; border-radius:8px; padding:12px 14px;">
+            <div style="font-size:13.5px; font-weight:800; color:#111827; margin-bottom:7px;"><span style="color:#b91c1c;">&#9650;</span> {html.escape(trig_lbl)}</div>
+            <ul style="margin:0; padding-left:20px; font-size:13.5px; color:#1e293b; line-height:1.65;">{trig_li}</ul>
           </div>
-          <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:12px 14px;">
-            <div style="font-size:13.5px; font-weight:800; color:#92400e; margin-bottom:7px;">&#9888; {html.escape(risk_lbl)}</div>
-            <ul style="margin:0; padding-left:18px; font-size:13.5px; color:#1e293b; line-height:1.65;">{risk_li}</ul>
+          <div style="background:#fffafa; border:1px solid #fecaca; border-left:4px solid #b91c1c; border-radius:8px; padding:12px 14px;">
+            <div style="font-size:13.5px; font-weight:800; color:#b91c1c; margin-bottom:7px;">&#9888; {html.escape(risk_lbl)}</div>
+            <ul style="margin:0; padding-left:20px; font-size:13.5px; color:#1e293b; line-height:1.65;">{risk_li}</ul>
           </div>
         </div>
         """
 
     return f"""
-    <div style="margin:24px 0 20px 0; background:#ffffff; border:1.5px solid #cbd5e1; border-top:4px solid #0f172a; border-radius:10px; padding:16px 18px; box-shadow:0 2px 8px rgba(15,23,42,0.04);">
+    <div style="margin:24px 0 20px 0; background:#ffffff; border:1.5px solid #cbd5e1; border-top:4px solid #b91c1c; border-radius:10px; padding:16px 18px; box-shadow:0 2px 8px rgba(15,23,42,0.04);">
       <div style="font-size:17px; font-weight:800; color:#0f172a; margin-bottom:12px;">{html.escape(box_title)}</div>
       <div style="display:grid; gap:8px; font-size:14px; color:#334155;">
         <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:9px 12px;">
@@ -3298,7 +3298,7 @@ def render_sebi_safe_outlook_box(analytics, triggers, risks, lang_code, short_co
         </div>
         {f'<div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:9px 12px;"><span style="color:#64748b; font-weight:700;">{html.escape(zone_lbl)}:</span> <strong style="color:#0f172a;">{html.escape(zone_val)}</strong></div>' if zone_val != '-' else ''}
         <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:9px 12px;">
-          <span style="color:#64748b; font-weight:700;">{html.escape(mom_lbl)}:</span> <strong style="color:#0f766e;">{html.escape(mom_val)}</strong>
+          <span style="color:#64748b; font-weight:700;">{html.escape(mom_lbl)}:</span> <strong style="color:#b91c1c;">{html.escape(mom_val)}</strong>
         </div>
       </div>
       {tr_block}
@@ -3420,7 +3420,7 @@ def render_screener_snapshot(screener_info, lang_code="en"):
     tr_html = "".join(f"<tr><td><strong>{html.escape(k)}</strong></td><td>{html.escape(v)}</td></tr>" for k, v in rows)
     return f"""
     <div style="margin:20px 0 22px 0;">
-      <div style="font-size:15.5px; font-weight:800; color:#0f172a; margin-bottom:8px;">{html.escape(title_txt)}</div>
+      <h2 style="font-size:18px; font-weight:800; color:#0f172a; margin:0 0 10px 0; border-left:4px solid #b91c1c; padding-left:10px; line-height:1.35;">{html.escape(title_txt)}</h2>
       <div class="mm-table-wrap">
         <table>
           <thead><tr><th>{html.escape(th_metric)}</th><th>{html.escape(th_val)}</th></tr></thead>
@@ -3549,7 +3549,7 @@ def build_single_lang_article_html(
             ensure_ascii=False,
         )
         pending_notice_html = f"""
-  <div id="mm-pending-{uid_short}-{lang_code}" role="status" aria-live="polite" style="display:none; background:#fffbeb; border:1.5px solid #f59e0b; border-left:4px solid #d97706; color:#92400e; border-radius:8px; padding:12px 16px; margin:-10px 0 20px 0; font-size:14.5px; font-weight:700; text-align:center; line-height:1.6;"></div>
+  <div id="mm-pending-{uid_short}-{lang_code}" role="status" aria-live="polite" style="display:none; background:#fef2f2; border:1.5px solid #fecaca; border-left:4px solid #b91c1c; color:#991b1b; border-radius:8px; padding:12px 16px; margin:-10px 0 20px 0; font-size:14.5px; font-weight:700; text-align:center; line-height:1.6;"></div>
   <script>
     (function(){{
       var m = {pending_map_json};
@@ -3571,16 +3571,16 @@ def build_single_lang_article_html(
         if rp_url.startswith("/"):
             rp_url = f"{SITE_BASE_URL}{rp_url}"
         if rp_url and rp_title:
-            links_li += f"<li style='margin-bottom:8px;'><a href='{html.escape(rp_url, quote=True)}' style='color:#1d4ed8; font-weight:600; text-decoration:none;'>{html.escape(rp_title)}</a></li>"
+            links_li += f"<li style='margin-bottom:8px;'><a href='{html.escape(rp_url, quote=True)}' class='mm-theme-link' style='color:#b91c1c; font-weight:700; text-decoration:none;'>{html.escape(rp_title)}</a></li>"
 
     related_html = f"""
-    <div style="margin-top:26px; padding:16px 18px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
+    <div class="mm-also-read" style="margin-top:26px; padding:16px 18px; background:#fffafa; border:1px solid #fecaca; border-left:4px solid #b91c1c; border-radius:8px;">
       <div style="font-size:16.5px; font-weight:800; color:#0f172a; margin-bottom:10px;">{html.escape(ui['also_read'])}</div>
-      <ul style="margin:0; padding-left:20px; line-height:1.7;">
+      <ul style="margin:0; padding-left:22px; line-height:1.75;">
         {links_li}
-        <li style="margin-bottom:6px;"><a href="{SITE_BASE_URL}/orders" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['tracker_link'])}</a></li>
-        <li style="margin-bottom:6px;"><a href="{SITE_BASE_URL}/tools#research" style="color:#0f766e; font-weight:700; text-decoration:none;">{html.escape(ui['research_link'])}</a></li>
-        <li><a href="{SITE_BASE_URL}/tools" style="color:#1d4ed8; font-weight:600; text-decoration:none;">{html.escape(ui['calc_link'])}</a></li>
+        <li style="margin-bottom:6px;"><a href="{SITE_BASE_URL}/orders" class="mm-theme-link" style="color:#b91c1c; font-weight:700; text-decoration:none;">{html.escape(ui['tracker_link'])}</a></li>
+        <li style="margin-bottom:6px;"><a href="{SITE_BASE_URL}/tools#research" class="mm-theme-link" style="color:#b91c1c; font-weight:700; text-decoration:none;">{html.escape(ui['research_link'])}</a></li>
+        <li><a href="{SITE_BASE_URL}/tools" class="mm-theme-link" style="color:#b91c1c; font-weight:700; text-decoration:none;">{html.escape(ui['calc_link'])}</a></li>
       </ul>
     </div>
     """
@@ -3681,13 +3681,21 @@ def build_single_lang_article_html(
 
 <article id="mm-post-{uid_short}-{lang_code}" data-writing-style="{html.escape(st_key)}" style="font-family: {ui['font_css']}; line-height: 1.85; color: #1e293b;">
   <style>
-    #mm-post-{uid_short}-{lang_code} .mm-table-wrap {{ width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; margin:16px 0 22px 0; border-radius:8px; border:1px solid #cbd5e1; }}
-    #mm-post-{uid_short}-{lang_code} table {{ width:100%; border-collapse:collapse; margin:0; font-size:14.5px; table-layout:auto; }}
-    #mm-post-{uid_short}-{lang_code} th {{ background:#0f172a; color:#ffffff; padding:10px 12px; border:1px solid #cbd5e1; text-align:left; font-weight:600; }}
-    #mm-post-{uid_short}-{lang_code} td {{ padding:10px 12px; border:1px solid #cbd5e1; background:#ffffff; word-break:break-word; }}
-    #mm-post-{uid_short}-{lang_code} tr:nth-child(even) td {{ background:#f8fafc; }}
-    #mm-post-{uid_short}-{lang_code} h2 {{ color:#0f172a; font-size:20px; margin:24px 0 10px 0; border-left:4px solid {accent_color}; padding-left:10px; line-height:1.4; }}
+    #mm-post-{uid_short}-{lang_code} .mm-table-wrap {{ width:100% !important; overflow-x:auto !important; -webkit-overflow-scrolling:touch; margin:16px 0 22px 0 !important; border-radius:8px !important; border:1px solid #cbd5e1 !important; background:#ffffff; }}
+    #mm-post-{uid_short}-{lang_code} table {{ width:100% !important; min-width:440px; border-collapse:collapse !important; margin:0 !important; font-size:14px !important; line-height:1.5 !important; table-layout:auto; }}
+    #mm-post-{uid_short}-{lang_code} th {{ background:#111827 !important; color:#ffffff !important; padding:10px 12px !important; border:1px solid #334155 !important; border-bottom:2.5px solid #b91c1c !important; text-align:left !important; font-weight:700 !important; white-space:nowrap; }}
+    #mm-post-{uid_short}-{lang_code} td {{ padding:10px 12px !important; border:1px solid #e2e8f0 !important; background:#ffffff; color:#111827; word-break:break-word; vertical-align:top; }}
+    #mm-post-{uid_short}-{lang_code} tbody tr:nth-child(even) td {{ background:#f8fafc !important; }}
+    #mm-post-{uid_short}-{lang_code} h2 {{ color:#0f172a; font-size:20px; margin:24px 0 10px 0; border-left:4px solid {accent_color} !important; padding-left:10px; line-height:1.4; }}
     #mm-post-{uid_short}-{lang_code} p {{ margin-bottom:14px; }}
+    #mm-post-{uid_short}-{lang_code} ul, #mm-post-{uid_short}-{lang_code} ol {{ padding-left:26px !important; list-style-position:outside !important; }}
+    #mm-post-{uid_short}-{lang_code} li {{ margin-bottom:7px; }}
+    #mm-post-{uid_short}-{lang_code} a.mm-theme-link {{ color:#b91c1c !important; text-decoration:none; }}
+    #mm-post-{uid_short}-{lang_code} a.mm-theme-link:hover {{ color:#991b1b !important; text-decoration:underline !important; }}
+    body.dark-mode #mm-post-{uid_short}-{lang_code} .mm-table-wrap {{ border-color:#253041 !important; background:#0f141c !important; }}
+    body.dark-mode #mm-post-{uid_short}-{lang_code} td {{ border-color:#253041 !important; background:#0f141c !important; color:#e5e7eb !important; }}
+    body.dark-mode #mm-post-{uid_short}-{lang_code} tbody tr:nth-child(even) td {{ background:#161d28 !important; }}
+    body.dark-mode #mm-post-{uid_short}-{lang_code} a.mm-theme-link {{ color:#f87171 !important; }}
   </style>
 
   <figure style="text-align:center; margin:0 0 16px 0;">
@@ -3716,7 +3724,7 @@ def build_single_lang_article_html(
 
   <hr style="margin:24px 0; border:0; border-top:1px solid #e2e8f0;" />
   <div style="background:#f8fafc; padding:14px 16px; border-radius:8px; border:1px solid #e2e8f0; font-size:13px; color:#475569; line-height:1.65;">
-    <strong>{html.escape(ui['ref_lbl'])}:</strong> <a href="{html.escape(official_link, quote=True)}" target="_blank" rel="nofollow noopener">{html.escape(source_name)} {html.escape(ui['ref_suffix'])}</a><br/>
+    <strong>{html.escape(ui['ref_lbl'])}:</strong> <a href="{html.escape(official_link, quote=True)}" target="_blank" rel="nofollow noopener" class="mm-theme-link" style="color:#b91c1c; font-weight:700; text-decoration:none;">{html.escape(source_name)} {html.escape(ui['ref_suffix'])} &#8599;</a><br/>
     <strong>{html.escape(ui['disclaimer_lbl'])}:</strong> {html.escape(ui['disclaimer_txt'])}
   </div>
 </article>
