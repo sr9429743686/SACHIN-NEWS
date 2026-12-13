@@ -45,6 +45,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: |
           SCRIPT_FILE=$(find . -maxdepth 1 -iname "sachin_news.py" | head -n 1)
           if [ -z "$SCRIPT_FILE" ]; then
@@ -53,18 +55,18 @@ jobs:
             exit 1
           fi
           echo "✅ Running script: $SCRIPT_FILE"
-          python "$SCRIPT_FILE"
+          python -u "$SCRIPT_FILE"
 
       - name: Save History, Quota & Order Draft Cache
         if: always()
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "MarketMunafa Bot"
-          for f in posted_history.json .gemini_quota_state.json .order_draft_cache.json; do
+          for f in posted_history.json .gemini_quota_state.json .order_draft_cache.json .used_thumb_photos.json; do
             if [ -f "$f" ]; then
               git add "$f"
             fi
           done
-          git diff --cached --quiet || git commit -m "Update order history, quota & draft cache"
+          git diff --cached --quiet || git commit -m "Update order history, quota, draft & thumb cache"
           git pull --rebase || true
           git push || true
