@@ -1,20 +1,22 @@
 """
-news_photo_thumb.py — 100% Copyright-Safe, Non-Repeating Editorial 1280x720 Thumbnail Engine
-=============================================================================================
+news_photo_thumb.py — 100% Copyright-Safe, Topic-Verified, Non-Repeating Editorial 1280x720 Thumbnail Engine
+============================================================================================================
 Used across all Market Munafa bots:
   - market_pulse_bot.py
   - SACHIN_NEWS.PY (Order Wins)
   - bse_pdf_bot.py (Quarterly Results)
   - Intraday_bot.py (Nifty & Bank Nifty Pivots)
 
-Copyright & AdSense / Google Discover Safety Rules:
-  1. Pexels Official API (PEXELS_API_KEY) — Free Commercial Pexels License (no attribution required).
-  2. Pixabay Official API (PIXABAY_API_KEY, optional) — Free Commercial Pixabay Content License.
-  3. Wikimedia Commons API — STRICTLY filtered to CC0 / Public Domain ONLY (rejects CC-BY, CC-BY-SA,
-     Fair Use, and all copyrighted/attribution-restricted images).
-  4. Local Original Editorial Canvas Fallback (6 rotating themes) — 100% original generated graphic.
-  5. Persistent Anti-Repeat History (.used_thumb_photos.json) — remembers last 250 used photo IDs
-     and rotates search pages & queries so every post gets a fresh, unique real photo.
+Strict Relevance & Copyright Rules:
+  1. Pexels Official API (PEXELS_API_KEY) — Free Commercial Pexels License + strict `alt`/URL relevance gate.
+  2. Pixabay Official API (PIXABAY_API_KEY, optional) — Free Commercial License + strict `tags` relevance gate.
+  3. Wikimedia Commons API — STRICTLY CC0 / Public Domain ONLY, with HARD block on US Military / DVIDS
+     (`PD-USGov-Military`, soldiers, army, troops, uniforms) for all non-defence posts + strict 2-keyword
+     topic relevance check on Title + Categories + ImageDescription!
+  4. Sector-Specific Original Editorial Financial Canvas Fallback — 100% copyright-free, Bloomberg/Mint style
+     financial visuals (candlesticks, bullion bars, bank columns, corporate skyline) — NEVER an unrelated photo!
+  5. Persistent Anti-Repeat History (.used_thumb_photos.json) — remembers last 250 used photo IDs so
+     photos never repeat back-to-back.
 """
 
 import hashlib
@@ -24,7 +26,6 @@ import math
 import os
 import random
 import re
-import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
@@ -38,139 +39,227 @@ MAX_REMEMBERED_PHOTOS = 250
 THUMB_W, THUMB_H = 1280, 720
 
 HTTP_HEADERS = {
-    "User-Agent": "MarketMunafaEditorialBot/2.0 (https://marketmunafa.com; editorial-thumbnails)",
+    "User-Agent": "MarketMunafaEditorialBot/2.1 (https://marketmunafa.com; editorial-thumbnails)",
     "Accept": "application/json, image/*;q=0.9, */*;q=0.8",
 }
 
-# Rich, multi-angle sector photo query pools (6-8 distinct visual angles per sector for daily freshness)
-SECTOR_QUERY_POOLS = [
-    ("credit_card", r"\b(credit\s*card|debit\s*card|lounge|cashback|rupay|visa|mastercard|card\s+rules?)\b", [
-        "credit card contactless payment terminal",
-        "online shopping credit card laptop desk",
-        "leather wallet bank cards finance",
-        "payment card smartphone digital banking",
-        "modern retail checkout card payment",
-        "personal finance budget bank cards",
-    ]),
-    ("home_loan", r"\b(home\s*loan|housing\s*loan|mortgage|mclr|fd\s*rate|fixed\s*deposit|interest\s*rate|emi)\b", [
-        "house keys mortgage contract calculator desk",
-        "modern residential apartments architecture exterior",
-        "coins jar savings interest rate growth",
-        "real estate keys home finance planning",
-        "architectural modern home building daylight",
-        "financial planning loan paperwork pen desk",
-    ]),
-    ("banking_rbi", r"\b(rbi|reserve\s+bank|repo\s+rate|mpc|sbi|hdfc|icici|pnb|bank\s+of\s+baroda|union\s+bank|idfc|axis\s+bank|kotak|gramin\s+bank|bank\s+merger|npa|banking)\b", [
-        "classical bank building columns architecture",
-        "indian rupee currency notes finance",
-        "modern corporate bank glass tower skyline",
-        "mobile banking smartphone finance desk",
-        "executive boardroom financial meeting room",
-        "economic policy documents pen calculator",
-        "city financial district skyscrapers daylight",
-    ]),
-    ("gold_silver", r"\b(gold|silver|bullion|comex|mcx|jewel|precious\s+metal|sona|chandi)\b", [
-        "gold bullion bars vault finance",
-        "gold coins stack investment macro",
-        "silver bullion bars precious metal",
-        "gold jewelry luxury coins macro",
-        "precious metals investment finance desk",
-        "shiny gold ingots dark background",
-    ]),
-    ("crude_oil", r"\b(crude|brent|wti|oil|petroleum|ongc|bpcl|hpcl|ioc|refinery|gas)\b", [
-        "oil refinery industrial sunset towers",
-        "offshore oil rig ocean energy",
-        "petroleum storage tanks energy sector",
-        "natural gas pipeline industrial facility",
-        "energy sector industrial plant twilight",
-    ]),
-    ("solar_power", r"\b(solar|wind|renewable|power|grid|transmission|substation|transformer|ntpc|tata\s+power|adani\s+green|energy)\b", [
-        "solar panel farm sunlight renewable energy",
-        "wind turbines clean energy landscape",
-        "high voltage power transmission towers",
-        "hydroelectric dam power generation plant",
-        "modern electrical substation grid infrastructure",
-        "solar photovoltaic array aerial view",
-    ]),
-    ("rail_metro", r"\b(rail|railway|metro|rvnl|irfc|irctc|train|locomotive|track|signalling|station)\b", [
-        "modern express train railway bridge",
-        "elevated metro rail train city",
-        "railway tracks station infrastructure",
-        "high speed passenger train motion",
-        "rail transport freight corridor",
-    ]),
-    ("defence", r"\b(defence|defense|hal|bel|bdl|mazagon|shipyard|navy|aircraft|aerospace|missile|radar|drone|army|military)\b", [
-        "fighter jet aviation runway aerospace",
-        "naval warship ocean maritime defense",
-        "aerospace engineering hangar aircraft",
-        "radar communication tower technology",
-        "shipbuilding dry dock maritime industry",
-    ]),
-    ("infra_epc", r"\b(highway|bridge|infra|construction|epc|road|expressway|tunnel|port|airport|water|irrigation|building|cement|steel)\b", [
-        "highway overpass bridge construction crane",
-        "modern expressway road aerial view",
-        "civil engineering construction site tower crane",
-        "container shipping port maritime logistics",
-        "modern bridge steel architecture river",
-        "steel manufacturing industrial plant",
-    ]),
-    ("pharma_health", r"\b(pharma|hospital|healthcare|medical|drug|clinical|biotech|diagnostic|lab|usfda|medicine)\b", [
-        "pharmaceutical laboratory research microscope",
-        "modern hospital building glass exterior",
-        "medicine production sterile cleanroom",
-        "biotech research scientist laboratory",
-        "healthcare clinic medical technology",
-    ]),
-    ("it_tech", r"\b(software|it\s+services|tcs|infosys|wipro|hcl|tech\s+mahindra|semiconductor|cloud|data\s+center|cyber|telecom|5g)\b", [
-        "modern server data center technology lights",
-        "corporate tech office glass campus",
-        "software engineering monitor workspace",
-        "semiconductor microchip circuit macro",
-        "fiber optic network digital technology",
-    ]),
-    ("auto_ev", r"\b(auto|automobile|ev|electric\s+vehicle|car|truck|tractor|tyre|battery|motors|maruti|tata\s+motors|mahindra|bajaj)\b", [
-        "electric vehicle charging station modern car",
-        "automotive manufacturing assembly robotics",
-        "modern car highway motion automotive",
-        "ev lithium battery technology industry",
-        "commercial truck highway logistics",
-    ]),
-    ("ipo_listing", r"\b(ipo|allotment|subscription|listing|drhp|rhp|registrar|mainboard|sme\s+ipo)\b", [
-        "stock exchange financial district skyline",
-        "investor smartphone stock market app",
-        "financial prospectus calculator pen desk",
-        "modern business tower corporate listing",
-        "stock market ticker board finance hall",
-        "laptop stock chart analytics office",
-    ]),
-    ("results_earnings", r"\b(q[1-4]|quarterly\s+results?|earnings|net\s+profit|revenue|ebitda|pat|dividend|bonus|stock\s+split|buyback)\b", [
-        "financial report quarterly earnings desk",
-        "business analytics chart laptop coffee",
-        "corporate financial statements calculator",
-        "dividend coins finance growth chart",
-        "executive office financial analysis screen",
-        "accounting ledger pen glasses desk",
-    ]),
-    ("intraday_pivots", r"\b(intraday|pivot|nifty|bank\s+nifty|sensex|gift\s+nifty|fii|dii|bulk\s+deal|block\s+deal|closing\s+bell|pre-market|rally|selloff)\b", [
-        "stock market candlestick chart trading monitor",
-        "multi screen trading desk financial office",
-        "mumbai business district skyline buildings",
-        "stock market ticker graph digital screen",
-        "morning coffee financial newspaper laptop",
-        "wall street stock exchange architecture",
-        "bullish stock chart tablet analytics",
-        "financial skyline sunset skyscrapers",
-    ]),
+# Sector definitions: (sector_key, detection_regex, search_queries, required_relevance_keywords)
+SECTOR_CONFIGS = [
+    (
+        "credit_card",
+        r"\b(credit\s*card|debit\s*card|lounge|cashback|rupay|visa|mastercard|card\s+rules?)\b",
+        [
+            "credit card contactless payment terminal",
+            "credit card laptop online banking payment",
+            "payment cards wallet finance desk",
+            "credit card smartphone digital transaction",
+            "contactless bank card retail checkout",
+        ],
+        {"credit", "card", "cards", "payment", "bank", "banking", "wallet", "terminal", "pos", "finance", "shopping", "checkout", "transaction", "atm", "money"},
+    ),
+    (
+        "home_loan",
+        r"\b(home\s*loan|housing\s*loan|mortgage|mclr|fd\s*rate|fixed\s*deposit|interest\s*rate|emi)\b",
+        [
+            "house keys mortgage contract calculator desk",
+            "modern residential apartment building exterior",
+            "savings coins jar interest rate finance",
+            "real estate house model calculator finance",
+            "home mortgage loan paperwork pen desk",
+        ],
+        {"house", "home", "mortgage", "loan", "keys", "property", "real estate", "apartment", "building", "coins", "savings", "calculator", "finance", "bank", "money", "interest"},
+    ),
+    (
+        "banking_rbi",
+        r"\b(rbi|reserve\s+bank|repo\s+rate|mpc|sbi|hdfc|icici|pnb|bank\s+of\s+baroda|union\s+bank|idfc|axis\s+bank|kotak|gramin\s+bank|bank\s+merger|npa|banking)\b",
+        [
+            "bank building classical architecture finance",
+            "indian rupee banknotes currency finance",
+            "modern corporate bank skyscraper skyline",
+            "mobile banking app smartphone finance",
+            "financial district glass towers business",
+            "economic policy report calculator pen desk",
+        ],
+        {"bank", "banking", "rbi", "reserve", "rupee", "currency", "money", "banknotes", "cash", "finance", "financial", "building", "tower", "skyscraper", "office", "economy", "calculator", "atm", "coins"},
+    ),
+    (
+        "gold_silver",
+        r"\b(gold|silver|bullion|comex|mcx|jewel|precious\s+metal|sona|chandi)\b",
+        [
+            "gold bullion bars vault macro",
+            "gold coins stack investment finance",
+            "silver bullion bars precious metal",
+            "gold ingots shiny bullion close up",
+            "gold jewelry coins bullion market",
+        ],
+        {"gold", "silver", "bullion", "ingot", "ingots", "bar", "bars", "coin", "coins", "metal", "precious", "jewelry", "jewellery", "vault", "golden", "treasure"},
+    ),
+    (
+        "crude_oil",
+        r"\b(crude|brent|wti|oil|petroleum|ongc|bpcl|hpcl|ioc|refinery|gas)\b",
+        [
+            "oil refinery industrial plant twilight",
+            "offshore oil rig ocean petroleum",
+            "petroleum storage tanks oil industry",
+            "oil pipeline refinery energy facility",
+        ],
+        {"oil", "refinery", "petroleum", "crude", "gas", "pipeline", "rig", "energy", "industrial", "tank", "fuel", "petrochemical", "factory"},
+    ),
+    (
+        "solar_power",
+        r"\b(solar|wind|renewable|power|grid|transmission|substation|transformer|ntpc|tata\s+power|adani\s+green|energy)\b",
+        [
+            "solar panel farm renewable energy sunlight",
+            "wind turbines clean energy field",
+            "high voltage power transmission towers",
+            "electrical substation power grid infrastructure",
+            "hydroelectric dam power plant water",
+        ],
+        {"solar", "panel", "panels", "wind", "turbine", "turbines", "power", "grid", "electricity", "electrical", "substation", "transmission", "energy", "renewable", "dam", "tower", "pylon"},
+    ),
+    (
+        "rail_metro",
+        r"\b(rail|railway|metro|rvnl|irfc|irctc|train|locomotive|track|signalling|station)\b",
+        [
+            "modern express passenger train railway",
+            "elevated metro rail train bridge",
+            "railway tracks train station infrastructure",
+            "high speed locomotive railway line",
+        ],
+        {"train", "rail", "railway", "metro", "locomotive", "track", "tracks", "station", "railroad", "subway", "transit", "viaduct", "freight"},
+    ),
+    (
+        "defence",
+        r"\b(defence|defense|hal|bel|bdl|mazagon|shipyard|navy|aircraft|aerospace|missile|radar|drone|army|military)\b",
+        [
+            "fighter jet aviation runway aerospace",
+            "naval warship ocean maritime vessel",
+            "aerospace aircraft hangar engineering",
+            "shipbuilding dry dock naval vessel",
+            "radar antenna aerospace technology",
+        ],
+        {"aircraft", "jet", "fighter", "aviation", "aerospace", "navy", "naval", "warship", "ship", "shipyard", "radar", "defense", "defence", "military", "helicopter", "drone", "hangar"},
+    ),
+    (
+        "infra_epc",
+        r"\b(highway|bridge|infra|construction|epc|road|expressway|tunnel|port|airport|water|irrigation|building|cement|steel)\b",
+        [
+            "highway overpass bridge construction crane",
+            "modern expressway highway aerial road",
+            "construction site tower crane civil engineering",
+            "container shipping port cargo cranes",
+            "cable stayed steel bridge architecture",
+            "steel manufacturing factory industrial",
+        ],
+        {"bridge", "highway", "road", "expressway", "construction", "crane", "infrastructure", "port", "cargo", "container", "shipping", "steel", "cement", "tunnel", "airport", "dam", "engineering", "building"},
+    ),
+    (
+        "pharma_health",
+        r"\b(pharma|hospital|healthcare|medical|drug|clinical|biotech|diagnostic|lab|usfda|medicine)\b",
+        [
+            "pharmaceutical laboratory microscope research",
+            "modern hospital building glass facade",
+            "medicine vials pharmaceutical production",
+            "biotech laboratory scientist research",
+        ],
+        {"pharma", "pharmaceutical", "lab", "laboratory", "microscope", "medicine", "medical", "hospital", "clinic", "healthcare", "biotech", "capsule", "tablet", "vial", "research", "science"},
+    ),
+    (
+        "it_tech",
+        r"\b(software|it\s+services|tcs|infosys|wipro|hcl|tech\s+mahindra|semiconductor|cloud|data\s+center|cyber|telecom|5g)\b",
+        [
+            "server room data center technology lights",
+            "modern glass tech office campus",
+            "software coding computer monitor workspace",
+            "semiconductor microchip circuit board macro",
+        ],
+        {"server", "data", "technology", "computer", "laptop", "code", "software", "chip", "microchip", "circuit", "semiconductor", "network", "fiber", "office", "tech", "monitor", "screen", "digital"},
+    ),
+    (
+        "auto_ev",
+        r"\b(auto|automobile|ev|electric\s+vehicle|car|truck|tractor|tyre|battery|motors|maruti|tata\s+motors|mahindra|bajaj)\b",
+        [
+            "electric vehicle charging station modern car",
+            "automotive factory car assembly line",
+            "modern automobile highway driving",
+            "commercial truck highway logistics",
+        ],
+        {"car", "automobile", "automotive", "vehicle", "electric", "charging", "truck", "factory", "assembly", "wheel", "tyre", "tire", "engine", "motor", "highway", "battery"},
+    ),
+    (
+        "ipo_listing",
+        r"\b(ipo|allotment|subscription|listing|drhp|rhp|registrar|mainboard|sme\s+ipo)\b",
+        [
+            "stock market chart laptop screen finance",
+            "financial district skyscrapers business skyline",
+            "stock trading graph analytics monitor",
+            "investor smartphone stock market chart",
+            "business financial report calculator desk",
+            "stock exchange building architecture finance",
+        ],
+        {"stock", "stocks", "market", "exchange", "trading", "chart", "charts", "graph", "candlestick", "finance", "financial", "business", "skyscraper", "skyscrapers", "skyline", "tower", "office", "laptop", "screen", "monitor", "smartphone", "calculator", "investment", "investor", "economy", "corporate", "money", "bse", "nse", "wall street", "mumbai"},
+    ),
+    (
+        "results_earnings",
+        r"\b(q[1-4]|quarterly\s+results?|earnings|net\s+profit|revenue|ebitda|pat|dividend|bonus|stock\s+split|buyback)\b",
+        [
+            "financial statement report calculator desk",
+            "business analytics chart laptop screen",
+            "stock market profit graph monitor office",
+            "corporate financial growth coins chart",
+            "accounting ledger pen calculator finance",
+        ],
+        {"financial", "finance", "chart", "graph", "analytics", "report", "calculator", "laptop", "screen", "monitor", "business", "office", "desk", "coins", "money", "profit", "stock", "market", "accounting", "corporate", "building", "skyline"},
+    ),
+    (
+        "intraday_pivots",
+        r"\b(intraday|pivot|nifty|bank\s+nifty|sensex|gift\s+nifty|fii|dii|bulk\s+deal|block\s+deal|closing\s+bell|pre-market|rally|selloff)\b",
+        [
+            "stock market candlestick chart trading monitor",
+            "multi screen stock trading desk office",
+            "stock exchange ticker screen finance",
+            "mumbai financial skyline skyscrapers business",
+            "bullish stock graph tablet finance desk",
+            "financial newspaper coffee laptop morning",
+        ],
+        {"stock", "stocks", "trading", "trader", "candlestick", "chart", "graph", "market", "exchange", "ticker", "finance", "financial", "monitor", "screen", "laptop", "tablet", "skyscraper", "skyline", "business", "office", "newspaper", "wall street", "mumbai", "nse", "bse"},
+    ),
 ]
 
+DEFAULT_SECTOR_KEY = "general_market"
 DEFAULT_MARKET_QUERIES = [
-    "stock market financial chart monitor",
-    "corporate skyscrapers financial district skyline",
-    "business desk financial newspaper laptop",
-    "stock trading analytics screen modern office",
-    "modern glass office towers business hub",
-    "investment finance calculator chart desk",
+    "stock market candlestick chart monitor",
+    "financial district glass skyscrapers skyline",
+    "business finance desk laptop chart",
+    "stock trading analytics screen office",
+    "corporate finance calculator report desk",
 ]
+DEFAULT_RELEVANCE_WORDS = {
+    "stock", "stocks", "market", "trading", "chart", "graph", "finance", "financial",
+    "business", "office", "skyscraper", "skyline", "tower", "building", "laptop",
+    "monitor", "screen", "calculator", "economy", "money", "bank", "corporate", "investment",
+}
+
+# HARD OFF-TOPIC BLACKLIST for all non-defence posts (strictly prevents military/DVIDS/food/sports/animals!)
+NON_DEFENCE_BANNED_RE = re.compile(
+    r"\b("
+    r"military|army|soldier|soldiers|troop|troops|marine|marines|navy|naval|air\s*force|"
+    r"airman|airmen|sergeant|corporal|colonel|lieutenant|captain|battalion|brigade|infantry|"
+    r"regiment|platoon|uniform|camouflage|camo|combat|weapon|weapons|rifle|gun|guns|tank|"
+    r"artillery|missile|warship|warfare|war|dvids|usgov-military|defense\s+visual|"
+    r"department\s+of\s+defense|u\.?s\.?\s*dod|humvee|armored|armoured|deployment|patrol|"
+    r"kuwait|iraq|afghanistan|ukraine|nato|pentagon|base\s+camp|parade|ceremony\s+guard|"
+    r"police|swat|sheriff|firefighter|ambulance|paramedic|prison|jail|"
+    r"wedding|bride|groom|funeral|cemetery|grave|church\s+bell|cathedral|mosque|temple\s+bell|"
+    r"bikini|swimsuit|lingerie|beach\s+party|surfboard|vacation|"
+    r"dog|puppy|cat|kitten|horse|cow|sheep|goat|lion|tiger|elephant|bird|fish|zoo|wildlife|"
+    r"pizza|burger|cake|pasta|salad|cocktail|beer|wine|restaurant\s+menu|barbecue|"
+    r"football|soccer|basketball|baseball|cricket|tennis|golf|hockey|boxing|wrestling|"
+    r"concert|guitar|violin|orchestra|dancer|ballet|festival|carnival|halloween|costume|"
+    r"protest|riot|demonstration|selfie|toddler|baby|nursery"
+    r")\b",
+    flags=re.IGNORECASE,
+)
 
 # Strict Wikimedia Commons License Whitelist (ONLY CC0 & Public Domain — ZERO attribution/ShareAlike risk!)
 SAFE_WIKIMEDIA_LICENSE_RE = re.compile(
@@ -178,20 +267,38 @@ SAFE_WIKIMEDIA_LICENSE_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
-BAD_WIKIMEDIA_TITLE_WORDS = (
-    "logo", "icon", "flag", "map", "diagram", "chart", "seal", "signature",
-    "portrait", "headshot", "svg", "gif", "vector", "coat of arms", "emblem",
-    "screenshot", "stamp", "poster", "book cover", "certificate", "passport",
+# Military/DVIDS attribution detector in Wikimedia metadata
+WIKIMEDIA_MILITARY_META_RE = re.compile(
+    r"(dvids|defense\s+visual\s+information|pd-usgov-military|u\.?s\.?\s*(?:army|navy|air\s+force|marine|coast\s+guard)|"
+    r"department\s+of\s+defense|national\s+guard|military\s+exercise|armed\s+forces|usaf|usmc|usn\b)",
+    flags=re.IGNORECASE,
 )
 
-# 6 Original Editorial Fallback Palettes (100% locally drawn — zero copyright risk)
+BAD_WIKIMEDIA_TITLE_WORDS = (
+    "logo", "icon", "flag", "map", "diagram", "seal", "signature",
+    "portrait", "headshot", "svg", "gif", "vector", "coat of arms", "emblem",
+    "screenshot", "stamp", "poster", "book cover", "certificate", "passport",
+    "grave", "statue", "memorial", "monument", "painting", "drawing", "sketch",
+)
+
+# Sector-specific original editorial palettes (100% locally generated — zero copyright risk, 100% on-topic!)
+SECTOR_CANVAS_PALETTES = {
+    "gold_silver":      ((26, 20, 10), (64, 46, 14), (217, 119, 6), (250, 204, 21)),
+    "crude_oil":        ((18, 22, 30), (48, 36, 28), (220, 38, 38), (251, 146, 60)),
+    "banking_rbi":      ((10, 24, 52), (22, 52, 96), (185, 28, 28), (250, 204, 21)),
+    "credit_card":      ((15, 23, 42), (38, 52, 82), (220, 38, 38), (96, 165, 250)),
+    "home_loan":        ((14, 30, 42), (28, 66, 78), (185, 28, 28), (52, 211, 153)),
+    "ipo_listing":      ((12, 20, 38), (30, 48, 84), (220, 38, 38), (34, 197, 94)),
+    "results_earnings": ((15, 24, 36), (30, 56, 74), (220, 38, 38), (52, 211, 153)),
+    "intraday_pivots":  ((11, 18, 32), (26, 40, 68), (239, 68, 68), (34, 197, 94)),
+    "solar_power":      ((12, 32, 36), (24, 72, 66), (234, 179, 8), (52, 211, 153)),
+    "defence":          ((18, 24, 34), (42, 52, 68), (185, 28, 28), (148, 163, 184)),
+}
 FALLBACK_PALETTES = [
-    ((11, 22, 44), (26, 52, 92), (239, 68, 68), (250, 204, 21)),    # Deep Navy + Crimson
-    ((17, 24, 39), (42, 54, 74), (220, 38, 38), (245, 158, 11)),    # Charcoal Ink + Amber
-    ((18, 28, 36), (30, 64, 72), (239, 68, 68), (52, 211, 153)),    # Slate Teal + Emerald
-    ((28, 18, 32), (62, 34, 68), (239, 68, 68), (251, 191, 36)),    # Editorial Plum + Gold
-    ((22, 24, 29), (55, 48, 42), (185, 28, 28), (250, 204, 21)),    # Warm Espresso + Gold
-    ((12, 30, 48), (24, 66, 98), (220, 38, 38), (96, 165, 250)),    # Midnight Ocean + Sky
+    ((11, 22, 44), (26, 52, 92), (220, 38, 38), (250, 204, 21)),
+    ((17, 24, 39), (42, 54, 74), (185, 28, 28), (34, 197, 94)),
+    ((18, 28, 36), (30, 64, 72), (220, 38, 38), (52, 211, 153)),
+    ((22, 24, 32), (48, 44, 64), (185, 28, 28), (251, 191, 36)),
 ]
 
 
@@ -236,49 +343,66 @@ def _record_used_photo(photo_id, query_used=""):
 
 
 # ==========================================
-# 2. SMART QUERY SELECTION (DAILY VARIETY)
+# 2. SMART SECTOR DETECTION & STRICT RELEVANCE GATE
 # ==========================================
-def _select_fresh_photo_queries(company_name, headline, badge_text, sub_info, slug_id):
+def _detect_sector_and_queries(company_name, headline, badge_text, sub_info, slug_id):
     blob = f"{company_name} {headline} {badge_text} {sub_info}".strip()
     state = _load_used_photos_state()
     recent_qs = set(state.get("used_queries") or [])
 
-    matched_pool = []
-    for _sec_name, pat, q_list in SECTOR_QUERY_POOLS:
+    sector_key = DEFAULT_SECTOR_KEY
+    base_pool = list(DEFAULT_MARKET_QUERIES)
+    relevance_words = set(DEFAULT_RELEVANCE_WORDS)
+
+    for s_key, pat, q_list, rel_words in SECTOR_CONFIGS:
         if re.search(pat, blob, flags=re.IGNORECASE):
-            matched_pool.extend(q_list)
+            sector_key = s_key
+            base_pool = list(q_list)
+            relevance_words = set(rel_words)
             break
 
-    # If headline itself is already a clean descriptive English photo phrase (from build_dynamic_thumbnail_meta),
-    # include a sanitized version of it in the rotation too!
-    clean_hl = re.sub(r"[^A-Za-z0-9\s]", " ", str(headline or "")).strip()
-    hl_words = [w for w in clean_hl.split() if len(w) >= 3 and w.lower() not in ("the", "and", "for", "with", "from", "update", "news", "india")]
-    if 3 <= len(hl_words) <= 8 and not re.search(r"\b(ltd|limited|rs|cr|crore|q[1-4]|fy\d{2})\b", clean_hl, flags=re.I):
-        custom_q = " ".join(hl_words[:5])
-        if custom_q.lower() not in {x.lower() for x in matched_pool}:
-            matched_pool.insert(0, custom_q)
-
-    base_pool = matched_pool if matched_pool else list(DEFAULT_MARKET_QUERIES)
-    # Prefer queries not used recently
     fresh = [q for q in base_pool if q not in recent_qs]
     stale = [q for q in base_pool if q in recent_qs]
 
-    seed_int = int(hashlib.md5(f"{slug_id}|{datetime.now(IST_TZ).strftime('%Y-%m-%d-%H')}|{blob[:40]}".encode("utf-8")).hexdigest()[:8], 16)
+    seed_int = int(
+        hashlib.md5(f"{slug_id}|{datetime.now(IST_TZ).strftime('%Y-%m-%d-%H')}|{blob[:40]}".encode("utf-8")).hexdigest()[:8],
+        16,
+    )
     rng = random.Random(seed_int)
     rng.shuffle(fresh)
     rng.shuffle(stale)
     ordered = fresh + stale
-    # Append 2 general market fallbacks at the tail
-    fb = list(DEFAULT_MARKET_QUERIES)
-    rng.shuffle(fb)
-    for q in fb[:2]:
-        if q not in ordered:
-            ordered.append(q)
-    return ordered[:6], seed_int
+    return sector_key, ordered[:5], relevance_words, seed_int
+
+
+def _is_photo_relevant_to_sector(meta_text, sector_key, relevance_words, min_matches=1):
+    """
+    HARD RELEVANCE GATE:
+      1) For every non-defence post, instantly rejects any photo mentioning military, army, soldiers,
+         uniforms, DVIDS, weapons, weddings, food, sports, pets, protests, etc.
+      2) Requires at least `min_matches` distinct sector-relevant keywords in the photo's metadata.
+    """
+    txt = " ".join(str(meta_text or "").lower().split())
+    if not txt:
+        return False
+    if sector_key != "defence" and NON_DEFENCE_BANNED_RE.search(txt):
+        return False
+
+    matched = set()
+    for kw in relevance_words:
+        if " " in kw:
+            if kw in txt:
+                matched.add(kw)
+        else:
+            if re.search(rf"\b{re.escape(kw)}\b", txt):
+                matched.add(kw)
+        if len(matched) >= min_matches:
+            return True
+    return False
 
 
 # ==========================================
-# 3. 100% COPYRIGHT-SAFE PHOTO FETCHERS
+# 3. 100% COPYRIGHT-SAFE + TOPIC-VERIFIED PHOTO FETCHERS
 # ==========================================
 def _download_valid_landscape_image(img_url, timeout=14):
     try:
@@ -296,8 +420,8 @@ def _download_valid_landscape_image(img_url, timeout=14):
         return None
 
 
-def _fetch_pexels_copyright_free_photo(queries, used_ids_set, seed_int):
-    """Pexels Official API — Free Commercial Pexels License (no attribution required)."""
+def _fetch_pexels_copyright_free_photo(queries, sector_key, relevance_words, used_ids_set, seed_int):
+    """Pexels Official API — Free Commercial Pexels License + strict `alt`/URL relevance gate."""
     api_key = (os.getenv("PEXELS_API_KEY") or "").strip('"\' ')
     if not api_key:
         return None, "", ""
@@ -306,7 +430,6 @@ def _fetch_pexels_copyright_free_photo(queries, used_ids_set, seed_int):
     rng = random.Random(seed_int + 11)
 
     for q in queries[:4]:
-        # Rotate pages (1..4) so we never keep getting page 1 photo #1!
         pages = [1, 2, 3, 4]
         rng.shuffle(pages)
         for pg in pages[:2]:
@@ -321,7 +444,6 @@ def _fetch_pexels_copyright_free_photo(queries, used_ids_set, seed_int):
                 photos = (r.json() or {}).get("photos") or []
                 if not photos:
                     continue
-                # Filter out already-used photo IDs
                 candidates = []
                 for p in photos:
                     pid = f"pexels:{p.get('id')}"
@@ -329,10 +451,16 @@ def _fetch_pexels_copyright_free_photo(queries, used_ids_set, seed_int):
                         continue
                     w = int(p.get("width") or 0)
                     h = int(p.get("height") or 0)
-                    if w >= 900 and h >= 500 and (w / max(h, 1)) >= 1.25:
-                        src = (p.get("src") or {}).get("large2x") or (p.get("src") or {}).get("landscape") or (p.get("src") or {}).get("large")
-                        if src:
-                            candidates.append((pid, src))
+                    if w < 900 or h < 500 or (w / max(h, 1)) < 1.25:
+                        continue
+                    alt_txt = str(p.get("alt") or "")
+                    page_url = str(p.get("url") or "").replace("-", " ")
+                    meta_blob = f"{alt_txt} {page_url}"
+                    if not _is_photo_relevant_to_sector(meta_blob, sector_key, relevance_words, min_matches=1):
+                        continue
+                    src = (p.get("src") or {}).get("large2x") or (p.get("src") or {}).get("landscape") or (p.get("src") or {}).get("large")
+                    if src:
+                        candidates.append((pid, src))
                 if not candidates:
                     continue
                 rng.shuffle(candidates)
@@ -345,8 +473,8 @@ def _fetch_pexels_copyright_free_photo(queries, used_ids_set, seed_int):
     return None, "", ""
 
 
-def _fetch_pixabay_copyright_free_photo(queries, used_ids_set, seed_int):
-    """Pixabay Official API — Free Commercial Pixabay Content License (no attribution required)."""
+def _fetch_pixabay_copyright_free_photo(queries, sector_key, relevance_words, used_ids_set, seed_int):
+    """Pixabay Official API — Free Commercial Pixabay License + strict `tags` relevance gate."""
     api_key = (os.getenv("PIXABAY_API_KEY") or "").strip('"\' ')
     if not api_key:
         return None, "", ""
@@ -369,6 +497,9 @@ def _fetch_pixabay_copyright_free_photo(queries, used_ids_set, seed_int):
                 pid = f"pixabay:{h_item.get('id')}"
                 if pid in used_ids_set:
                     continue
+                tags_txt = str(h_item.get("tags") or "")
+                if not _is_photo_relevant_to_sector(tags_txt, sector_key, relevance_words, min_matches=1):
+                    continue
                 src = h_item.get("largeImageURL") or h_item.get("webformatURL")
                 if src:
                     candidates.append((pid, src))
@@ -384,11 +515,15 @@ def _fetch_pixabay_copyright_free_photo(queries, used_ids_set, seed_int):
     return None, "", ""
 
 
-def _is_wikimedia_cc0_or_public_domain(extmeta):
+def _strip_tags_simple(s):
+    return " ".join(re.sub(r"<[^>]+>", " ", str(s or "")).split())
+
+
+def _is_wikimedia_cc0_or_public_domain(extmeta, sector_key="general_market"):
     """
-    STRICT COPYRIGHT CHECK for Wikimedia Commons:
-    Allows ONLY CC0 or Public Domain images (zero attribution/ShareAlike obligations).
-    Rejects CC-BY, CC-BY-SA, Fair Use, GFDL, or unknown licenses.
+    STRICT COPYRIGHT + ANTI-MILITARY CHECK for Wikimedia Commons:
+      1) Allows ONLY CC0 or Public Domain (rejects CC-BY, CC-BY-SA, Fair Use, Copyrighted).
+      2) For all non-defence posts, STRICTLY REJECTS US Military / DVIDS (`PD-USGov-Military`) photos!
     """
     if not isinstance(extmeta, dict):
         return False
@@ -396,15 +531,26 @@ def _is_wikimedia_cc0_or_public_domain(extmeta):
     copyrighted = str((extmeta.get("Copyrighted") or {}).get("value") or "").strip().lower()
     if copyrighted == "true" and not lic_short.lower().startswith(("cc0", "cc-zero", "public domain", "pd")):
         return False
-    if not lic_short:
+    if not lic_short or not SAFE_WIKIMEDIA_LICENSE_RE.match(lic_short):
         return False
-    return bool(SAFE_WIKIMEDIA_LICENSE_RE.match(lic_short))
+
+    if sector_key != "defence":
+        meta_check_blob = " ".join([
+            lic_short,
+            _strip_tags_simple((extmeta.get("Credit") or {}).get("value")),
+            _strip_tags_simple((extmeta.get("Artist") or {}).get("value")),
+            _strip_tags_simple((extmeta.get("Categories") or {}).get("value")),
+            _strip_tags_simple((extmeta.get("ImageDescription") or {}).get("value")),
+        ])
+        if WIKIMEDIA_MILITARY_META_RE.search(meta_check_blob):
+            return False
+    return True
 
 
-def _fetch_wikimedia_cc0_photo(queries, used_ids_set, seed_int):
+def _fetch_wikimedia_cc0_photo(queries, sector_key, relevance_words, used_ids_set, seed_int):
     """
-    Wikimedia Commons API — STRICTLY CC0 / Public Domain ONLY!
-    Guarantees 0% copyright / attribution violation risk.
+    Wikimedia Commons API — STRICTLY CC0 / Public Domain ONLY + HARD 2-KEYWORD RELEVANCE GATE!
+    Never allows unrelated DVIDS military/government photos on finance/IPO/banking posts.
     """
     rng = random.Random(seed_int + 37)
     for q in queries[:4]:
@@ -433,7 +579,15 @@ def _fetch_wikimedia_cc0_photo(queries, used_ids_set, seed_int):
                 if w < 900 or h < 500 or (w / max(h, 1)) < 1.25:
                     continue
                 extmeta = ii.get("extmetadata") or {}
-                if not _is_wikimedia_cc0_or_public_domain(extmeta):
+                if not _is_wikimedia_cc0_or_public_domain(extmeta, sector_key=sector_key):
+                    continue
+                full_meta_txt = " ".join([
+                    title.replace("File:", "").replace("_", " "),
+                    _strip_tags_simple((extmeta.get("ImageDescription") or {}).get("value")),
+                    _strip_tags_simple((extmeta.get("Categories") or {}).get("value")),
+                    _strip_tags_simple((extmeta.get("ObjectName") or {}).get("value")),
+                ])
+                if not _is_photo_relevant_to_sector(full_meta_txt, sector_key, relevance_words, min_matches=2):
                     continue
                 pid = f"wiki_cc0:{hashlib.md5(title.encode('utf-8')).hexdigest()[:12]}"
                 if pid in used_ids_set:
@@ -454,7 +608,7 @@ def _fetch_wikimedia_cc0_photo(queries, used_ids_set, seed_int):
 
 
 # ==========================================
-# 4. EDITORIAL CANVAS COMPOSITOR (1280x720)
+# 4. SECTOR-SPECIFIC ORIGINAL EDITORIAL CANVAS (1280x720)
 # ==========================================
 def _load_font(size, serif=False, bold=True):
     if serif:
@@ -493,18 +647,22 @@ def _cover_crop_16x9(img):
     left = (nw - THUMB_W) // 2
     top = int((nh - THUMB_H) * 0.45)
     cropped = resized.crop((left, top, left + THUMB_W, top + THUMB_H))
-    # Subtle contrast & crispness polish for Google Discover
     cropped = ImageEnhance.Contrast(cropped).enhance(1.06)
     return cropped
 
 
-def _build_original_editorial_fallback(seed_int):
-    """100% original locally drawn 1280x720 financial canvas (6 rotating palettes — zero copyright risk)."""
-    top_c, bot_c, accent_c, line_c = FALLBACK_PALETTES[seed_int % len(FALLBACK_PALETTES)]
+def _build_original_editorial_fallback(seed_int, sector_key="general_market"):
+    """
+    100% original, sector-specific Bloomberg/Mint-style 1280x720 financial canvas.
+    ZERO copyright risk, ZERO off-topic images — always matches the exact topic!
+    """
+    top_c, bot_c, accent_c, line_c = SECTOR_CANVAS_PALETTES.get(
+        sector_key, FALLBACK_PALETTES[seed_int % len(FALLBACK_PALETTES)]
+    )
     canvas = Image.new("RGB", (THUMB_W, THUMB_H), top_c)
     draw = ImageDraw.Draw(canvas)
 
-    # Smooth vertical gradient
+    # Smooth editorial gradient
     for y in range(THUMB_H):
         t = y / float(THUMB_H - 1)
         r = int(top_c[0] + (bot_c[0] - top_c[0]) * t)
@@ -512,29 +670,55 @@ def _build_original_editorial_fallback(seed_int):
         b = int(top_c[2] + (bot_c[2] - top_c[2]) * t)
         draw.line([(0, y), (THUMB_W, y)], fill=(r, g, b))
 
-    # Subtle architectural financial grid
-    grid_col = (
-        min(255, top_c[0] + 22),
-        min(255, top_c[1] + 24),
-        min(255, top_c[2] + 28),
-    )
-    for x in range(0, THUMB_W, 80):
+    # Subtle financial terminal grid
+    grid_col = (min(255, top_c[0] + 20), min(255, top_c[1] + 22), min(255, top_c[2] + 28))
+    for x in range(0, THUMB_W, 64):
         draw.line([(x, 0), (x, THUMB_H)], fill=grid_col, width=1)
-    for y in range(0, THUMB_H, 80):
+    for y in range(0, THUMB_H, 64):
         draw.line([(0, y), (THUMB_W, y)], fill=grid_col, width=1)
 
-    # Unique wave/chart motif derived from seed_int
     rng = random.Random(seed_int + 77)
-    pts = []
-    cur_y = rng.randint(360, 470)
-    for step in range(22):
-        x = int(step * (THUMB_W / 21.0))
-        cur_y = max(145, min(500, cur_y + rng.randint(-46, 36)))
-        pts.append((x, cur_y))
-    if len(pts) >= 2:
-        draw.line(pts, fill=line_c, width=4)
-        for px, py in pts[::3]:
-            draw.ellipse([(px - 5, py - 5), (px + 5, py + 5)], fill=accent_c)
+
+    if sector_key == "gold_silver":
+        # Stylized bullion bars silhouette on right side
+        for idx, (bx, by, bw, bh) in enumerate([(720, 290, 230, 88), (970, 290, 230, 88), (845, 190, 230, 88)]):
+            draw.polygon([(bx + 22, by), (bx + bw - 22, by), (bx + bw, by + bh), (bx, by + bh)], fill=(180, 130, 28), outline=(250, 204, 21))
+            draw.polygon([(bx + 32, by + 10), (bx + bw - 32, by + 10), (bx + bw - 14, by + bh - 12), (bx + 14, by + bh - 12)], fill=(217, 165, 38))
+    elif sector_key in ("banking_rbi", "credit_card", "home_loan"):
+        # Minimalist classical bank pillars / architectural graphic on right side
+        draw.polygon([(740, 180), (1180, 180), (960, 105)], fill=(38, 66, 112), outline=(250, 204, 21))
+        draw.rectangle([(730, 180), (1190, 202)], fill=(52, 84, 134))
+        for px in (780, 885, 990, 1095):
+            draw.rectangle([(px, 202), (px + 44, 430)], fill=(34, 60, 104), outline=(96, 165, 250))
+        draw.rectangle([(720, 430), (1200, 456)], fill=(52, 84, 134))
+    else:
+        # Stock Market / IPO / Results: Modern Candlestick + Volume Bar Chart + Moving Average
+        base_x = 120
+        cur_p = rng.randint(320, 410)
+        ma_pts = []
+        for i in range(26):
+            cx = base_x + i * 42
+            delta = rng.randint(-38, 42)
+            open_y = cur_p
+            close_y = max(135, min(465, open_y - delta))
+            cur_p = close_y
+            high_y = max(115, min(open_y, close_y) - rng.randint(10, 32))
+            low_y = min(490, max(open_y, close_y) + rng.randint(10, 32))
+            is_bull = close_y <= open_y
+            c_col = (34, 197, 94) if is_bull else (239, 68, 68)
+            # Subtle volume bar at bottom
+            vh = rng.randint(25, 95)
+            v_col = (24, 90, 62) if is_bull else (110, 32, 38)
+            draw.rectangle([(cx - 10, 520 - vh), (cx + 10, 520)], fill=v_col)
+            # Wick & Candle body
+            draw.line([(cx, high_y), (cx, low_y)], fill=c_col, width=3)
+            top_b, bot_b = min(open_y, close_y), max(open_y, close_y)
+            if bot_b - top_b < 6:
+                bot_b = top_b + 6
+            draw.rectangle([(cx - 11, top_b), (cx + 11, bot_b)], fill=c_col)
+            ma_pts.append((cx, int((open_y + close_y) / 2)))
+        if len(ma_pts) >= 2:
+            draw.line(ma_pts, fill=(250, 204, 21), width=4)
 
     return canvas
 
@@ -562,7 +746,6 @@ def _wrap_text_pixels(draw, text, font, max_width, max_lines=2):
                 break
     if cur:
         lines.append(cur)
-    # Trim final line cleanly if overflowing
     if lines:
         last = lines[-1]
         while len(last) > 10 and (draw.textbbox((0, 0), last, font=font)[2] - draw.textbbox((0, 0), last, font=font)[0]) > max_width:
@@ -582,7 +765,8 @@ def create_editorial_news_thumbnail(
 ):
     """
     Creates a 1280x720 high-CTR editorial thumbnail using a FRESH, NON-REPEATING,
-    100% COPYRIGHT-SAFE real photograph (Pexels -> Pixabay -> Wikimedia CC0/PD -> Original Canvas).
+    100% COPYRIGHT-SAFE & TOPIC-VERIFIED real photograph:
+      Pexels (alt-verified) -> Pixabay (tags-verified) -> Wikimedia CC0/PD (strict 2-kw & anti-DVIDS) -> Sector Editorial Canvas.
     Returns the local filepath of the saved JPEG.
     """
     out_dir = output_dir or THUMB_DIR
@@ -590,35 +774,60 @@ def create_editorial_news_thumbnail(
 
     state = _load_used_photos_state()
     used_ids_set = set(state.get("used_ids") or [])
-    queries, seed_int = _select_fresh_photo_queries(company_name, headline, badge_text, sub_info, slug_id)
+    sector_key, queries, relevance_words, seed_int = _detect_sector_and_queries(
+        company_name, headline, badge_text, sub_info, slug_id
+    )
 
     photo_img = None
     photo_id = ""
     used_q = ""
+    src_label = "EditorialCanvas"
 
-    # 1. Pexels Official API (Free Commercial License)
-    photo_img, photo_id, used_q = _fetch_pexels_copyright_free_photo(queries, used_ids_set, seed_int)
+    if not (os.getenv("PEXELS_API_KEY") or "").strip('"\' '):
+        print("   ℹ️ [Thumb] PEXELS_API_KEY secret not set — checking Pixabay / strict Wikimedia CC0 / Sector Canvas.")
 
-    # 2. Pixabay Official API (Free Commercial License, if key configured)
+    # 1. Pexels Official API (Free Commercial License + strict alt relevance gate)
+    photo_img, photo_id, used_q = _fetch_pexels_copyright_free_photo(
+        queries, sector_key, relevance_words, used_ids_set, seed_int
+    )
+    if photo_img is not None:
+        src_label = "Pexels"
+
+    # 2. Pixabay Official API (Free Commercial License + strict tags relevance gate)
     if photo_img is None:
-        photo_img, photo_id, used_q = _fetch_pixabay_copyright_free_photo(queries, used_ids_set, seed_int)
+        photo_img, photo_id, used_q = _fetch_pixabay_copyright_free_photo(
+            queries, sector_key, relevance_words, used_ids_set, seed_int
+        )
+        if photo_img is not None:
+            src_label = "Pixabay"
 
-    # 3. Wikimedia Commons (STRICTLY CC0 / Public Domain ONLY!)
+    # 3. Wikimedia Commons (STRICTLY CC0/PD + Anti-DVIDS + 2-keyword relevance check!)
     if photo_img is None:
-        photo_img, photo_id, used_q = _fetch_wikimedia_cc0_photo(queries, used_ids_set, seed_int)
+        photo_img, photo_id, used_q = _fetch_wikimedia_cc0_photo(
+            queries, sector_key, relevance_words, used_ids_set, seed_int
+        )
+        if photo_img is not None:
+            src_label = "WikimediaCC0"
 
-    # 4. If all photos in recent history were exhausted, relax history once for Pexels/Pixabay before falling back
+    # 4. Relax anti-repeat history once for Pexels/Pixabay only if all recent IDs were exhausted
     if photo_img is None and len(used_ids_set) > 20:
-        photo_img, photo_id, used_q = _fetch_pexels_copyright_free_photo(queries, set(), seed_int + 99)
+        photo_img, photo_id, used_q = _fetch_pexels_copyright_free_photo(
+            queries, sector_key, relevance_words, set(), seed_int + 99
+        )
+        if photo_img is not None:
+            src_label = "Pexels(recycled)"
 
     if photo_img is not None:
         base = _cover_crop_16x9(photo_img)
         _record_used_photo(photo_id, used_q)
     else:
-        base = _build_original_editorial_fallback(seed_int)
-        _record_used_photo(f"fallback:{seed_int % len(FALLBACK_PALETTES)}", queries[0] if queries else "")
+        base = _build_original_editorial_fallback(seed_int, sector_key=sector_key)
+        photo_id = f"canvas:{sector_key}:{seed_int % 99}"
+        _record_used_photo(photo_id, queries[0] if queries else sector_key)
 
-    # Subtle bottom-only dark vignette (keeps top 70% of real photo vivid & bright for Google Discover)
+    print(f"   🖼️ [Thumb] Sector={sector_key} | Source={src_label} | ID={photo_id} | Query='{used_q or sector_key}'")
+
+    # Subtle bottom-only dark vignette (keeps top 70% bright & crisp for Google Discover)
     overlay = Image.new("RGBA", (THUMB_W, THUMB_H), (0, 0, 0, 0))
     od = ImageDraw.Draw(overlay)
     vig_h = 265
@@ -627,13 +836,13 @@ def create_editorial_news_thumbnail(
         y = THUMB_H - vig_h + dy
         od.line([(0, y), (THUMB_W, y)], fill=(8, 14, 24, alpha))
 
-    # Top-left editorial crimson pill badge
     f_badge = _load_font(22, serif=False, bold=True)
     f_exch = _load_font(18, serif=False, bold=True)
     f_main = _load_font(44, serif=True, bold=True)
     f_sub = _load_font(23, serif=False, bold=False)
     f_brand = _load_font(18, serif=False, bold=True)
 
+    # Top-left editorial crimson pill badge
     badge_clean = (_sanitize_ascii_overlay(badge_text, max_len=30) or "MARKET DESK").upper()
     b_box = od.textbbox((0, 0), badge_clean, font=f_badge)
     bw = (b_box[2] - b_box[0]) + 34
@@ -656,7 +865,6 @@ def create_editorial_news_thumbnail(
     bar_top = THUMB_H - 36 - bar_h
     od.rectangle([(40, bar_top), (48, bar_top + bar_h)], fill=(239, 68, 68, 255))
 
-    # Auto-fit main font slightly if title is long
     m_font = f_main
     if (od.textbbox((0, 0), main_clean, font=m_font)[2] - od.textbbox((0, 0), main_clean, font=m_font)[0]) > 920:
         m_font = _load_font(36, serif=True, bold=True)
