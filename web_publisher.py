@@ -590,7 +590,14 @@ class WebPublisher:
         pub_display = pub_date[:10]
         pub_year = pub_date[:4]
         primary_cat_raw = labels[0] if labels else "MARKET NEWS"
-        primary_cat = html.escape(primary_cat_raw, quote=True)
+        cat_display_map = {
+            "BANK CREDIT CARDS": "Bank / Credit Cards",
+            "BANK / CREDIT CARDS": "Bank / Credit Cards",
+            "ORDER WINS": "Order Wins",
+            "STOCKS RESULT": "Quarterly Results",
+        }
+        primary_cat_disp = cat_display_map.get(primary_cat_raw.upper().strip(), primary_cat_raw)
+        primary_cat = html.escape(primary_cat_disp, quote=True)
         cat_href = html.escape(f"{self.site_base_url}/?cat={quote(primary_cat_raw)}", quote=True)
         safe_author = html.escape(self._author_for_lang(lc), quote=True)
         safe_canonical = html.escape(canonical_url, quote=True)
@@ -605,7 +612,6 @@ class WebPublisher:
         url_results = html.escape(self._static_page_url("results"), quote=True)
         url_orders = html.escape(self._static_page_url("orders"), quote=True)
         url_tools = html.escape(self._static_page_url("tools"), quote=True)
-        url_score = html.escape(f"{self._static_page_url('tools')}#score", quote=True)
         url_about = html.escape(self._static_page_url("about"), quote=True)
         url_contact = html.escape(self._static_page_url("contact"), quote=True)
         url_privacy = html.escape(self._static_page_url("privacy"), quote=True)
@@ -665,6 +671,26 @@ class WebPublisher:
     gtag('config', '{safe_ga}');
   </script>
 """
+
+        if "<table" in body_html.lower():
+            _tbl_protected = []
+            def _save_tbl(m):
+                _tbl_protected.append(m.group(0))
+                return f"__MM_TBL_PROT_{len(_tbl_protected) - 1}__"
+            body_html = re.sub(
+                r'<div\b[^>]*class=["\'][^"\']*mm-table-wrap[^"\']*["\'][^>]*>\s*<table\b.*?</table>\s*</div>',
+                _save_tbl,
+                body_html,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            body_html = re.sub(
+                r'(<table\b.*?</table>)',
+                r'<div class="mm-table-wrap">\1</div>',
+                body_html,
+                flags=re.IGNORECASE | re.DOTALL,
+            )
+            for _ti, _tb in enumerate(_tbl_protected):
+                body_html = body_html.replace(f"__MM_TBL_PROT_{_ti}__", _tb)
 
         thumb_block = ""
         if safe_thumb and "<img" not in body_html.lower():
@@ -758,7 +784,7 @@ class WebPublisher:
     html, body {{ width: 100%; background: var(--paper); color: var(--ink); }}
     body {{ font-family: var(--sans); font-size: 15.5px; line-height: 1.72; -webkit-font-smoothing: antialiased; }}
     a {{ color: inherit; text-decoration: none; }}
-    a:hover {{ color: var(--accent-blue); }}
+    a:hover {{ color: var(--accent); }}
     img {{ max-width: 100%; height: auto; }}
 
     /* 1. Ultra-Slim Newspaper Edition Bar (Matches index.html) */
@@ -828,9 +854,23 @@ class WebPublisher:
     .lead-fig img {{ width: 100%; height: auto; border-radius: 4px; display: block; }}
     .content {{ color: var(--ink); font-family: var(--sans); }}
     .content h2, .content h3 {{ font-family: var(--serif); color: var(--ink); }}
+    .content h2 {{ border-left-color: var(--accent) !important; }}
+    .content ul, .content ol {{ padding-left: 26px !important; list-style-position: outside !important; }}
+    .content li {{ margin-bottom: 7px; }}
+    .content .mm-table-wrap {{ width: 100% !important; overflow-x: auto !important; -webkit-overflow-scrolling: touch; margin: 16px 0 22px 0 !important; border: 1px solid #cbd5e1 !important; border-radius: 8px !important; background: var(--paper); }}
+    .content table {{ width: 100% !important; min-width: 440px; border-collapse: collapse !important; margin: 0 !important; font-size: 14px !important; line-height: 1.5 !important; }}
+    .content th {{ background: #111827 !important; color: #ffffff !important; padding: 10px 12px !important; border: 1px solid #334155 !important; border-bottom: 2.5px solid #b91c1c !important; text-align: left; font-weight: 700 !important; }}
+    .content td {{ padding: 10px 12px !important; border: 1px solid #e2e8f0 !important; vertical-align: top; }}
+    .content tbody tr:nth-child(even) td {{ background: var(--paper-alt) !important; }}
+    .content a:not(.mm-langbar a) {{ color: var(--accent); }}
+    .content a[style*="#0f766e"], .content a[style*="#047857"], .content a[style*="#15803d"], .content a[style*="#1d4ed8"] {{ color: var(--accent) !important; }}
+    .content a:not(.mm-langbar a):hover {{ text-decoration: underline; }}
     body.dark-mode .content, body.dark-mode .content p, body.dark-mode .content li, body.dark-mode .content td {{ color: var(--ink-soft) !important; }}
     body.dark-mode .content h2, body.dark-mode .content h3, body.dark-mode .content strong {{ color: var(--ink) !important; }}
-    body.dark-mode .content div[style*="background:#fff"], body.dark-mode .content div[style*="background: #fff"], body.dark-mode .content div[style*="background:#f8fafc"], body.dark-mode .content div[style*="background: #f8fafc"] {{ background: var(--paper-alt) !important; border-color: var(--rule) !important; }}
+    body.dark-mode .content div[style*="background:#fff"], body.dark-mode .content div[style*="background: #fff"], body.dark-mode .content div[style*="background:#f8fafc"], body.dark-mode .content div[style*="background: #f8fafc"], body.dark-mode .content div[style*="background:#fffafa"], body.dark-mode .content div[style*="background: #fffafa"] {{ background: var(--paper-alt) !important; border-color: var(--rule) !important; }}
+    body.dark-mode .content .mm-table-wrap {{ border-color: var(--rule) !important; background: var(--paper) !important; }}
+    body.dark-mode .content td {{ border-color: var(--rule) !important; background: var(--paper) !important; }}
+    body.dark-mode .content tbody tr:nth-child(even) td {{ background: var(--paper-alt) !important; }}
     body.dark-mode .content table tr {{ background: transparent !important; border-color: var(--rule) !important; }}
     .wa-cta-box {{ margin-top: 24px; padding: 14px 16px; background: var(--paper-alt); border: 1px solid var(--rule); border-left: 4px solid #15803d; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; font-weight: 600; color: var(--ink); }}
     .wa-cta-box a {{ background: #15803d; color: #ffffff !important; font-weight: 700; font-size: 13px; padding: 8px 15px; border-radius: 4px; white-space: nowrap; }}
@@ -865,16 +905,19 @@ class WebPublisher:
       <li><a href="{url_orders}">Corporate Order Wins Tracker</a></li>
       <li><a href="{url_results}">Quarterly Results Dashboard</a></li>
       <li><a href="{url_tools}">Free Stock Market Calculators</a></li>
-      <li><a href="{url_score}">Fundamental Scorecard</a></li>
     </ul>
     <div class="drawer-grp-title">News Sections</div>
     <ul class="drawer-links">
       <li><a href="{self.site_base_url}/">Top Headlines</a></li>
-      <li><a href="{self.site_base_url}/?cat=MARKET%20NEWS">Order Wins &amp; Market News</a></li>
+      <li><a href="{self.site_base_url}/?cat=ORDER%20WINS">Order Wins</a></li>
       <li><a href="{self.site_base_url}/?cat=STOCKS%20RESULT">Quarterly Results</a></li>
       <li><a href="{self.site_base_url}/?cat=INTRADAY">Intraday &amp; Nifty Pivots</a></li>
       <li><a href="{self.site_base_url}/?cat=IPO">IPO &amp; Listings</a></li>
+      <li><a href="{self.site_base_url}/?cat=BANK%20CREDIT%20CARDS">Bank / Credit Cards</a></li>
+      <li><a href="{self.site_base_url}/?cat=TOP%2010%20STOCKS">Top 10 Stocks</a></li>
       <li><a href="{self.site_base_url}/?cat=DEBT%20FREE%2010%20STOCKS">Debt-Free 10 Stocks</a></li>
+      <li><a href="{self.site_base_url}/?cat=GOLD">Gold Rates &amp; News</a></li>
+      <li><a href="{self.site_base_url}/?cat=SILVER">Silver Rates &amp; News</a></li>
     </ul>
     <div class="drawer-grp-title">Policies</div>
     <ul class="drawer-links">
@@ -917,15 +960,18 @@ class WebPublisher:
   <nav class="section-strip" aria-label="News Sections">
     <div class="sec-nav-in">
       <a href="{self.site_base_url}/">Top News</a>
-      <a href="{self.site_base_url}/?cat=MARKET%20NEWS">Order Wins</a>
+      <a href="{self.site_base_url}/?cat=ORDER%20WINS">Order Wins</a>
       <a href="{self.site_base_url}/?cat=STOCKS%20RESULT">Results</a>
       <a href="{self.site_base_url}/?cat=INTRADAY">Nifty &amp; Intraday</a>
       <a href="{self.site_base_url}/?cat=IPO">IPO</a>
+      <a href="{self.site_base_url}/?cat=BANK%20CREDIT%20CARDS">Bank / Credit Cards</a>
       <a href="{self.site_base_url}/?cat=DEBT%20FREE%2010%20STOCKS">Debt-Free</a>
+      <a href="{self.site_base_url}/?cat=TOP%2010%20STOCKS">Top 10</a>
+      <a href="{self.site_base_url}/?cat=GOLD">Gold</a>
+      <a href="{self.site_base_url}/?cat=SILVER">Silver</a>
       <a class="sec-tool-link" href="{url_orders}">Order Tracker &#8599;</a>
       <a class="sec-tool-link" href="{url_results}">Results Hub &#8599;</a>
       <a class="sec-tool-link" href="{url_tools}">Calculators &#8599;</a>
-      <a class="sec-tool-link" href="{url_score}">Scorecard &#8599;</a>
     </div>
   </nav>
 
