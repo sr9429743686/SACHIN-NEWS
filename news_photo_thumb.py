@@ -187,6 +187,30 @@ SECTOR_CONFIGS = [
         {"car", "automobile", "automotive", "vehicle", "electric", "charging", "truck", "factory", "assembly", "wheel", "tyre", "tire", "engine", "motor", "highway", "battery"},
     ),
     (
+        "manufacturing_industrial",
+        r"\b(manufactur|factory|forging|precision|machinery|packaging|containers?|chemical|textile|plastics?|pipes?|wires?|cables?|polymer|metallurg|engineering|textiles?|garment|agro|food\s+processing)\b",
+        [
+            "modern industrial factory automation robotics manufacturing",
+            "precision metal engineering workshop machinery",
+            "warehouse logistics supply chain industrial facility",
+            "chemical industrial manufacturing plant pipes",
+            "packaging production line modern factory",
+            "industrial steel engineering manufacturing plant",
+        ],
+        {"factory", "industrial", "manufacturing", "machinery", "machine", "engineering", "plant", "warehouse", "steel", "metal", "production", "assembly", "industry", "logistics", "facility", "robotics"},
+    ),
+    (
+        "fmcg_retail",
+        r"\b(fmcg|retail|consumer|foods?|beverages?|apparel|fashion|jewellery|jewelry|hotel|hospitality|restaurant|dairy|ecommerce|supermarket)\b",
+        [
+            "modern retail shopping mall interior architecture",
+            "consumer goods supermarket aisle business",
+            "modern luxury hotel building architecture",
+            "warehouse retail supply chain distribution",
+        ],
+        {"retail", "store", "mall", "shop", "consumer", "hotel", "hospitality", "building", "warehouse", "business", "market", "commerce", "shopping", "interior"},
+    ),
+    (
         "ipo_listing",
         r"\b(ipo|allotment|subscription|listing|drhp|rhp|registrar|mainboard|sme\s+ipo)\b",
         [
@@ -196,8 +220,14 @@ SECTOR_CONFIGS = [
             "investor smartphone stock market chart",
             "business financial report calculator desk",
             "stock exchange building architecture finance",
+            "corporate glass office tower sunset skyline",
+            "modern boardroom business meeting finance desk",
+            "financial newspaper coffee laptop morning market",
+            "city business center skyscrapers aerial view",
+            "tablet financial growth chart desk office",
+            "accounting balance sheet pen calculator desk",
         ],
-        {"stock", "stocks", "market", "exchange", "trading", "chart", "charts", "graph", "candlestick", "finance", "financial", "business", "skyscraper", "skyscrapers", "skyline", "tower", "office", "laptop", "screen", "monitor", "smartphone", "calculator", "investment", "investor", "economy", "corporate", "money", "bse", "nse", "wall street", "mumbai"},
+        {"stock", "stocks", "market", "exchange", "trading", "chart", "charts", "graph", "candlestick", "finance", "financial", "business", "skyscraper", "skyscrapers", "skyline", "tower", "office", "laptop", "screen", "monitor", "smartphone", "calculator", "investment", "investor", "economy", "corporate", "money", "bse", "nse", "wall street", "mumbai", "boardroom", "desk", "building", "city", "tablet"},
     ),
     (
         "results_earnings",
@@ -365,7 +395,7 @@ def _detect_sector_and_queries(company_name, headline, badge_text, sub_info, slu
     stale = [q for q in base_pool if q in recent_qs]
 
     seed_int = int(
-        hashlib.md5(f"{slug_id}|{datetime.now(IST_TZ).strftime('%Y-%m-%d-%H')}|{blob[:40]}".encode("utf-8")).hexdigest()[:8],
+        hashlib.md5(f"{slug_id}|{company_name}|{headline}|{datetime.now(IST_TZ).strftime('%Y-%m-%d-%H')}".encode("utf-8")).hexdigest()[:8],
         16,
     )
     rng = random.Random(seed_int)
@@ -587,7 +617,7 @@ def _fetch_wikimedia_cc0_photo(queries, sector_key, relevance_words, used_ids_se
                     _strip_tags_simple((extmeta.get("Categories") or {}).get("value")),
                     _strip_tags_simple((extmeta.get("ObjectName") or {}).get("value")),
                 ])
-                if not _is_photo_relevant_to_sector(full_meta_txt, sector_key, relevance_words, min_matches=2):
+                if not _is_photo_relevant_to_sector(full_meta_txt, sector_key, relevance_words, min_matches=1):
                     continue
                 pid = f"wiki_cc0:{hashlib.md5(title.encode('utf-8')).hexdigest()[:12]}"
                 if pid in used_ids_set:
@@ -651,18 +681,43 @@ def _cover_crop_16x9(img):
     return cropped
 
 
-def _build_original_editorial_fallback(seed_int, sector_key="general_market"):
+CANVAS_THEMES = [
+    # (theme_id, top_rgb, bot_rgb, accent_rgb, line_rgb, style_kind)
+    ("navy_candles",      (10, 22, 46),  (24, 52, 92),  (220, 38, 38), (34, 197, 94),  "candles"),
+    ("emerald_skyline",   (8, 32, 34),   (16, 68, 62),  (234, 179, 8), (52, 211, 153), "skyline_wave"),
+    ("crimson_bars",      (34, 14, 24),  (74, 24, 42),  (250, 204, 21),(251, 146, 60),"bar_analytics"),
+    ("slate_growth",      (18, 24, 38),  (44, 58, 86),  (59, 130, 246),(96, 165, 250), "area_curve"),
+    ("amber_terminal",    (28, 22, 12),  (68, 48, 18),  (245, 158, 11),(250, 204, 21),"dual_line"),
+    ("indigo_towers",     (18, 18, 48),  (44, 38, 96),  (236, 72, 153),(167, 139, 250),"skyline_bars"),
+]
+
+
+def _build_original_editorial_fallback(seed_int, sector_key="general_market", used_ids_set=None):
     """
-    100% original, sector-specific Bloomberg/Mint-style 1280x720 financial canvas.
-    ZERO copyright risk, ZERO off-topic images — always matches the exact topic!
+    100% original, NON-REPEATING Bloomberg/Mint-style 1280x720 financial canvas.
+    Rotates across 6 distinct editorial themes & visual compositions so consecutive IPOs
+    NEVER get the same thumbnail!
+    Returns (PIL.Image, canvas_id).
     """
-    top_c, bot_c, accent_c, line_c = SECTOR_CANVAS_PALETTES.get(
-        sector_key, FALLBACK_PALETTES[seed_int % len(FALLBACK_PALETTES)]
-    )
+    used = set(used_ids_set or ())
+    recent_theme_ids = {u.split(":")[1] for u in used if u.startswith("canvas:") and len(u.split(":")) >= 2}
+
+    if sector_key == "gold_silver":
+        theme_id, top_c, bot_c, accent_c, line_c, style_kind = (
+            "gold_bullion", (26, 20, 10), (64, 46, 14), (217, 119, 6), (250, 204, 21), "gold_bars"
+        )
+    elif sector_key in ("banking_rbi", "credit_card", "home_loan"):
+        theme_id, top_c, bot_c, accent_c, line_c, style_kind = (
+            "bank_pillars", (10, 24, 52), (22, 52, 96), (185, 28, 28), (250, 204, 21), "bank_pillars"
+        )
+    else:
+        fresh_themes = [t for t in CANVAS_THEMES if t[0] not in recent_theme_ids] or CANVAS_THEMES
+        theme_id, top_c, bot_c, accent_c, line_c, style_kind = fresh_themes[seed_int % len(fresh_themes)]
+
     canvas = Image.new("RGB", (THUMB_W, THUMB_H), top_c)
     draw = ImageDraw.Draw(canvas)
 
-    # Smooth editorial gradient
+    # Smooth diagonal/vertical editorial gradient
     for y in range(THUMB_H):
         t = y / float(THUMB_H - 1)
         r = int(top_c[0] + (bot_c[0] - top_c[0]) * t)
@@ -670,8 +725,7 @@ def _build_original_editorial_fallback(seed_int, sector_key="general_market"):
         b = int(top_c[2] + (bot_c[2] - top_c[2]) * t)
         draw.line([(0, y), (THUMB_W, y)], fill=(r, g, b))
 
-    # Subtle financial terminal grid
-    grid_col = (min(255, top_c[0] + 20), min(255, top_c[1] + 22), min(255, top_c[2] + 28))
+    grid_col = (min(255, top_c[0] + 18), min(255, top_c[1] + 20), min(255, top_c[2] + 26))
     for x in range(0, THUMB_W, 64):
         draw.line([(x, 0), (x, THUMB_H)], fill=grid_col, width=1)
     for y in range(0, THUMB_H, 64):
@@ -679,20 +733,70 @@ def _build_original_editorial_fallback(seed_int, sector_key="general_market"):
 
     rng = random.Random(seed_int + 77)
 
-    if sector_key == "gold_silver":
-        # Stylized bullion bars silhouette on right side
-        for idx, (bx, by, bw, bh) in enumerate([(720, 290, 230, 88), (970, 290, 230, 88), (845, 190, 230, 88)]):
+    if style_kind == "gold_bars":
+        for bx, by, bw, bh in [(720, 290, 230, 88), (970, 290, 230, 88), (845, 190, 230, 88)]:
             draw.polygon([(bx + 22, by), (bx + bw - 22, by), (bx + bw, by + bh), (bx, by + bh)], fill=(180, 130, 28), outline=(250, 204, 21))
             draw.polygon([(bx + 32, by + 10), (bx + bw - 32, by + 10), (bx + bw - 14, by + bh - 12), (bx + 14, by + bh - 12)], fill=(217, 165, 38))
-    elif sector_key in ("banking_rbi", "credit_card", "home_loan"):
-        # Minimalist classical bank pillars / architectural graphic on right side
+    elif style_kind == "bank_pillars":
         draw.polygon([(740, 180), (1180, 180), (960, 105)], fill=(38, 66, 112), outline=(250, 204, 21))
         draw.rectangle([(730, 180), (1190, 202)], fill=(52, 84, 134))
         for px in (780, 885, 990, 1095):
             draw.rectangle([(px, 202), (px + 44, 430)], fill=(34, 60, 104), outline=(96, 165, 250))
         draw.rectangle([(720, 430), (1200, 456)], fill=(52, 84, 134))
+    elif style_kind == "skyline_wave":
+        # Stylized Corporate Skyline + Rising Growth Wave
+        bx = 640
+        for _ in range(9):
+            bw = rng.randint(46, 78)
+            bh = rng.randint(150, 340)
+            col_b = (min(255, top_c[0] + 24), min(255, top_c[1] + 42), min(255, top_c[2] + 44))
+            draw.rectangle([(bx, 500 - bh), (bx + bw, 500)], fill=col_b, outline=line_c, width=1)
+            for wy in range(500 - bh + 18, 480, 24):
+                for wx in range(bx + 10, bx + bw - 10, 16):
+                    draw.rectangle([(wx, wy), (wx + 7, wy + 10)], fill=(180, 240, 220))
+            bx += bw + 8
+        pts = [(80 + i * 55, max(120, min(460, 410 - i * 11 + rng.randint(-28, 28)))) for i in range(21)]
+        draw.line(pts, fill=accent_c, width=5)
+        for px, py in pts[::3]:
+            draw.ellipse([(px - 6, py - 6), (px + 6, py + 6)], fill=line_c, outline=(255, 255, 255))
+    elif style_kind == "bar_analytics":
+        # 3-Year Revenue/Profit Grouped Financial Bar Analytics
+        start_x = 160
+        for grp in range(6):
+            gx = start_x + grp * 170
+            h1 = rng.randint(120, 320)
+            h2 = max(60, int(h1 * rng.uniform(0.45, 0.85)))
+            draw.rectangle([(gx, 490 - h1), (gx + 52, 490)], fill=accent_c)
+            draw.rectangle([(gx + 60, 490 - h2), (gx + 112, 490)], fill=line_c)
+        pts = [(190 + g * 170, 470 - rng.randint(160, 340)) for g in range(6)]
+        draw.line(pts, fill=(255, 255, 255), width=4)
+    elif style_kind == "area_curve":
+        # Smooth Mountain Area Growth Chart
+        pts = [(60 + i * 48, max(120, min(460, 400 - i * 9 + rng.randint(-24, 24)))) for i in range(25)]
+        poly = [(60, 500)] + pts + [(pts[-1][0], 500)]
+        fill_a = (min(255, top_c[0] + 35), min(255, top_c[1] + 55), min(255, top_c[2] + 95))
+        draw.polygon(poly, fill=fill_a)
+        draw.line(pts, fill=line_c, width=5)
+        for px, py in pts[::4]:
+            draw.ellipse([(px - 7, py - 7), (px + 7, py + 7)], fill=(255, 255, 255), outline=accent_c, width=2)
+    elif style_kind == "dual_line":
+        # Dual Comparative Performance Lines + Horizontal Reference Bands
+        for ry in (180, 280, 380):
+            draw.line([(80, ry), (1200, ry)], fill=(90, 74, 42), width=2)
+        p1 = [(90 + i * 52, max(120, min(450, 390 - i * 10 + rng.randint(-25, 25)))) for i in range(22)]
+        p2 = [(90 + i * 52, max(140, min(470, 420 - i * 6 + rng.randint(-22, 22)))) for i in range(22)]
+        draw.line(p1, fill=line_c, width=5)
+        draw.line(p2, fill=accent_c, width=4)
+    elif style_kind == "skyline_bars":
+        # Modern Indigo Corporate Towers + Ascending Volume Bars
+        for i in range(14):
+            bx = 90 + i * 82
+            bh = rng.randint(110, 340)
+            c_bar = line_c if i % 2 == 0 else accent_c
+            draw.rounded_rectangle([(bx, 495 - bh), (bx + 46, 495)], radius=8, fill=c_bar)
+        draw.line([(90, 495), (1210, 495)], fill=(226, 232, 240), width=3)
     else:
-        # Stock Market / IPO / Results: Modern Candlestick + Volume Bar Chart + Moving Average
+        # Classic Candlestick + Moving Average
         base_x = 120
         cur_p = rng.randint(320, 410)
         ma_pts = []
@@ -706,11 +810,9 @@ def _build_original_editorial_fallback(seed_int, sector_key="general_market"):
             low_y = min(490, max(open_y, close_y) + rng.randint(10, 32))
             is_bull = close_y <= open_y
             c_col = (34, 197, 94) if is_bull else (239, 68, 68)
-            # Subtle volume bar at bottom
             vh = rng.randint(25, 95)
             v_col = (24, 90, 62) if is_bull else (110, 32, 38)
             draw.rectangle([(cx - 10, 520 - vh), (cx + 10, 520)], fill=v_col)
-            # Wick & Candle body
             draw.line([(cx, high_y), (cx, low_y)], fill=c_col, width=3)
             top_b, bot_b = min(open_y, close_y), max(open_y, close_y)
             if bot_b - top_b < 6:
@@ -720,8 +822,7 @@ def _build_original_editorial_fallback(seed_int, sector_key="general_market"):
         if len(ma_pts) >= 2:
             draw.line(ma_pts, fill=(250, 204, 21), width=4)
 
-    return canvas
-
+    return canvas, f"canvas:{theme_id}:{seed_int % 997}"
 
 def _sanitize_ascii_overlay(text, max_len=78):
     s = str(text or "").replace("₹", "Rs.").replace("•", "|").replace("—", "-").replace("–", "-")
@@ -821,8 +922,7 @@ def create_editorial_news_thumbnail(
         base = _cover_crop_16x9(photo_img)
         _record_used_photo(photo_id, used_q)
     else:
-        base = _build_original_editorial_fallback(seed_int, sector_key=sector_key)
-        photo_id = f"canvas:{sector_key}:{seed_int % 99}"
+        base, photo_id = _build_original_editorial_fallback(seed_int, sector_key=sector_key, used_ids_set=used_ids_set)
         _record_used_photo(photo_id, queries[0] if queries else sector_key)
 
     print(f"   🖼️ [Thumb] Sector={sector_key} | Source={src_label} | ID={photo_id} | Query='{used_q or sector_key}'")
