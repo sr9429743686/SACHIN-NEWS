@@ -855,6 +855,13 @@ def _wrap_text_pixels(draw, text, font, max_width, max_lines=2):
     return lines[:max_lines]
 
 
+def _draw_text_with_shadow(draw, xy, text, font, fill, shadow_fill=(0, 0, 0, 195), offset=(2, 2)):
+    x, y = xy
+    ox, oy = offset
+    draw.text((x + ox, y + oy), text, font=font, fill=shadow_fill)
+    draw.text((x, y), text, font=font, fill=fill)
+
+
 def create_editorial_news_thumbnail(
     company_name="Market Munafa",
     headline="",
@@ -863,11 +870,16 @@ def create_editorial_news_thumbnail(
     slug_id="post",
     exchange="NSE/BSE",
     output_dir=None,
+    pills=None,
 ):
     """
-    Creates a 1280x720 high-CTR editorial thumbnail using a FRESH, NON-REPEATING,
-    100% COPYRIGHT-SAFE & TOPIC-VERIFIED real photograph:
-      Pexels (alt-verified) -> Pixabay (tags-verified) -> Wikimedia CC0/PD (strict 2-kw & anti-DVIDS) -> Sector Editorial Canvas.
+    Creates a 1280x720 high-CTR Google Discover editorial thumbnail using a FRESH, NON-REPEATING,
+    100% COPYRIGHT-SAFE & TOPIC-VERIFIED real photograph + BIG, BOLD, SHORT title-aligned text:
+      - Unmistakable IPO REVIEW identity when badge/title is an IPO review (bold crimson/gold pill,
+        huge 68-72px hero title, crisp 36px short title hook & verified fact pills).
+      - Same bold, mobile-readable newsroom layout for Pre-Market, Closing Bell, Corporate Actions,
+        RBI/Banking, FII/DII, Gold/Silver, Order Wins, Quarterly Results & Intraday desks.
+      - 100% backwards-compatible with all bots (`pills` is optional).
     Returns the local filepath of the saved JPEG.
     """
     out_dir = output_dir or THUMB_DIR
@@ -902,7 +914,7 @@ def create_editorial_news_thumbnail(
         if photo_img is not None:
             src_label = "Pixabay"
 
-    # 3. Wikimedia Commons (STRICTLY CC0/PD + Anti-DVIDS + 2-keyword relevance check!)
+    # 3. Wikimedia Commons (STRICTLY CC0/PD + Anti-DVIDS + relevance check)
     if photo_img is None:
         photo_img, photo_id, used_q = _fetch_wikimedia_cc0_photo(
             queries, sector_key, relevance_words, used_ids_set, seed_int
@@ -910,7 +922,7 @@ def create_editorial_news_thumbnail(
         if photo_img is not None:
             src_label = "WikimediaCC0"
 
-    # 4. Relax anti-repeat history once for Pexels/Pixabay only if all recent IDs were exhausted
+    # 4. Relax anti-repeat history once for Pexels if all recent IDs were exhausted
     if photo_img is None and len(used_ids_set) > 20:
         photo_img, photo_id, used_q = _fetch_pexels_copyright_free_photo(
             queries, sector_key, relevance_words, set(), seed_int + 99
@@ -927,63 +939,162 @@ def create_editorial_news_thumbnail(
 
     print(f"   🖼️ [Thumb] Sector={sector_key} | Source={src_label} | ID={photo_id} | Query='{used_q or sector_key}'")
 
-    # Subtle bottom-only dark vignette (keeps top 70% bright & crisp for Google Discover)
-    overlay = Image.new("RGBA", (THUMB_W, THUMB_H), (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
-    vig_h = 265
+    badge_clean = (_sanitize_ascii_overlay(badge_text, max_len=28) or "MARKET DESK").upper()
+    is_ipo_review_thumb = (
+        "IPO REVIEW" in badge_clean
+        or "IPO REVIEW" in str(company_name or "").upper()
+        or "UPCOMING IPO" in badge_clean
+    )
+
+    # Editorial dual-direction scrim:
+    # Strong smooth gradient on bottom & left so BIG bold text pops with 100% contrast on small mobile screens,
+    # while keeping the top-right real photo crisp and vibrant!
+    # 1) Left-to-right readability gradient + 2) Bottom-up deep vignette (alpha-composited smoothly — ZERO seam!)
+    left_layer = Image.new("RGBA", (THUMB_W, THUMB_H), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(left_layer)
+    left_span = int(THUMB_W * 0.78)
+    for dx in range(left_span):
+        t = 1.0 - (dx / float(left_span))
+        alpha_x = int(185 * (t ** 1.55))
+        ld.line([(dx, 0), (dx, THUMB_H)], fill=(8, 15, 28, alpha_x))
+
+    bot_layer = Image.new("RGBA", (THUMB_W, THUMB_H), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(bot_layer)
+    vig_h = 420
     for dy in range(vig_h):
-        alpha = int(228 * ((dy / float(vig_h)) ** 1.35))
+        t = dy / float(vig_h)
+        alpha_y = int(230 * (t ** 1.45))
         y = THUMB_H - vig_h + dy
-        od.line([(0, y), (THUMB_W, y)], fill=(8, 14, 24, alpha))
+        bd.line([(0, y), (THUMB_W, y)], fill=(7, 13, 24, alpha_y))
 
-    f_badge = _load_font(22, serif=False, bold=True)
-    f_exch = _load_font(18, serif=False, bold=True)
-    f_main = _load_font(44, serif=True, bold=True)
-    f_sub = _load_font(23, serif=False, bold=False)
-    f_brand = _load_font(18, serif=False, bold=True)
+    overlay = Image.alpha_composite(left_layer, bot_layer)
+    od = ImageDraw.Draw(overlay)
 
-    # Top-left editorial crimson pill badge
-    badge_clean = (_sanitize_ascii_overlay(badge_text, max_len=30) or "MARKET DESK").upper()
+    # 3) Top hairline accent bar (Gold for IPO Review, Crimson for Market Desks)
+    accent_bar_rgb = (250, 204, 21, 255) if is_ipo_review_thumb else (220, 38, 38, 255)
+    od.rectangle([(0, 0), (THUMB_W, 8)], fill=accent_bar_rgb)
+
+    f_badge = _load_font(28, serif=False, bold=True)
+    f_exch = _load_font(21, serif=False, bold=True)
+    f_sub = _load_font(36, serif=False, bold=True)
+    f_pill = _load_font(22, serif=False, bold=True)
+    f_brand = _load_font(21, serif=False, bold=True)
+
+    # Top-left BIG bold category pill badge (e.g. "IPO REVIEW", "PRE-MARKET", "RBI & BANKING")
     b_box = od.textbbox((0, 0), badge_clean, font=f_badge)
-    bw = (b_box[2] - b_box[0]) + 34
-    od.rounded_rectangle([(40, 32), (40 + bw, 76)], radius=6, fill=(185, 28, 28, 242))
-    od.text((57, 42), badge_clean, font=f_badge, fill=(255, 255, 255, 255))
+    bw = (b_box[2] - b_box[0]) + 44
+    bh = 54
+    pill_bg = (220, 38, 38, 250) if is_ipo_review_thumb else (185, 28, 28, 246)
+    od.rounded_rectangle(
+        [(44, 38), (44 + bw, 38 + bh)],
+        radius=8,
+        fill=pill_bg,
+        outline=(250, 204, 21, 230) if is_ipo_review_thumb else None,
+        width=2 if is_ipo_review_thumb else 0,
+    )
+    _draw_text_with_shadow(od, (66, 48), badge_clean, font=f_badge, fill=(255, 255, 255, 255), offset=(1, 1))
 
-    # Top-right discreet exchange tag
-    ex_clean = (_sanitize_ascii_overlay(exchange, max_len=16) or "NSE/BSE").upper()
+    # Top-right crisp exchange tag
+    ex_clean = (_sanitize_ascii_overlay(exchange, max_len=18) or "NSE/BSE").upper()
     e_box = od.textbbox((0, 0), ex_clean, font=f_exch)
-    ew = (e_box[2] - e_box[0]) + 28
-    od.rounded_rectangle([(THUMB_W - ew - 40, 34), (THUMB_W - 40, 72)], radius=6, fill=(15, 23, 42, 215))
-    od.text((THUMB_W - ew - 26, 43), ex_clean, font=f_exch, fill=(226, 232, 240, 255))
+    ew = (e_box[2] - e_box[0]) + 32
+    od.rounded_rectangle(
+        [(THUMB_W - ew - 44, 42), (THUMB_W - 44, 86)],
+        radius=7,
+        fill=(15, 23, 42, 225),
+        outline=(148, 163, 184, 110),
+        width=1,
+    )
+    od.text((THUMB_W - ew - 28, 52), ex_clean, font=f_exch, fill=(226, 232, 240, 255))
 
-    # Bottom-left crimson accent bar + Main Company/Topic + Sub Info
-    main_clean = _sanitize_ascii_overlay(company_name, max_len=38) or "Market Munafa"
-    sub_clean = _sanitize_ascii_overlay(sub_info, max_len=120)
-    sub_lines = _wrap_text_pixels(od, sub_clean, f_sub, max_width=940, max_lines=2) if sub_clean else []
+    # Prepare HERO TITLE (big, short, punchy) + SHORT SUB-HEADLINE (matched directly to title!)
+    main_clean = _sanitize_ascii_overlay(company_name, max_len=44) or "Market Munafa"
+    sub_clean = _sanitize_ascii_overlay(sub_info, max_len=82)
+    if sub_clean and sub_clean.lower() == main_clean.lower():
+        sub_clean = ""
 
-    bar_h = 96 if len(sub_lines) <= 1 else 124
-    bar_top = THUMB_H - 36 - bar_h
-    od.rectangle([(40, bar_top), (48, bar_top + bar_h)], fill=(239, 68, 68, 255))
+    # Auto-pick HUGE crisp hero font size (72 -> 60) and wrap up to 2 lines cleanly
+    hero_max_w = 1040
+    m_font = _load_font(72, serif=False, bold=True)
+    main_lines = _wrap_text_pixels(od, main_clean, m_font, max_width=hero_max_w, max_lines=2)
+    if len(main_lines) >= 2 and (od.textbbox((0, 0), main_lines[-1], font=m_font)[2] - od.textbbox((0, 0), main_lines[-1], font=m_font)[0]) > hero_max_w:
+        m_font = _load_font(60, serif=False, bold=True)
+        main_lines = _wrap_text_pixels(od, main_clean, m_font, max_width=hero_max_w, max_lines=2)
+    elif len(main_clean) > 22 and len(main_lines) == 1:
+        if (od.textbbox((0, 0), main_lines[0], font=m_font)[2] - od.textbbox((0, 0), main_lines[0], font=m_font)[0]) > 980:
+            m_font = _load_font(60, serif=False, bold=True)
+            main_lines = _wrap_text_pixels(od, main_clean, m_font, max_width=hero_max_w, max_lines=2)
 
-    m_font = f_main
-    if (od.textbbox((0, 0), main_clean, font=m_font)[2] - od.textbbox((0, 0), main_clean, font=m_font)[0]) > 920:
-        m_font = _load_font(36, serif=True, bold=True)
-    od.text((64, bar_top - 2), main_clean, font=m_font, fill=(255, 255, 255, 255))
+    sub_lines = _wrap_text_pixels(od, sub_clean, f_sub, max_width=980, max_lines=2) if sub_clean else []
 
-    sub_y = bar_top + 52
-    for ln in sub_lines:
-        od.text((64, sub_y), ln, font=f_sub, fill=(226, 232, 240, 255))
-        sub_y += 30
+    # Clean optional verified metric pills (e.g., ["MAINBOARD IPO", "Rev: Rs. 4,888 Cr", "PAT: Rs. 201 Cr"])
+    clean_pills = []
+    for p_raw in (pills or [])[:3]:
+        pc = _sanitize_ascii_overlay(p_raw, max_len=28)
+        if pc and pc.lower() not in (badge_clean.lower(), main_clean.lower()):
+            clean_pills.append(pc)
 
-    # Bottom-right discreet Market Munafa brand tag
+    # Calculate vertical layout anchored comfortably in lower-middle editorial zone
+    hero_line_h = 80 if m_font.size >= 70 else 68
+    sub_line_h = 46
+    pills_h = 52 if clean_pills else 0
+    total_block_h = (
+        len(main_lines) * hero_line_h
+        + (12 + len(sub_lines) * sub_line_h if sub_lines else 0)
+        + (18 + pills_h if clean_pills else 0)
+    )
+    block_top = max(135, THUMB_H - 54 - total_block_h)
+
+    # Bold vertical left accent bar beside Hero + Sub-headline
+    bar_h = len(main_lines) * hero_line_h + (12 + len(sub_lines) * sub_line_h if sub_lines else 0)
+    od.rounded_rectangle([(44, block_top + 6), (54, block_top + bar_h - 4)], radius=4, fill=accent_bar_rgb)
+
+    # Draw BIG BOLD HERO TITLE (White with crisp drop shadow)
+    cur_y = block_top
+    for ln in main_lines:
+        _draw_text_with_shadow(od, (74, cur_y), ln, font=m_font, fill=(255, 255, 255, 255), offset=(3, 3))
+        cur_y += hero_line_h
+
+    # Draw SHORT TITLE-MATCHED HOOK (Bright Editorial Gold #FACC15 so it pops instantly on mobile!)
+    if sub_lines:
+        cur_y += 10
+        sub_col = (250, 204, 21, 255) if is_ipo_review_thumb else (248, 250, 252, 255)
+        for ln in sub_lines:
+            _draw_text_with_shadow(od, (74, cur_y), ln, font=f_sub, fill=sub_col, offset=(2, 2))
+            cur_y += sub_line_h
+
+    # Draw Crisp Key Fact Pills below headline (stops cleanly before bottom-right brand tag)
+    if clean_pills:
+        cur_y += 18
+        px = 74
+        max_pill_x = THUMB_W - 290
+        for p_idx, p_txt in enumerate(clean_pills):
+            pb = od.textbbox((0, 0), p_txt, font=f_pill)
+            pw = (pb[2] - pb[0]) + 30
+            if px + pw > max_pill_x:
+                break
+            is_pos_pat = ("PROFIT" in p_txt.upper() or "PAT" in p_txt.upper()) and ("-" not in p_txt)
+            p_bg = (22, 101, 52, 235) if is_pos_pat else (15, 23, 42, 230)
+            p_border = (250, 204, 21, 180) if p_idx == 0 else (148, 163, 184, 150)
+            od.rounded_rectangle([(px, cur_y), (px + pw, cur_y + 42)], radius=7, fill=p_bg, outline=p_border, width=1)
+            od.text((px + 15, cur_y + 8), p_txt, font=f_pill, fill=(255, 255, 255, 255))
+            px += pw + 12
+
+    # Bottom-right sleek Market Munafa brand tag
     brand_txt = "MARKET MUNAFA"
     br_box = od.textbbox((0, 0), brand_txt, font=f_brand)
-    br_w = (br_box[2] - br_box[0]) + 28
-    od.rounded_rectangle([(THUMB_W - br_w - 40, THUMB_H - 76), (THUMB_W - 40, THUMB_H - 38)], radius=6, fill=(11, 22, 44, 235))
-    od.text((THUMB_W - br_w - 26, THUMB_H - 67), brand_txt, font=f_brand, fill=(250, 204, 21, 255))
+    br_w = (br_box[2] - br_box[0]) + 34
+    od.rounded_rectangle(
+        [(THUMB_W - br_w - 44, THUMB_H - 86), (THUMB_W - 44, THUMB_H - 40)],
+        radius=7,
+        fill=(11, 22, 44, 242),
+        outline=(250, 204, 21, 175),
+        width=1,
+    )
+    od.text((THUMB_W - br_w - 27, THUMB_H - 74), brand_txt, font=f_brand, fill=(250, 204, 21, 255))
 
     final_img = Image.alpha_composite(base.convert("RGBA"), overlay).convert("RGB")
     safe_slug = re.sub(r"[^a-zA-Z0-9_\-]+", "_", str(slug_id or "thumb")).strip("_")[:60] or "thumb"
     out_path = os.path.join(out_dir, f"thumb_{safe_slug}.jpg")
-    final_img.save(out_path, format="JPEG", quality=91, optimize=True, progressive=True)
+    final_img.save(out_path, format="JPEG", quality=92, optimize=True, progressive=True)
     return out_path
