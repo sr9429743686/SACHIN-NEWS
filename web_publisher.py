@@ -6,7 +6,9 @@ import json
 import os
 import re
 import time
+from email.utils import format_datetime
 from urllib.parse import quote, urljoin
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_escape
 import requests
 
@@ -15,6 +17,10 @@ PRIMARY_INDEX_PATH = "posts/index.json"
 BACKUP_INDEX_PATH = "posts.json"
 INDEX_META_PATH = "posts/meta.json"
 ORDERS_DATA_PATH = "orders/data.json"
+RSS_FEED_PATH = "rss.xml"
+RSS_MAX_ITEMS = max(10, min(100, int(os.getenv("RSS_MAX_ITEMS", "30"))))
+ENABLE_WEBSUB_PING = os.getenv("ENABLE_WEBSUB_PING", "true").strip().lower() not in ("0", "false", "no")
+WEBSUB_HUB_URL = os.getenv("WEBSUB_HUB_URL", "https://pubsubhubbub.appspot.com/").strip('"\' ')
 INDEX_PAGE_SIZE = int(os.getenv("INDEX_PAGE_SIZE", "150"))
 MAX_ARCHIVE_PAGES = int(os.getenv("MAX_ARCHIVE_PAGES", "30"))
 AUTHOR_NAME = os.getenv("AUTHOR_NAME", "Sachin Patel").strip('"\' ')
@@ -248,7 +254,16 @@ class WebPublisher:
         return cut
 
     def _clean_internal_static_links(self, body_html: str) -> str:
-        if not body_html or not self.use_clean_urls:
+        if not body_html:
+            return body_html
+        # Auto-heal broken NSE archive .in links to official .com domain across all bots
+        body_html = re.sub(
+            r"https?://nsearchives\.nseindia\.in/",
+            "https://nsearchives.nseindia.com/",
+            body_html,
+            flags=re.IGNORECASE,
+        )
+        if not self.use_clean_urls:
             return body_html
         base_esc = re.escape(self.site_base_url)
         return re.sub(
@@ -265,6 +280,7 @@ class WebPublisher:
         in_language: str = "en-IN",
         lang_code: str = "en",
         thumb_url: str = "",
+        published_iso: str = "",
     ) -> str:
         if not body_html or not post_url or "application/ld+json" not in body_html:
             return body_html
@@ -295,6 +311,13 @@ class WebPublisher:
                     if "isAccessibleForFree" not in obj:
                         obj["isAccessibleForFree"] = True
                         changed = True
+                    if published_iso:
+                        if obj.get("datePublished") != published_iso:
+                            obj["datePublished"] = published_iso
+                            changed = True
+                        if obj.get("dateModified") != published_iso:
+                            obj["dateModified"] = published_iso
+                            changed = True
                     if thumb_url:
                         cur_img = obj.get("image")
                         has_img_obj = (
@@ -719,6 +742,7 @@ class WebPublisher:
   <meta name="author" content="{safe_author}" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="{safe_canonical}" />{hreflang_tags}{preload_thumb_tag}
+  <link rel="alternate" type="application/rss+xml" title="Market Munafa RSS Feed" href="{self.site_base_url}/rss.xml" />
   <link rel="icon" type="image/png" sizes="48x48" href="{safe_logo}" />
   <link rel="icon" type="image/png" sizes="192x192" href="{safe_logo}" />
   <link rel="shortcut icon" type="image/png" href="{safe_logo}" />
@@ -1083,6 +1107,121 @@ class WebPublisher:
             merged.append(self._normalize_post_entry(raw_item))
         return merged
 
+    @staticmethod
+    def _clean_xml_text(text: str) -> str:
+        """Removes any illegal XML 1.0 control characters so rss.xml is always 100% valid XML."""
+        cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(text or ""))
+        return re.sub(r"\s+", " ", cleaned).strip()
+
+    def _build_rss_xml_bytes(self, posts_list: list[dict], limit: int = RSS_MAX_ITEMS) -> bytes | None:
+        """
+        Generates a 100% valid, Google Discover & Search Console friendly RSS 2.0 feed (`rss.xml`)
+        with 1280x720 media:content thumbnails and WebSub (PubSubHubbub) hub link.
+        Validated via ElementTree before returning so malformed data can NEVER break publishing.
+        """
+        try:
+            now_ist = datetime.datetime.now(IST_TZ)
+            now_rfc = format_datetime(now_ist)
+            feed_url = f"{self.site_base_url}/{RSS_FEED_PATH}"
+            quote_map = {'"': "&quot;"}
+            items_xml = []
+            seen_links = set()
+
+            for p in (posts_list or []):
+                if not isinstance(p, dict):
+                    continue
+                raw_url = str(p.get("url") or "").strip()
+                if not raw_url:
+                    continue
+                if raw_url.startswith("/"):
+                    raw_url = f"{self.site_base_url}{raw_url}"
+                norm_u = self._normalize_url_key(raw_url)
+                if norm_u in seen_links:
+                    continue
+                seen_links.add(norm_u)
+
+                title_txt = self._clean_xml_text(p.get("title") or "")
+                if not title_txt:
+                    continue
+                desc_txt = self._clean_xml_text(p.get("excerpt") or p.get("description") or title_txt)[:300]
+                cat_txt = self._clean_xml_text(p.get("category") or ((p.get("labels") or ["MARKET NEWS"])[0]))
+                thumb_u = str(p.get("thumb") or p.get("thumbnail") or "").strip()
+                if thumb_u.startswith("/"):
+                    thumb_u = f"{self.site_base_url}{thumb_u}"
+
+                iso_dt = str(p.get("iso_date") or p.get("published") or "").strip()
+                pub_rfc = now_rfc
+                if iso_dt:
+                    try:
+                        parsed_dt = datetime.datetime.fromisoformat(iso_dt.replace("Z", "+00:00"))
+                        if parsed_dt.tzinfo is None:
+                            parsed_dt = parsed_dt.replace(tzinfo=IST_TZ)
+                        pub_rfc = format_datetime(parsed_dt.astimezone(IST_TZ))
+                    except Exception:
+                        pub_rfc = now_rfc
+
+                esc_url = xml_escape(raw_url, quote_map)
+                esc_thumb = xml_escape(thumb_u, quote_map) if thumb_u.startswith("http") else ""
+                cat_tag = f"      <category>{xml_escape(cat_txt)}</category>\n" if cat_txt else ""
+                media_tag = (
+                    f'      <media:content url="{esc_thumb}" medium="image" width="1280" height="720" />\n'
+                    if esc_thumb else ""
+                )
+                items_xml.append(
+                    "    <item>\n"
+                    f"      <title>{xml_escape(title_txt)}</title>\n"
+                    f"      <link>{esc_url}</link>\n"
+                    f'      <guid isPermaLink="true">{esc_url}</guid>\n'
+                    f"      <pubDate>{pub_rfc}</pubDate>\n"
+                    f"{cat_tag}"
+                    f"      <description>{xml_escape(desc_txt)}</description>\n"
+                    f"{media_tag}"
+                    "    </item>"
+                )
+                if len(items_xml) >= limit:
+                    break
+
+            esc_feed_url = xml_escape(feed_url, quote_map)
+            esc_hub_url = xml_escape(WEBSUB_HUB_URL, quote_map) if WEBSUB_HUB_URL else ""
+            hub_tag = f'    <atom:link href="{esc_hub_url}" rel="hub" />\n' if esc_hub_url else ""
+            rss_str = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">\n'
+                "  <channel>\n"
+                "    <title>Market Munafa</title>\n"
+                f"    <link>{xml_escape(self.site_base_url)}/</link>\n"
+                "    <description>Indian Stock Market, NSE/BSE Order Wins, Quarterly Results, Intraday Pivots &amp; IPO News</description>\n"
+                "    <language>en-in</language>\n"
+                f"    <lastBuildDate>{now_rfc}</lastBuildDate>\n"
+                f'    <atom:link href="{esc_feed_url}" rel="self" type="application/rss+xml" />\n'
+                f"{hub_tag}"
+                + "\n".join(items_xml)
+                + ("\n" if items_xml else "")
+                + "  </channel>\n"
+                "</rss>\n"
+            )
+            rss_bytes = rss_str.encode("utf-8")
+            # Strict self-validation so invalid XML can NEVER be committed to GitHub
+            ET.fromstring(rss_bytes)
+            return rss_bytes
+        except Exception as exc:
+            print(f"⚠️ RSS generation warning (skipped safely without affecting publish): {exc}")
+            return None
+
+    def _ping_websub_hub(self, feed_url: str | None = None) -> None:
+        """Non-blocking, failure-safe Google WebSub ping so Googlebot discovers new posts within minutes."""
+        if not ENABLE_WEBSUB_PING or not WEBSUB_HUB_URL:
+            return
+        target_feed = (feed_url or f"{self.site_base_url}/{RSS_FEED_PATH}").strip()
+        try:
+            requests.post(
+                WEBSUB_HUB_URL,
+                data={"hub.mode": "publish", "hub.url": target_feed},
+                timeout=6,
+            )
+        except Exception:
+            pass
+
     def _build_paginated_index_files(
         self,
         post_entry: dict,
@@ -1128,6 +1267,9 @@ class WebPublisher:
             "updated_at": datetime.datetime.now(IST_TZ).isoformat(timespec="seconds"),
         }
         files_out[INDEX_META_PATH] = json.dumps(meta_obj, ensure_ascii=False, indent=2).encode("utf-8")
+        rss_bytes = self._build_rss_xml_bytes(page1_slice, limit=RSS_MAX_ITEMS)
+        if rss_bytes:
+            files_out[RSS_FEED_PATH] = rss_bytes
         return files_out
 
     def _build_merged_index_bytes(self, post_entry: dict, max_items: int = INDEX_PAGE_SIZE) -> bytes:
@@ -1397,6 +1539,7 @@ class WebPublisher:
             in_language="en-IN",
             lang_code="en",
             thumb_url=final_thumb_url,
+            published_iso=iso_str,
         )
 
         clean_desc = self.truncate_text(
@@ -1447,6 +1590,7 @@ class WebPublisher:
             self._commit_files_atomic(files_map, f"Publish post: {title[:60]}")
 
         self._run_with_conflict_retry(_do_atomic_publish)
+        self._ping_websub_hub()
         return {
             "ok": True,
             "url": post_url,
@@ -1517,6 +1661,7 @@ class WebPublisher:
                 in_language=LANG_META[lc]["html_lang"],
                 lang_code=lc,
                 thumb_url=final_thumb_url,
+                published_iso=iso_str,
             )
             l_desc = self.truncate_text(
                 item.get("description") or self._plain_text_from_html(l_body),
@@ -1599,6 +1744,7 @@ class WebPublisher:
             )
 
         self._run_with_conflict_retry(_do_atomic_multilingual_publish)
+        self._ping_websub_hub()
         return {
             "ok": True,
             "url": public_urls["en"],
