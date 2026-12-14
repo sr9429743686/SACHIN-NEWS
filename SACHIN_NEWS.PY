@@ -209,24 +209,26 @@ FEEDS = [
     {"name": "BSE Announcement", "urls": ["https://www.bseindia.com/data/xml/announcements.aspx"]},
 ]
 
-# RSS/API ફાઈલિંગમાંથી સાચા બિઝનેસ ઓર્ડર/કોન્ટ્રેક્ટ ઓળખવા માટે
+# RSS/API ફાઈલિંગમાંથી સાચા બિઝનેસ ઓર્ડર/કોન્ટ્રેક્ટ ઓળખવા માટે (અંગ્રેજી વિશેષણો સાથે, દા.ત. "receipt of large customer order")
+_ORDER_ADJ = r"(?:a|an|the|new|fresh|major|large|mega|big|significant|substantial|prestigious|multiple|repeat|additional|multi-?year|long-?term|domestic|international|export|overseas|customer|client|purchase|work|supply|service|epc|turnkey|o&m|annual|rate|sub-?)"
 ORDER_WIN_PATTERN = re.compile(
-    r"\b("
-    r"work\s+orders?|purchase\s+orders?|supply\s+orders?|service\s+orders?|"
-    r"epc\s+orders?|epc\s+contracts?|turnkey\s+contracts?|o&m\s+contracts?|"
-    r"bagging|bagged|bags\s+(?:a\s+|an\s+|new\s+|major\s+)?(?:orders?|contracts?|projects?)|"
-    r"award(?:ing|ed)?\s+of\s+(?:orders?|contracts?|work|projects?)|"
-    r"receipt\s+of\s+(?:orders?|contracts?|work\s+orders?|purchase\s+orders?|loa|loi)|"
-    r"receiv(?:ed|es|ing)\s+(?:a\s+|an\s+|new\s+|major\s+)?(?:orders?|contracts?|work\s+orders?|purchase\s+orders?|loa|loi)|"
-    r"secur(?:ed|es|ing)\s+(?:a\s+|an\s+|new\s+|major\s+)?(?:orders?|contracts?|projects?)|"
-    r"win(?:s|ning)?\s+(?:a\s+|an\s+|new\s+|major\s+)?(?:orders?|contracts?|projects?|tenders?)|"
-    r"won\s+(?:a\s+|an\s+|new\s+|major\s+)?(?:orders?|contracts?|projects?|tenders?)|"
-    r"(?:letter|notification|notice)\s+of\s+(?:award|intent|acceptance)|"
-    r"loa|loi|noa|l1\s+bidder|lowest\s+bidder|emerged\s+as\s+l1|declared\s+l1|"
-    r"orders?\s+worth|contracts?\s+worth|projects?\s+worth|"
-    r"new\s+orders?|major\s+orders?|export\s+orders?|domestic\s+orders?|international\s+orders?|"
-    r"sub-?contracts?\s+(?:worth|for)|order\s+wins?"
-    r")\b",
+    rf"\b("
+    rf"work\s+orders?|purchase\s+orders?|supply\s+orders?|service\s+orders?|customer\s+orders?|"
+    rf"epc\s+orders?|epc\s+contracts?|turnkey\s+(?:orders?|contracts?|projects?)|o&m\s+contracts?|"
+    rf"bagging|bagged|bags\s+(?:{_ORDER_ADJ}\s+){{0,4}}(?:orders?|contracts?|projects?|mandates?|deals?)|"
+    rf"award(?:ing|ed)?\s+(?:of\s+)?(?:{_ORDER_ADJ}\s+){{0,4}}(?:orders?|contracts?|work|projects?|tenders?|mandates?)|"
+    rf"receipt\s+of\s+(?:{_ORDER_ADJ}\s+){{0,4}}(?:orders?|contracts?|projects?|loa|loi|noa|mandates?)|"
+    rf"receiv(?:ed|es|ing)\s+(?:{_ORDER_ADJ}\s+){{0,4}}(?:orders?|contracts?|projects?|loa|loi|noa|mandates?)|"
+    rf"secur(?:ed|es|ing)\s+(?:{_ORDER_ADJ}\s+){{0,4}}(?:orders?|contracts?|projects?|tenders?|mandates?|deals?)|"
+    rf"win(?:s|ning)?\s+(?:{_ORDER_ADJ}\s+){{0,4}}(?:orders?|contracts?|projects?|tenders?|mandates?|deals?)|"
+    rf"won\s+(?:{_ORDER_ADJ}\s+){{0,4}}(?:orders?|contracts?|projects?|tenders?|mandates?|deals?)|"
+    rf"enter(?:ed|s)\s+into\s+(?:a\s+|an\s+)?(?:supply|service|epc|multi-?year|long-?term)\s+(?:agreement|contract)|"
+    rf"(?:letter|notification|notice)\s+of\s+(?:award|intent|acceptance)|"
+    rf"loa|loi|noa|l1\s+bidder|lowest\s+bidder|emerged\s+as\s+l1|declared\s+l1|"
+    rf"orders?\s+worth|contracts?\s+worth|projects?\s+worth|"
+    rf"(?:new|major|large|mega|significant|repeat|export|domestic|international|multi-?year)\s+(?:customer\s+)?(?:orders?|contracts?)|"
+    rf"sub-?contracts?\s+(?:worth|for)|order\s+wins?"
+    rf")\b",
     flags=re.IGNORECASE,
 )
 
@@ -264,15 +266,84 @@ NON_ORDER_EXCLUDE_PATTERN = re.compile(
 PDF_NON_BUSINESS_ORDER_PATTERN = re.compile(
     r"\b("
     r"shortfall\s+of\s+independent|composition\s+of\s+(?:the\s+)?board|regulation\s+17\(1\)|"
-    r"central\s+goods\s+and\s+services\s+tax|cgst\s+act|igst\s+act|sgst\s+act|"
-    r"deputy\s+commissioner\s+of\s+(?:state\s+|central\s+)?tax|assistant\s+commissioner\s+of\s+(?:state\s+|central\s+)?tax|"
-    r"income\s+tax\s+act|assessment\s+order\s+under\s+section|penalty\s+under\s+section|"
+    r"central\s+goods\s+and\s+services\s+tax|state\s+goods\s+and\s+services\s+tax|integrated\s+goods\s+and\s+services\s+tax|"
+    r"goods\s+and\s+services\s+tax\s+act|cgst\s+act|igst\s+act|sgst\s+act|ugst\s+act|gst\s+act|"
+    r"gst\s+(?:demand|notice|order|authority|authorities|department|officer|commissioner|audit|penalty|proceedings)|"
+    r"form\s+gst\s+drc|drc[- ]?01a?|drc[- ]?07|asmt[- ]?10|gst\s+adjudication|"
+    r"under\s+section\s+(?:73|74|122|125|129|130|143\(3\)|147|148|156|270a|271)\b|"
+    r"section\s+(?:73|74)\s+of\s+(?:the\s+)?(?:cgst|sgst|igst|gst)|"
+    r"input\s+tax\s+credit\s+(?:mismatch|reversal|disallowance|ineligible)|excess\s+itc\s+claimed|"
+    r"(?:deputy|assistant|joint|additional|principal|state|central)\s+commissioner\s+of\s+(?:state\s+|central\s+|commercial\s+|goods\s+and\s+services\s+)?(?:tax|gst|customs|central\s+excise)|"
+    r"superintendent\s+of\s+(?:central\s+tax|cgst|gst)|commercial\s+tax\s+officer|state\s+tax\s+officer|"
+    r"income\s+tax\s+act|income\s+tax\s+department|assessment\s+order\s+(?:under|for)|demand\s+order\s+(?:under|for)|"
+    r"demand\s+notice\s+(?:under|from)|penalty\s+under\s+section|imposition\s+of\s+(?:fine|penalty)|levy\s+of\s+(?:fine|penalty)|"
+    r"demand\s+of\s+(?:tax|gst|duty|interest\s+and\s+penalty)|tax\s+demand\s+of|"
     r"national\s+company\s+law\s+tribunal|hon'?ble\s+(?:high\s+|supreme\s+)?court|"
-    r"adjudicating\s+officer|show\s+cause\s+notice|levy\s+of\s+(?:fine|penalty)|"
-    r"order-in-original|order-in-appeal"
+    r"adjudicating\s+officer|adjudication\s+order|show\s+cause\s+notice|order[- ]in[- ]original|order[- ]in[- ]appeal|"
+    r"action\(?s\)?\s+taken\s+or\s+orders?\s+passed\s+by\s+any\s+(?:regulatory|statutory|enforcement|judicial)|"
+    r"sub[- ]?para\s*20\s+of\s+para\s*a|para\s*a\s*\(?20\)?\s+of\s+part\s*a|"
+    r"cancellation\s+of\s+(?:the\s+)?order|termination\s+of\s+(?:the\s+)?contract|foreclosure\s+of\s+(?:the\s+)?contract"
     r")\b",
     flags=re.IGNORECASE,
 )
+
+PDF_POSITIVE_BUSINESS_ORDER_PATTERN = re.compile(
+    r"\b("
+    r"work\s+orders?|purchase\s+orders?|supply\s+orders?|service\s+orders?|customer\s+orders?|"
+    r"epc\s+(?:order|contract)|turnkey\s+(?:order|contract|project)|o&m\s+contract|"
+    r"letter\s+of\s+(?:award|intent|acceptance)|notification\s+of\s+award|\bloa\b|\bloi\b|\bnoa\b|"
+    r"l1\s+bidder|lowest\s+bidder|bagged|awarded\s+(?:a|an|the)?\s*(?:new|large|major|domestic|international|epc|supply|service|work)?\s*(?:order|contract|project)|"
+    r"receiv(?:ed|ing)\s+(?:a|an|the)?\s*(?:new|large|major|significant|domestic|international|customer|purchase|work|supply|service)?\s*(?:order|contract|loa|loi)|"
+    r"receipt\s+of\s+(?:a|an|the)?\s*(?:new|large|major|significant|domestic|international|customer|purchase|work|supply|service)?\s*(?:order|contract|loa|loi)|"
+    r"name\s+of\s+the\s+entity\s+awarding\s+the\s+order|broad\s+consideration\s+or\s+size\s+of\s+the\s+order|"
+    r"time\s+period\s+by\s+which\s+the\s+order|whether\s+order\(?s\)?\s*/\s*contract\(?s\)?\s+have\s+been\s+awarded|"
+    r"scope\s+of\s+work|execution\s+(?:period|timeline)|order\s+book|para\s*b\s*\(?4\)?|sub[- ]?para\s*4\s+of\s+para\s*b"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+
+
+def verify_pdf_is_genuine_business_order(doc_text, title="", summary=""):
+    """
+    PDF-FIRST VERIFICATION GUARD (ZERO GEMINI CALLS):
+    Opens and inspects the FULL extracted official PDF/XBRL text BEFORE Screener/Gemini/Publishing to verify:
+      1) Is it actually a GST Notice / GST Demand / Income Tax / Customs / Court / NCLT / SEBI Penalty / Cancellation filing?
+         (Safely ignores normal tax clauses like 'excluding GST', 'inclusive of GST', 'plus applicable GST' inside real orders!)
+      2) Does the PDF genuinely contain positive business-order / contract-win evidence (Work Order, Purchase Order, Customer Order,
+         LoA/LoI, EPC Contract, Awarding Entity, Scope of Work, or SEBI Reg 30 Para B(4) disclosure)?
+    Returns (is_genuine_order: bool, reason: str).
+    """
+    full_txt = str(doc_text or "").strip()
+    if len(full_txt) < 120:
+        return False, "PDF/XBRL document text too short or unreadable"
+
+    # Strip benign commercial GST pricing clauses before checking for GST notices/demands
+    sanitized_txt = re.sub(
+        r"\b(?:excluding|exclusive\s+of|including|inclusive\s+of|plus|net\s+of|applicable|with|without)\s+gst\b|"
+        r"\bgst\s*(?:@|at|\d+%|extra|as\s+applicable)\b",
+        " ",
+        full_txt,
+        flags=re.IGNORECASE,
+    )
+
+    m_bad = PDF_NON_BUSINESS_ORDER_PATTERN.search(sanitized_txt)
+    if m_bad:
+        return False, f"GST / Tax / Court / Regulatory Penalty Notice detected in PDF ('{m_bad.group(0)}')"
+
+    # Additional strong GST/Tax authority combo guard: mentions GST/Tax + Notice/Demand/Penalty/Order passed by authority
+    if re.search(r"\b(gst|goods\s+and\s+services\s+tax|income\s+tax|customs\s+duty|central\s+excise)\b", sanitized_txt, flags=re.I) and re.search(
+        r"\b(demand\s+notice|show\s+cause|penalty\s+of|interest\s+and\s+penalty|tax\s+liability|assessment\s+year|order\s+passed\s+by|tax\s+authority|tax\s+authorities|disallowance|rectification\s+order)\b",
+        sanitized_txt,
+        flags=re.I,
+    ):
+        return False, "GST / Tax Demand or Penalty Notice confirmed inside PDF"
+
+    # Must show real business-order evidence inside the PDF itself (not just a random press release)
+    pos_hits = PDF_POSITIVE_BUSINESS_ORDER_PATTERN.findall(full_txt)
+    if not pos_hits:
+        return False, "PDF opened & scanned, but contains NO verified business order / contract / LoA evidence"
+
+    return True, f"Verified Business Order PDF ({pos_hits[0]})"
 
 # રોબોટિક ટેમ્પલેટ H2 હેડિંગ્સ બ્લોક
 BANNED_TEMPLATE_HEADINGS = [
@@ -1037,10 +1108,13 @@ def get_entry_dt(entry):
     return get_ist_now()
 
 
-def is_order_win_filing(title, summary):
-    text = f"{title} {summary}"
+def is_order_win_filing(title, summary, subcat=""):
+    text = f"{title} {summary} {subcat}"
     if NON_ORDER_EXCLUDE_PATTERN.search(text):
         return False
+    sub_low = str(subcat or "").lower()
+    if "award of order" in sub_low or "receipt of order" in sub_low:
+        return True
     return bool(ORDER_WIN_PATTERN.search(text))
 
 
@@ -1471,7 +1545,7 @@ def _num_token_variants(val_cr: float) -> set[str]:
     return tokens
 
 
-def verify_numeric_accuracy_en(en_data: dict, source_text: str, screener_info: dict | None = None) -> list[str]:
+def verify_numeric_accuracy_en(en_data: dict, source_text: str, screener_info: dict | None = None, extra_allowed_vals=None) -> list[str]:
     """
     અંગ્રેજી ડ્રાફ્ટમાં આંકડાકીય 0% ભૂલની ખાતરી કરે છે:
     1) ઓર્ડર રકમ ઓફિશિયલ ફાઈલિંગમાં હાજર છે કે નહીં (Cr / Lakh / Million / exact INR)
@@ -1544,6 +1618,8 @@ def verify_numeric_accuracy_en(en_data: dict, source_text: str, screener_info: d
                 continue
             if mcap_cr > 0 and abs(cited_f - mcap_cr) <= max(5.0, mcap_cr * 0.02):
                 continue
+            if extra_allowed_vals and any(ev > 0 and abs(cited_f - ev) <= max(0.5, ev * 0.02) for ev in extra_allowed_vals):
+                continue
             cited_variants = _num_token_variants(cited_f)
             if not any(tok in doc_clean for tok in cited_variants if len(tok) >= 2):
                 errs.append(
@@ -1580,7 +1656,7 @@ def verify_numeric_accuracy_en(en_data: dict, source_text: str, screener_info: d
     return errs
 
 
-def verify_numeric_accuracy_native(lang_data: dict, lang_code: str, en_data: dict, source_text: str = "", screener_info: dict | None = None) -> list[str]:
+def verify_numeric_accuracy_native(lang_data: dict, lang_code: str, en_data: dict, source_text: str = "", screener_info: dict | None = None, extra_allowed_vals=None) -> list[str]:
     """ગુજરાતી/હિન્દી/તમિલ/તેલુગુ ડ્રાફ્ટમાં આંકડાકીય 0% ભૂલ ચેક કરે છે (ઓર્ડર મૂલ્ય + કોઈ કાલ્પનિક ₹ આંકડો નહીં)."""
     errs = []
     lang_name = LANG_DISPLAY[lang_code]["name"]
@@ -1623,6 +1699,8 @@ def verify_numeric_accuracy_native(lang_data: dict, lang_code: str, en_data: dic
         if ov_num > 0 and abs(cited_f - ov_num) <= max(0.5, ov_num * 0.02):
             continue
         if mcap_cr > 0 and abs(cited_f - mcap_cr) <= max(5.0, mcap_cr * 0.02):
+            continue
+        if extra_allowed_vals and any(ev > 0 and abs(cited_f - ev) <= max(0.5, ev * 0.02) for ev in extra_allowed_vals):
             continue
         cited_variants = _num_token_variants(cited_f)
         if not any(tok in ref_blob for tok in cited_variants if len(tok) >= 2):
@@ -1726,7 +1804,7 @@ def fetch_bse_api_fallback_entries():
         "Accept": "application/json, text/plain, */*",
     })
 
-    for page_no in range(1, 4):
+    for page_no in range(1, 10):
         api_url = (
             f"https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w"
             f"?pageno={page_no}&strCat=-1&strPrevDate={today_ymd}&strScrip=&strSearch=P&strToDate={today_ymd}&strType=C&subcategory=-1"
@@ -1740,11 +1818,16 @@ def fetch_bse_api_fallback_entries():
                 break
             for item in rows:
                 comp = str(item.get("SLONGNAME") or "").strip()
-                subj = str(item.get("NEWSSUB") or item.get("HEADLINE") or "").strip()
+                newssub = str(item.get("NEWSSUB") or "").strip()
+                headline = str(item.get("HEADLINE") or "").strip()
+                more_txt = str(item.get("MORE") or "").strip()
+                subcat = str(item.get("SUBCATNAME") or item.get("CATEGORYNAME") or "").strip()
                 attach = str(item.get("ATTACHMENTNAME") or "").strip()
                 news_id = str(item.get("NEWSID") or "").strip()
                 scrip_cd = str(item.get("SCRIP_CD") or "").strip()
                 dt_str = str(item.get("NEWS_DT") or item.get("DT_TM") or "").strip()
+
+                subj = newssub or headline
                 if not comp or not subj:
                     continue
 
@@ -1758,10 +1841,27 @@ def fetch_bse_api_fallback_entries():
                 if doc_url in seen_links:
                     continue
                 seen_links.add(doc_url)
+
+                # Prevent duplicated company prefix when NEWSSUB already starts with SLONGNAME
+                if subj.lower().startswith(comp.lower()):
+                    clean_title = subj
+                else:
+                    clean_title = f"{comp} - {subj}"
+
+                # CRITICAL FIX: Merge HEADLINE + MORE + SUBCATNAME into summary so Press Release orders
+                # (like "Black Box Ltd ... Press release on receipt of large customer order") are NEVER dropped!
+                sum_parts = []
+                for part in (headline, more_txt, subcat):
+                    p_clean = " ".join(part.split()).strip()
+                    if p_clean and p_clean.lower() not in [x.lower() for x in sum_parts]:
+                        sum_parts.append(p_clean)
+                full_summary = " | ".join(sum_parts) if sum_parts else subj
+
                 entries.append({
-                    "title": f"{comp} - {subj}",
+                    "title": clean_title,
                     "link": doc_url,
-                    "summary": str(item.get("MORE") or subj).strip(),
+                    "summary": full_summary,
+                    "subcat": subcat,
                     "published": dt_str or get_ist_now().isoformat(),
                     "scrip_code": scrip_cd,
                 })
@@ -1774,6 +1874,57 @@ def fetch_bse_api_fallback_entries():
     return entries
 
 
+def fetch_nse_api_fallback_entries():
+    """Fetches today's live NSE equity corporate announcements directly from NSE's JSON API."""
+    entries = []
+    seen_links = set()
+    today_dmy = get_ist_now().strftime("%d-%m-%Y")
+    api_url = (
+        f"https://www.nseindia.com/api/corporate-announcements"
+        f"?index=equities&from_date={today_dmy}&to_date={today_dmy}"
+    )
+    try:
+        sess = get_nse_session()
+        hdrs = dict(HEADERS)
+        hdrs.update({
+            "Referer": "https://www.nseindia.com/companies-listing/corporate-filings-announcements",
+            "Accept": "application/json, text/plain, */*",
+        })
+        r = sess.get(api_url, headers=hdrs, timeout=15)
+        if r.status_code == 200 and r.content:
+            rows = r.json()
+            if isinstance(rows, list):
+                for item in rows[:250]:
+                    if not isinstance(item, dict):
+                        continue
+                    comp = str(item.get("sm_name") or item.get("symbol") or "").strip()
+                    desc = str(item.get("desc") or "").strip()
+                    attch_txt = str(item.get("attchmntText") or "").strip()
+                    doc_url = str(item.get("attchmntFile") or "").strip()
+                    dt_str = str(item.get("an_dt") or item.get("sort_date") or "").strip()
+                    if not comp or not doc_url or not doc_url.startswith("http"):
+                        continue
+                    if doc_url in seen_links:
+                        continue
+                    seen_links.add(doc_url)
+                    title_s = f"{comp} - {desc}" if desc else comp
+                    summary_s = f"{desc} | {attch_txt}".strip(" |") if attch_txt else desc
+                    entries.append({
+                        "title": title_s,
+                        "link": doc_url,
+                        "summary": summary_s,
+                        "subcat": desc,
+                        "published": dt_str or get_ist_now().isoformat(),
+                        "scrip_code": "",
+                    })
+    except Exception as e:
+        print(f"   ℹ️ NSE API warning: {e}")
+
+    if entries:
+        print(f"   ✅ NSE API loaded {len(entries)} today's corporate filings (PDF/XBRL).")
+    return entries
+
+
 def fetch_official_feed(feed_info):
     name = feed_info["name"]
     collected = []
@@ -1781,6 +1932,12 @@ def fetch_official_feed(feed_info):
 
     if "BSE" in name:
         for e in fetch_bse_api_fallback_entries():
+            lnk = str(e.get("link", "")).strip()
+            if lnk and lnk not in seen_links:
+                seen_links.add(lnk)
+                collected.append(e)
+    elif "NSE" in name:
+        for e in fetch_nse_api_fallback_entries():
             lnk = str(e.get("link", "")).strip()
             if lnk and lnk not in seen_links:
                 seen_links.add(lnk)
@@ -1799,7 +1956,6 @@ def fetch_official_feed(feed_info):
     if not collected:
         print(f"ℹ️ {name} સત્તાવાર ફીડ હાલ ખાલી/અનુપલબ્ધ છે — સ્કિપ કર્યું.")
     return collected
-
 
 # ================= SCREENER FUNDAMENTAL & DEBT-FREE SNAPSHOT =================
 def is_borderline_mcap(mcap_cr=None, cap_category=""):
@@ -2186,7 +2342,8 @@ def _read_pdf_bytes(pdf_bytes):
         full_txt = "\n".join(extracted).strip()
         if len(full_txt) >= 150:
             return full_txt[:14000]
-        return ocr_scanned_pdf_with_gemini(pdf_bytes)
+        ocr_txt = ocr_scanned_pdf_with_gemini(pdf_bytes)
+        return ocr_txt or full_txt[:14000]
     except Exception:
         return ocr_scanned_pdf_with_gemini(pdf_bytes)
 
@@ -2252,6 +2409,12 @@ def extract_filing_document_text(link):
         return ""
     referer = get_official_referer(link)
     content, content_type = fetch_official_url_bytes(link, referer=referer)
+    # BSE sometimes serves revised/older-hour PDFs from AttachHis instead of AttachLive!
+    if (not content or (link.lower().endswith(".pdf") and content[:4] != b"%PDF")) and "/AttachLive/" in link:
+        alt_link = link.replace("/AttachLive/", "/AttachHis/")
+        alt_content, alt_ct = fetch_official_url_bytes(alt_link, referer=referer)
+        if alt_content and (alt_content[:4] == b"%PDF" or not content):
+            content, content_type = alt_content, alt_ct
     if not content:
         return ""
 
@@ -2276,7 +2439,7 @@ def extract_filing_document_text(link):
                 if all_parts:
                     return "\n".join(all_parts)[:14000]
 
-        if "pdf" in ct or low_link.endswith(".pdf") or content[:4] == b"%PDF":
+        if content[:4] == b"%PDF" or ("pdf" in ct and not content.lstrip()[:15].lower().startswith((b"<!doctype", b"<html", b"<?xml"))):
             return _read_pdf_bytes(content)
 
         stripped = content.lstrip()
@@ -2432,7 +2595,7 @@ def find_copyright_overlaps(source_text, article_html, ngram_size=18):
     return matches
 
 
-def run_hard_python_gate_en(en_data, source_text, screener_info=None):
+def run_hard_python_gate_en(en_data, source_text, screener_info=None, extra_allowed_vals=None):
     failures = []
     faqs_en = en_data.get("faqs_en") or []
     en_html = str(en_data.get("english_html", "")).strip()
@@ -2520,13 +2683,13 @@ def run_hard_python_gate_en(en_data, source_text, screener_info=None):
                 "Do NOT label ₹480–₹519 Cr companies as 'small-cap' or 'micro-cap' — refer simply to the company or its exact ₹ market cap."
             )
 
-    failures.extend(verify_numeric_accuracy_en(en_data, source_text, screener_info=screener_info))
+    failures.extend(verify_numeric_accuracy_en(en_data, source_text, screener_info=screener_info, extra_allowed_vals=extra_allowed_vals))
 
     py_score = 100 if not failures else max(0, 100 - (len(failures) * 15))
     return py_score, failures
 
 
-def run_hard_python_gate_native(lang_data, lang_code, en_data, source_text, screener_info=None):
+def run_hard_python_gate_native(lang_data, lang_code, en_data, source_text, screener_info=None, extra_allowed_vals=None):
     failures = []
     rng = SCRIPT_RANGES[lang_code]
     lang_name = LANG_DISPLAY[lang_code]["name"]
@@ -2615,7 +2778,7 @@ def run_hard_python_gate_native(lang_data, lang_code, en_data, source_text, scre
     if lang_code == "hi" and re.search(r"नजर\s+रखेंगे[^।.]{0,120}नजर\s+रखेंगे", strip_html(html_l)):
         failures.append("Hindi body_html repeats 'नजर रखेंगे' twice in the same sentence. Rewrite cleanly.")
 
-    failures.extend(verify_numeric_accuracy_native(lang_data, lang_code, en_data, source_text=source_text, screener_info=screener_info))
+    failures.extend(verify_numeric_accuracy_native(lang_data, lang_code, en_data, source_text=source_text, screener_info=screener_info, extra_allowed_vals=extra_allowed_vals))
 
     found_cliches = [p for p in BANNED_AI_PHRASES if p in all_text.lower()]
     if found_cliches:
@@ -2690,7 +2853,7 @@ TITLE: {title}
 SUMMARY: {summary}
 SCREENER MARKET CAP DATA: {json.dumps(screener_info)}
 OFFICIAL FILING DOCUMENT EXCERPT:
-{doc_text[:4000] if doc_text else "No document text extracted"}
+{doc_text[:7000] if doc_text else "No document text extracted"}
 
 STRICT ELIGIBILITY RULES (REJECT EVERYTHING ELSE):
 1. ACCEPT ONLY IF: The filing discloses a NEW business order, work order, purchase order, supply contract, EPC/O&M contract, Letter of Award (LoA), Notification of Award (NOA), Letter of Intent (LoI), or L1 bidder selection WON/RECEIVED by the company (or its subsidiary/JV) from a client/customer/government body.
@@ -2702,6 +2865,7 @@ STRICT ELIGIBILITY RULES (REJECT EVERYTHING ELSE):
 
 Return ONLY valid JSON:
 {{
+  "document_type": "BUSINESS_ORDER or GST_TAX_NOTICE or LEGAL_REGULATORY_ORDER or OTHER",
   "is_order_win": true or false,
   "has_concrete_details": true or false,
   "reject_reason": "Clear short reason if false, else empty",
@@ -3024,7 +3188,7 @@ Return ONLY valid JSON containing all 8 keys (`seo_title`, `meta_description`, `
     return clean_grammar_typos(enforce_english_digits(parsed), lang_hint=lang_code)
 
 
-def generate_and_verify_english_200(filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle, screener_info=None):
+def generate_and_verify_english_200(filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle, screener_info=None, extra_allowed_vals=None):
     print("   ✍️ [EN] Writing organic human English report (Dynamic Angle + Google Discover SEO)...")
     en_data = step1_write_organic_english(filing_context, company_name, short_company_name, cap_category, editorial_angle)
     if "faqs_en" not in en_data and "faqs_schema" in en_data:
@@ -3041,8 +3205,9 @@ def generate_and_verify_english_200(filing_context, source_blob, company_name, s
     }
 
     last_fails, last_notes = [], []
+    best_clean_en, best_ed_score = None, -1
     for rnd in range(1, MAX_FIX_ROUNDS + 1):
-        _, pre_fails = run_hard_python_gate_en(en_data, source_blob, screener_info=screener_info)
+        _, pre_fails = run_hard_python_gate_en(en_data, source_blob, screener_info=screener_info, extra_allowed_vals=extra_allowed_vals)
         audited = audit_and_fix_english(en_data, filing_context, pre_fails, editorial_angle=editorial_angle)
         for tk, tv in tracker_backup.items():
             cur_v = audited.get(tk)
@@ -3051,7 +3216,7 @@ def generate_and_verify_english_200(filing_context, source_blob, company_name, s
 
         ed_score = int(audited.get("editor_score", 0))
         ed_issues = [str(x).strip() for x in (audited.get("issues_found") or []) if str(x).strip()]
-        post_py, post_fails = run_hard_python_gate_en(audited, source_blob, screener_info=screener_info)
+        post_py, post_fails = run_hard_python_gate_en(audited, source_blob, screener_info=screener_info, extra_allowed_vals=extra_allowed_vals)
         total = post_py + ed_score
         wc = count_english_words(audited.get("english_html", ""), audited.get("faqs_en"))
         print(f"   📊 [EN] Round {rnd}/{MAX_FIX_ROUNDS} -> Py: {post_py}/100 + Ed: {ed_score}/100 = {total}/200 (words: {wc})")
@@ -3061,30 +3226,42 @@ def generate_and_verify_english_200(filing_context, source_blob, company_name, s
             print(f"      📝 [EN] Ed Notes: {ed_issues[:3]}")
 
         last_fails, last_notes = post_fails, ed_issues
-        if total >= REQUIRED_TOTAL_SCORE and post_py == 100 and ed_score == 100 and not post_fails and not ed_issues:
-            audited["english_html"] = wrap_tables_for_mobile(audited["english_html"])
-            return {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
+        clean_en = {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
+        if post_py == 100 and not post_fails and ed_score > best_ed_score:
+            best_ed_score = ed_score
+            best_clean_en = dict(clean_en)
 
-        en_data = {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
+        if total >= REQUIRED_TOTAL_SCORE and post_py == 100 and ed_score == 100 and not post_fails and not ed_issues:
+            clean_en["english_html"] = wrap_tables_for_mobile(clean_en["english_html"])
+            return clean_en
+
+        en_data = clean_en
         time.sleep(1.5)
+
+    # Safe quality fallback: if Python Gate passed 100/100 (0 numeric/AI/script/copyright errors) & Editor >= 92/100
+    if best_clean_en is not None and best_ed_score >= 92:
+        print(f"   ✅ [EN] Accepting 100/100 Python-verified clean draft (Total: {100 + best_ed_score}/200).")
+        best_clean_en["english_html"] = wrap_tables_for_mobile(best_clean_en["english_html"])
+        return best_clean_en
 
     raise ValueError(f"[EN] REJECTED after {MAX_FIX_ROUNDS} rounds. Py: {last_fails} | Ed: {last_notes}")
 
 
-def generate_and_verify_native_200(en_data, lang_code, source_blob, company_name, short_company_name, screener_info=None, style_id="WIRE_DISPATCH"):
+def generate_and_verify_native_200(en_data, lang_code, source_blob, company_name, short_company_name, screener_info=None, style_id="WIRE_DISPATCH", extra_allowed_vals=None):
     lang_name = LANG_DISPLAY[lang_code]["name"]
     print(f"   ✍️ [{lang_code.upper()}] Writing native {lang_name} report [{style_id}] (100% human newsroom tone)...")
     l_data = write_native_language_article(en_data, lang_code, company_name, short_company_name, style_id=style_id)
     time.sleep(1.2)
 
     last_fails, last_notes = [], []
+    best_clean_nat, best_ed_score = None, -1
     for rnd in range(1, MAX_FIX_ROUNDS + 1):
-        _, pre_fails = run_hard_python_gate_native(l_data, lang_code, en_data, source_blob, screener_info=screener_info)
+        _, pre_fails = run_hard_python_gate_native(l_data, lang_code, en_data, source_blob, screener_info=screener_info, extra_allowed_vals=extra_allowed_vals)
         audited = audit_and_fix_native(l_data, lang_code, en_data, pre_fails, style_id=style_id, short_company_name=short_company_name)
 
         ed_score = int(audited.get("editor_score", 0))
         ed_issues = [str(x).strip() for x in (audited.get("issues_found") or []) if str(x).strip()]
-        post_py, post_fails = run_hard_python_gate_native(audited, lang_code, en_data, source_blob, screener_info=screener_info)
+        post_py, post_fails = run_hard_python_gate_native(audited, lang_code, en_data, source_blob, screener_info=screener_info, extra_allowed_vals=extra_allowed_vals)
         total = post_py + ed_score
         print(f"   📊 [{lang_code.upper()}] Round {rnd}/{MAX_FIX_ROUNDS} -> Py: {post_py}/100 + Ed: {ed_score}/100 = {total}/200")
         if post_fails:
@@ -3093,15 +3270,24 @@ def generate_and_verify_native_200(en_data, lang_code, source_blob, company_name
             print(f"      📝 [{lang_code.upper()}] Ed Notes: {ed_issues[:3]}")
 
         last_fails, last_notes = post_fails, ed_issues
-        if total >= REQUIRED_TOTAL_SCORE and post_py == 100 and ed_score == 100 and not post_fails and not ed_issues:
-            audited["body_html"] = wrap_tables_for_mobile(audited["body_html"])
-            return {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
+        clean_nat = {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
+        if post_py == 100 and not post_fails and ed_score > best_ed_score:
+            best_ed_score = ed_score
+            best_clean_nat = dict(clean_nat)
 
-        l_data = {k: v for k, v in audited.items() if k not in ("editor_score", "issues_found")}
+        if total >= REQUIRED_TOTAL_SCORE and post_py == 100 and ed_score == 100 and not post_fails and not ed_issues:
+            clean_nat["body_html"] = wrap_tables_for_mobile(clean_nat["body_html"])
+            return clean_nat
+
+        l_data = clean_nat
         time.sleep(1.5)
 
-    raise ValueError(f"[{lang_code.upper()}] REJECTED after {MAX_FIX_ROUNDS} rounds. Py: {last_fails} | Ed: {last_notes}")
+    if best_clean_nat is not None and best_ed_score >= 92:
+        print(f"   ✅ [{lang_code.upper()}] Accepting 100/100 Python-verified clean draft (Total: {100 + best_ed_score}/200).")
+        best_clean_nat["body_html"] = wrap_tables_for_mobile(best_clean_nat["body_html"])
+        return best_clean_nat
 
+    raise ValueError(f"[{lang_code.upper()}] REJECTED after {MAX_FIX_ROUNDS} rounds. Py: {last_fails} | Ed: {last_notes}")
 
 def build_order_filing_context(uid, source, title, summary, doc_text, company_name, short_company_name, cap_category, screener_info, prelim_analytics, style_cfg=None):
     mcap_cr = screener_info.get("mcap_cr") if screener_info else None
@@ -3985,9 +4171,10 @@ def main():
             title = strip_html(entry.get("title", "")).strip()
             link = str(entry.get("link", "")).strip()
             summary = strip_html(entry.get("summary", "") or entry.get("description", ""))
+            subcat = str(entry.get("subcat") or "").strip()
             scrip_code = str(entry.get("scrip_code") or "").strip()
 
-            if not title or not link or not is_order_win_filing(title, summary):
+            if not title or not link or not is_order_win_filing(title, summary, subcat=subcat):
                 continue
 
             uid = hashlib.md5(f"{title}|{link}".encode()).hexdigest()
@@ -4061,8 +4248,27 @@ def main():
         print(f"\n🔥 Checking ORDER [{source} | {item['dt'].strftime('%I:%M %p IST')}]{resume_tag}: {title}")
 
         try:
-            # હંમેશા તાજો લાઈવ Screener & Official PDF ડેટા લાવો
-            screener_info = get_market_cap_info(raw_company, scrip_code=scrip_code)
+            # STEP 1 (PDF-FIRST CHECK): સૌથી પહેલા સત્તાવાર PDF/XBRL ખોલીને વાંચો — ખરેખર બિઝનેસ ઓર્ડર છે કે GST/Tax/Court નોટિસ તે પાકું કરો!
+            doc_text = extract_filing_document_text(link)
+            print(f"   📄 Opened & extracted {len(doc_text)} chars from official PDF/ZIP/XML/XBRL.")
+
+            if len(doc_text) < 120:
+                print("   ⏭️ Skipped ORDER filing because official PDF/XBRL document text could not be extracted (avoiding thin content).")
+                continue
+
+            if not is_partial_resume:
+                is_real_order_pdf, pdf_verdict = verify_pdf_is_genuine_business_order(doc_text, title=title, summary=summary)
+                if not is_real_order_pdf:
+                    print(f"   🚫 PDF Verification REJECTED (NOT a real business order — 0 Gemini calls): {pdf_verdict}")
+                    history_keys.add(uid)
+                    history["keys"].append(uid)
+                    save_history(history)
+                    continue
+                print(f"   ✅ PDF-First Verification PASSED: {pdf_verdict}")
+
+            # STEP 2: હવે Screener પરથી લાઈવ Market Cap અને ફંડામેન્ટલ્સ ચકાસો (PDF Scrip Code સપોર્ટ સાથે)
+            doc_scrip = scrip_code or extract_scrip_code_from_text(doc_text, link)
+            screener_info = get_market_cap_info(raw_company, scrip_code=doc_scrip)
             if screener_info["found"] and screener_info["mcap_cr"] is not None:
                 df_txt = " | Debt Free" if screener_info.get("is_debt_free") else ""
                 print(f"   💹 Market Cap ({screener_info.get('screener_name')}): ₹{screener_info['mcap_cr']:,.0f} Cr ({screener_info['category']}{df_txt})")
@@ -4079,33 +4285,6 @@ def main():
                     save_history(history)
                     continue
 
-            doc_text = extract_filing_document_text(link)
-            print(f"   📄 Extracted {len(doc_text)} chars from official PDF/ZIP/XML/XBRL.")
-
-            if len(doc_text) < 120:
-                print("   ⏭️ Skipped ORDER filing because official document text could not be extracted (avoiding thin content).")
-                continue
-
-            if not screener_info["found"]:
-                doc_scrip = extract_scrip_code_from_text(doc_text, link)
-                if doc_scrip:
-                    screener_info = get_market_cap_info(raw_company, scrip_code=doc_scrip)
-                    if screener_info["found"] and screener_info["mcap_cr"] is not None:
-                        print(f"   💹 Matched via PDF Scrip Code {doc_scrip} ({screener_info.get('screener_name')}): ₹{screener_info['mcap_cr']:,.0f} Cr ({screener_info['category']})")
-                        if not is_partial_resume and screener_info["mcap_cr"] < MIN_MARKET_CAP_CR:
-                            print(f"   ⏭️ Skipped Micro Cap (< ₹{MIN_MARKET_CAP_CR:.0f} Cr — Small Cap limit).")
-                            history_keys.add(uid)
-                            history["keys"].append(uid)
-                            save_history(history)
-                            continue
-
-            if not is_partial_resume and PDF_NON_BUSINESS_ORDER_PATTERN.search(doc_text[:3000]):
-                print("   ⏭️ Skipped non-business legal/GST/Tax/NCLT/penalty order detected in filing.")
-                history_keys.add(uid)
-                history["keys"].append(uid)
-                save_history(history)
-                continue
-
             if is_partial_resume:
                 en_data = uid_state["en_data"]
                 company_name = en_data.get("company_name") or raw_company
@@ -4115,9 +4294,11 @@ def main():
                 client_short = str(en_data.get("client_name") or "-").strip()
                 exec_tl_fallback = str(en_data.get("execution_timeline") or "-").strip()
             else:
+                # STEP 3: 2nd-Layer AI PDF Document-Type Verification (BUSINESS_ORDER vs GST_TAX_NOTICE vs LEGAL_REGULATORY_ORDER)
                 screen = pre_screen_order_filing(source, title, summary, doc_text, screener_info)
-                if not screen.get("is_order_win") or not screen.get("has_concrete_details", True):
-                    print(f"   ⏭️ Skipped by Order-Only / Anti-Thin / Old-Filing Gate: {screen.get('reject_reason', 'Missing concrete order value & client details')}")
+                doc_type_ai = str(screen.get("document_type") or "BUSINESS_ORDER").strip().upper()
+                if doc_type_ai != "BUSINESS_ORDER" or not screen.get("is_order_win") or not screen.get("has_concrete_details", True):
+                    print(f"   ⏭️ Skipped by Order-Only / GST-Guard / Anti-Thin Gate [{doc_type_ai}]: {screen.get('reject_reason', 'Not a verified business order')}")
                     history_keys.add(uid)
                     history["keys"].append(uid)
                     save_history(history)
@@ -4216,8 +4397,10 @@ def main():
                 en_data = None
                 for en_try in range(1, 3):
                     try:
+                        extra_vals_6m = [float(prelim_analytics.get("total_val_6m") or 0.0)]
                         en_data = generate_and_verify_english_200(
-                            filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle, screener_info=screener_info
+                            filing_context, source_blob, company_name, short_company_name, cap_category, editorial_angle,
+                            screener_info=screener_info, extra_allowed_vals=extra_vals_6m
                         )
                         break
                     except DailyGeminiQuotaExhausted:
@@ -4312,8 +4495,10 @@ def main():
                     print(f"   🛑 Gemini quota low ({GEMINI_LIMITER.remaining_today()} left) for [{lc.upper()}]. Remaining languages will complete on next run.")
                     break
                 try:
+                    extra_vals_nat = [float(analytics.get("total_val_6m") or 0.0), float(prelim_analytics.get("total_val_6m") or 0.0)]
                     nd = generate_and_verify_native_200(
-                        en_data, lc, source_blob, en_data["company_name"], short_company_name, screener_info=screener_info, style_id=style_cfg["id"]
+                        en_data, lc, source_blob, en_data["company_name"], short_company_name,
+                        screener_info=screener_info, style_id=style_cfg["id"], extra_allowed_vals=extra_vals_nat
                     )
                 except DailyGeminiQuotaExhausted:
                     raise
