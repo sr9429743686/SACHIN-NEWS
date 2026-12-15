@@ -1,4 +1,4 @@
-name: Market Munafa Order Wins 5-Language Bot
+name: Market Munafa Order Desk (5 Languages)
 
 on:
   schedule:
@@ -10,11 +10,11 @@ permissions:
   contents: write
 
 concurrency:
-  group: order-news-bot-run
+  group: order-news-desk-run
   cancel-in-progress: false
 
 jobs:
-  run-order-news-bot:
+  run-order-news-desk:
     runs-on: ubuntu-latest
     timeout-minutes: 18
 
@@ -32,7 +32,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests feedparser numpy pypdf python-dateutil pillow google-genai
 
-      - name: Run Order News Bot
+      - name: Publish Verified Order Updates
         env:
           SITE_BASE_URL: "https://marketmunafa.com"
           WEB_REPO: "sr9429743686/marketmunafa-web"
@@ -40,6 +40,7 @@ jobs:
           WEB_GH_TOKEN: ${{ secrets.WEB_GH_TOKEN }}
           PUBLISH_LANGS: "en,gu,hi,ta,te"
           CLEAN_POST_URLS: "1"
+          USE_FOCUS_KEYWORD_SLUG: "true"
           MAX_POSTS_PER_RUN: "4"
           GEMINI_MODEL: "gemini-3.5-flash-lite"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -54,19 +55,19 @@ jobs:
             ls -la
             exit 1
           fi
-          echo "✅ Running script: $SCRIPT_FILE"
+          echo "✅ Running editorial desk script: $SCRIPT_FILE"
           python -u "$SCRIPT_FILE"
 
-      - name: Save History, Quota & Order Draft Cache
+      - name: Sync Editorial State & Cache
         if: always()
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "MarketMunafa Bot"
+          git config --local user.email "editorial@marketmunafa.com"
+          git config --local user.name "Market Munafa Desk"
           for f in posted_history.json .gemini_quota_state.json .order_draft_cache.json .used_thumb_photos.json; do
             if [ -f "$f" ]; then
               git add "$f"
             fi
           done
-          git diff --cached --quiet || git commit -m "Update order history, quota, draft & thumb cache"
+          git diff --cached --quiet || git commit -m "chore: refresh order desk state"
           git pull --rebase || true
           git push || true
