@@ -470,16 +470,61 @@ BANNED_AI_PHRASES = [
     "इस लेख में", "आइए जानते हैं", "आइए नजर डालते हैं", "गौरतलब है कि", "इसके अतिरिक्त",
     "साबित हो सकता है", "अच्छी स्थिति में है", "मजबूत स्थिति में है", "मजबूत फंडामेंटल",
     "संतुलित तस्वीर पेश करता है", "இந்த கட்டுரையில்", "ఈ వ్యాసంలో",
+    # Extra strict AI / Bot / Robotic phrases across EN, GU, HI, TA, TE
+    "not only", "but also", "whether it's", "ranging from", "serves as a",
+    "highlights the company's", "reflects the company's", "underscores the",
+    "fortify", "fortifies", "solidifying", "catalyze", "leveraging", "leverage",
+    "paramount", "imperative", "endeavor", "facilitate", "utilize", "commence",
+    "subsequently", "consequently", "interestingly,", "importantly,", "significantly,",
+    "undoubtedly,", "needless to say", "going forward,", "moving forward,",
+    "at the end of the day", "all things considered", "keep a close eye",
+    "closely monitor", "take a closer look", "let's break down", "let's examine",
+    "let's explore", "here's what you need to know", "without further ado",
+    "navigating the", "navigate the", "investors should carefully evaluate",
+    "investors should keep an eye", "auto-generated", "generated automatically",
+    "language model", "algorithm", "ai analysis", "bot report",
+    # Extra Gujarati robotic / translated / AI phrases
+    "વધુમાં,", "આ ઉપરાંત,", "એકંદરે,", "અંતમાં,", "નિષ્કર્ષ રૂપે", "સારાંશમાં",
+    "પરિણામ સ્વરૂપે", "આ અહેવાલમાં", "આ રિપોર્ટમાં", "ચાલો સમજીએ",
+    "મહત્વપૂર્ણ ભૂમિકા ભજવે છે", "એક મહત્વપૂર્ણ વળાંક", "એક મહત્વપૂર્ણ પગલું",
+    "નોંધપાત્ર વૃદ્ધિ", "સાક્ષી પૂરે છે", "નાણાકીય સ્વાસ્થ્ય", "ઓપરેશનલ કાર્યક્ષમતા",
+    "વૃદ્ધિનો માર્ગ", "હિસ્સેદારો", "રોકાણકારોએ સાવચેત રહેવું",
+    "સમજી વિચારીને નિર્ણય", "આવનારા સમયમાં ખબર પડશે", "ઓટોમેટેડ",
+    # Extra Hindi robotic / translated / AI phrases
+    "इसके अलावा", "संक्षेप में,", "कुल मिलाकर,", "अंत में,", "परिणामस्वरूप",
+    "इस रिपोर्ट में", "आइए समझते हैं", "एक अहम मोड़", "एक महत्वपूर्ण कदम",
+    "अहम भूमिका निभाता है", "अहम भूमिका निभाती है", "उल्लेखनीय वृद्धि",
+    "साक्षी है", "वित्तीय स्वास्थ्य", "तेजी से बदलते", "परिचालन दक्षता",
+    "विकास की गति", "हितधारकों", "सोच-समझकर फैसला", "आने वाले समय में पता चलेगा",
+    "ऑटोमेटेड",
+    # Extra Tamil & Telugu AI phrases
+    "குறிப்பாக கூற வேண்டுமானால்", "மேலும் கூறுவதென்றால்", "சுருக்கமாக கூறினால்",
+    "ముఖ్యంగా చెప్పాలంటే", "అదనంగా చెప్పాలంటే", "సంక్షిప్తంగా చెప్పాలంటే",
 ]
 
 STRICT_HUMAN_NEWSROOM_MANDATE = """
-STRICT 100% HUMAN-WRITTEN FINANCIAL JOURNALISM MANDATE (GOOGLE NEWS, ADSENSE & DISCOVER READY):
-- WRITE LIKE A SEASONED HUMAN FINANCIAL REPORTER AT MINT / ECONOMIC TIMES / DIVYA BHASKAR / GUJARAT SAMACHAR / DAINIK BHASKAR — NEVER like an AI summary, template, or corporate PR release.
-- FOCUS ON PROSE & VERIFIED NUMBERS (NO FLUFF): Put exact verified ₹ order value, Order-to-Market-Cap %, client name, work scope, execution period, and balance-sheet context front and center. Every single paragraph must add a concrete fact or real numerical insight — zero repeating the same numbers across paragraphs.
-- ZERO AI / BOT FOOTPRINT: NEVER mention AI, bots, scripts, RSS, automated feeds, or meta-phrases like "In this article", "Let's look at", "આ લેખમાં", "ચાલો જાણીએ", "इस लेख में", "आइए जानते हैं".
-- NATURAL HUMAN RHYTHM: Mix sharp 8–13 word sentences with grounded 16–22 word analysis. Keep paragraphs tight (2–3 sentences, max 80 words). NEVER start 3 consecutive sentences with the same word. Use at most 1 em-dash ("—") in the entire article; prefer normal commas and full stops.
-- 100% NATURAL REGIONAL VOICE (GUJARATI / HINDI / TAMIL / TELUGU): Think and write directly in everyday business-newspaper Gujarati, Hindi, Tamil, or Telugu — NEVER translate English word-for-word. Avoid stiff textbook words ("તદુપરાંત", "ઉલ્લેખનીય છે કે", "સાબિત થઈ શકે છે", "હિતાવહ છે", "गौरतलब है कि", "इसके अतिरिक्त", "अच्छी स्थिति में है").
-- STRICT GOOGLE NEWS, ADSENSE & SEBI COMPLIANCE: Zero price targets, zero buy/sell/hold advice, zero clickbait, zero unverified claims or fake analyst quotes. Attribute facts strictly to the official NSE/BSE exchange disclosure and verified public financial data.
+ABSOLUTE 100% HUMAN-WRITTEN, ORGANIC JOURNALISM MANDATE (STRICT ZERO-AI / ZERO-BOT BAN):
+Every single sentence MUST read as if written manually by a real senior Indian business journalist at Divya Bhaskar / Gujarat Samachar / Mint / Economic Times / Dainik Bhaskar — NEVER like ChatGPT, Gemini, an AI summary, or a corporate PR bot.
+
+1. START STRAIGHT WITH THE REAL STORY — ZERO TEXTBOOK OR PR INTROS:
+   - NEVER open with "XYZ Limited, a leading company..." / "XYZ લિમિટેડ એક અગ્રણી કંપની છે..." / "XYZ लिमिटेड एक प्रमुख कंपनी है...".
+   - Lead immediately with the concrete order value, client, and what the company will actually build or supply:
+     * ENGLISH GOOD: "RVNL has bagged a ₹472 crore railway electrification contract from Central Railway, with 24 months on the clock to finish the job."
+     * GUJARATI GOOD: "RVNL ને સેન્ટ્રલ રેલવે તરફથી ₹472 કરોડનો રેલવે ઇલેક્ટ્રિફિકેશન ઓર્ડર મળ્યો છે, જેનું કામ 24 મહિનામાં પૂરું કરવાનું છે."
+     * HINDI GOOD: "RVNL को सेंट्रल रेलवे से ₹472 करोड़ का रेलवे इलेक्ट्रिफिकेशन कॉन्ट्रैक्ट मिला है, जिसे 24 महीने में पूरा करना है।"
+
+2. ORGANIC EVERYDAY HUMAN LANGUAGE — STRICTLY BAN ALL AI / BOT PHRASES:
+   - Use plain spoken-newspaper words and active verbs (won, bagged, signed, will supply, has to finish | મળ્યો છે, મેળવ્યો છે, પૂરો પાડશે, કામ પૂરું કરશે | मिला है, सप्लाई करेगी, काम पूरा करेगी).
+   - STRICTLY BANNED in English: "delve", "tapestry", "robust", "seamless", "pivotal", "bolsters", "reinforces", "underscores", "testament", "catalyst", "trajectory", "footprint", "leverage", "noteworthy", "moreover", "furthermore", "additionally", "notably", "crucially", "consequently", "in conclusion", "in summary", "looking ahead", "going forward", "moving forward", "not only ... but also", "in this article", "let's explore", "market participants", "stakeholders", "investors should carefully evaluate".
+   - STRICTLY BANNED in Gujarati (ZERO translated/robotic Gujarati!): "વધુમાં,", "વધુમાં જણાવીએ તો", "તદુપરાંત", "આ ઉપરાંત,", "નોંધનીય છે કે", "ખાસ નોંધનીય છે કે", "ઉલ્લેખનીય છે કે", "એકંદરે,", "અંતમાં,", "નિષ્કર્ષ રૂપે", "આ લેખમાં", "ચાલો જાણીએ", "ચાલો નજર કરીએ", "સારી સ્થિતિમાં છે", "મજબૂત સ્થિતિમાં છે", "સાબિત થઈ શકે છે", "હિતાવહ છે", "વિષય બની શકે છે", "ઓપરેશનલ દ્રશ્યતા", "રોકાણકારોએ સાવચેત રહેવું".
+   - STRICTLY BANNED in Hindi (ZERO translated/robotic Hindi!): "इसके अलावा", "इसके अतिरिक्त", "गौरतलब है कि", "उल्लेखनीय है कि", "यह ध्यान देने योग्य है कि", "निष्कर्ष के तौर पर", "संक्षेप में", "कुल मिलाकर", "अंत में", "इस लेख में", "आइए जानते हैं", "अच्छी स्थिति में है", "मजबूत स्थिति में है", "साबित हो सकता है", "सोच-समझकर फैसला".
+
+3. NATURAL HUMAN RHYTHM (ZERO ROBOTIC PATTERNS):
+   - Mix crisp 8–12 word punchy sentences with 17–23 word factual context sentences (never monotonous flat-length sentences).
+   - Keep paragraphs short (2–3 sentences, max 75 words). NEVER start 2 consecutive paragraphs with the same words, and NEVER start 3 consecutive sentences with the same word.
+   - Use AT MOST 1 em-dash ("—") in the entire article; prefer normal commas and full stops.
+   - NEVER use numbered headings ("1. ...", "2. ...") or robotic wrap-up closings ("Overall...", "In conclusion...", "એકંદરે...", "અંતમાં...", "कुल मिलाकर..."). End naturally on a concrete delivery milestone, billing cycle, or raw-material checkpoint.
+   - ZERO self-disclosure of AI, bot, script, automated feed, or RSS. ZERO preachy gyaan, ZERO price targets, ZERO buy/sell/hold advice.
 """.strip()
 
 DANGLING_META_ENDINGS = {
@@ -548,6 +593,41 @@ AUTO_REPLACE_CLICHES = [
     (r"\bdemonstrating\b", "showing"),
     (r"\boperational efficiency\b", "better cost control"),
     (r"\bgrowth trajectory\b", "growth pace"),
+    (r"\bcrucially,\s*", ""),
+    (r"\binterestingly,\s*", ""),
+    (r"\bimportantly,\s*", ""),
+    (r"\bsignificantly,\s*", ""),
+    (r"\bconsequently,\s*", "So, "),
+    (r"\bgoing forward,\s*", ""),
+    (r"\bmoving forward,\s*", ""),
+    (r"\bserves as a\b", "acts as a"),
+    (r"\bbolsters\b", "adds to"),
+    (r"\breinforces\b", "supports"),
+    (r"\bfacilitate\b", "help"),
+    (r"\butilize\b", "use"),
+    (r"\bcommence\b", "start"),
+    # Auto-clean common robotic Gujarati connectors
+    (r"વધુમાં જણાવીએ તો,?\s*", ""),
+    (r"ખાસ નોંધનીય છે કે,?\s*", ""),
+    (r"નોંધનીય છે કે,?\s*", ""),
+    (r"ઉલ્લેખનીય છે કે,?\s*", ""),
+    (r"તદુપરાંત,?\s*", ""),
+    (r"આ ઉપરાંત,?\s*", ""),
+    (r"એકંદરે જોઈએ તો,?\s*", ""),
+    (r"અંતમાં કહીએ તો,?\s*", ""),
+    (r"ચાલો જાણીએ,?\s*", ""),
+    (r"ચાલો નજર કરીએ,?\s*", ""),
+    # Auto-clean common robotic Hindi connectors
+    (r"इसके अलावा,?\s*", ""),
+    (r"इसके अतिरिक्त,?\s*", ""),
+    (r"गौरतलब है कि,?\s*", ""),
+    (r"उल्लेखनीय है कि,?\s*", ""),
+    (r"यह ध्यान देने योग्य है कि,?\s*", ""),
+    (r"निष्कर्ष के तौर पर,?\s*", ""),
+    (r"संक्षेप में कहें तो,?\s*", ""),
+    (r"कुल मिलाकर देखें तो,?\s*", ""),
+    (r"आइए जानते हैं,?\s*", ""),
+    (r"आइए नजर डालते हैं,?\s*", ""),
 ]
 
 LEGAL_WHITELIST_PHRASES = [
@@ -781,12 +861,119 @@ EDITORIAL_VOICE_CONFIG = {
     "te_voice": "ఈనాడు / సాక్షి బిజినెస్ డెస్క్ వంటి సహజమైన, సూటిగా ఉండే తెలుగు శైలి — మొదటి వాక్యంలోనే ఖచ్చితమైన ఆర్డర్ విలువ, క్లయింట్ మరియు ఆర్థిక గణాంకాలను సరళమైన తెలుగులో వివరించండి.",
 }
 
-HUMAN_WRITING_STYLES = [EDITORIAL_VOICE_CONFIG]
+HUMAN_WRITING_STYLES = [
+    EDITORIAL_VOICE_CONFIG,
+    {
+        "id": "WIRE_DISPATCH",
+        "name": "Direct Mumbai Wire Dispatch",
+        "en_voice": (
+            "Write like a fast, sharp Mumbai wire-desk reporter filing a live corporate flash. "
+            "Put the exact ₹ deal value, awarding client, and work scope in the first 25 words. "
+            "Keep sentences crisp (10–18 words), matter-of-fact, and free of adjectives."
+        ),
+        "en_h2_examples": (
+            "Use 2–3 direct newspaper headings tailored to this filing — e.g. "
+            "'Inside the Deal Terms and Delivery Window', 'What the Numbers Mean for {short_comp}', "
+            "'Execution Points to Watch Next'."
+        ),
+        "gu_voice": (
+            "સીધો મુંબઈ માર્કેટ ડેસ્ક રિપોર્ટર અંદાજ — કોઈ લાંબી પ્રસ્તાવના વગર પહેલા જ વાક્યમાં ઓર્ડરની ચોક્કસ રકમ, "
+            "ક્લાયન્ટ અને સમયમર્યાદા; ટૂંકા, સીધા અને સાદા ગુજરાતી વાક્યો."
+        ),
+        "gu_h2_examples": (
+            "દા.ત. `કોન્ટ્રેક્ટની મુખ્ય શરતો અને ડિલિવરી સમય`, `{short_comp} માટે આંકડા શું કહે છે?`, "
+            "`આગળના મહિનામાં કામગીરીના મુખ્ય મુદ્દા`"
+        ),
+        "hi_voice": (
+            "सीधा मुंबई मार्केट डेस्क रिपोर्टर अंदाज — बिना लंबी भूमिका के पहले वाक्य में सटीक रकम, क्लाइंट और "
+            "अवधि; छोटे, साफ और सहज बोलचाल वाले हिन्दी वाक्य।"
+        ),
+        "hi_h2_examples": (
+            "जैसे: `डील की मुख्य शर्तें और पूरा होने का समय`, `{short_comp} के लिए आंकड़े क्या कहते हैं?`, "
+            "`आने वाले महीनों में किन बातों पर नजर रहेगी?`"
+        ),
+        "ta_voice": "நேரடி மும்பை சந்தை செய்தி அறை நடை — முதல் வரியிலேயே ஆர்டர் மதிப்பு, வாடிக்கையாளர் மற்றும் காலக்கெடுவைத் தெளிவாகக் கூறுங்கள்.",
+        "te_voice": "నేరుగా ముంబై మార్కెట్ న్యూస్‌రూమ్ శైలి — మొదటి వాక్యంలోనే ఆర్డర్ విలువ, క్లయింట్ మరియు గడువును సూటిగా రాయండి.",
+    },
+    {
+        "id": "INVESTOR_NOTEBOOK",
+        "name": "Grounded Retail Investor Notebook",
+        "en_voice": (
+            "Write like a calm Indian equity analyst walking a fellow retail investor through a fresh filing over tea. "
+            "Explain the contract plainly, link the rupee size to market cap and balance-sheet comfort, "
+            "and flag real working-capital or execution checkpoints without preaching."
+        ),
+        "en_h2_examples": (
+            "Use 2–3 conversational, concrete headings — e.g. "
+            "'What {short_comp} Actually Has to Deliver', 'Reading the Order Against Its Balance Sheet', "
+            "'Where Execution Risks Usually Show Up'."
+        ),
+        "gu_voice": (
+            "અનુભવી રોકાણકાર બીજા રોકાણકારને સરળ ગુજરાતીમાં સમજાવતા હોય તેવો શાંત અને વાસ્તવિક અંદાજ — "
+            "ઓર્ડર પાછળનું ગણિત, બેલેન્સ શીટની સ્થિતિ અને ગ્રાઉન્ડ પરના જોખમો સ્પષ્ટ ભાષામાં મૂકો."
+        ),
+        "gu_h2_examples": (
+            "દા.ત. `{short_comp} ને ખરેખર શું કામ પૂરું કરવાનું છે?`, `બેલેન્સ શીટ સામે આ ઓર્ડરનું વજન`, "
+            "`કામગીરીમાં ક્યાં પડકાર આવી શકે?`"
+        ),
+        "hi_voice": (
+            "एक अनुभवी निवेशक दूसरे निवेशक को सरल हिन्दी में समझा रहा हो, वैसा शांत और जमीनी अंदाज — "
+            "ऑर्डर का असली गणित, बैलेंस शीट की स्थिति और कामकाज की चुनौतियां साफ शब्दों में रखें।"
+        ),
+        "hi_h2_examples": (
+            "जैसे: `{short_comp} को असल में क्या काम पूरा करना है?`, `बैलेंस शीट के सामने इस ऑर्डर का वजन`, "
+            "`अमल में कहां दिक्कत आ सकती है?`"
+        ),
+        "ta_voice": "அனுபவமுள்ள முதலீட்டாளர் மற்றவர்களுக்கு எளிய தமிழில் விளக்குவது போல் நிதானமான, உண்மையான நடை.",
+        "te_voice": "అనుభవజ్ఞుడైన ఇన్వెస్టర్ సాధారణ పాఠకులకు సరళమైన తెలుగులో వివరించే ప్రశాంతమైన, వాస్తవిక శైలి.",
+    },
+    {
+        "id": "QA_EXPLAINER",
+        "name": "Natural Investor Q&A Explainer",
+        "en_voice": (
+            "Write as if answering the exact three practical questions an Indian retail investor asks after seeing "
+            "this filing. Phrase the 2–3 H2 headings as natural human questions and answer each directly in sentence 1."
+        ),
+        "en_h2_examples": (
+            "Phrase headings as natural investor questions — e.g. "
+            "'What Exactly Is Included in {short_comp}'s New Order?', "
+            "'Does This Deal Move the Needle on Current Scale?', "
+            "'What Could Slow Down Execution?'"
+        ),
+        "gu_voice": (
+            "સામાન્ય રોકાણકારના મનમાં ઊઠતા સીધા સવાલોના જવાબ આપતો કુદરતી સંવાદ અંદાજ — "
+            "બધા H2 હેડિંગ્સ સાદા પ્રશ્નો રૂપે રાખો અને દરેકના પહેલા જ વાક્યમાં સીધો જવાબ આપો."
+        ),
+        "gu_h2_examples": (
+            "દા.ત. `{short_comp} ના આ નવા ઓર્ડરમાં શું સામેલ છે?`, `કંપનીના હાલના કદ સામે આ ઓર્ડર કેટલો મહત્વનો?`, "
+            "`કામ પૂરું કરવામાં કયા મુદ્દા ધ્યાનમાં રાખવા?`"
+        ),
+        "hi_voice": (
+            "आम निवेशक के मन में उठने वाले सीधे सवालों के जवाब देने वाली स्वाभाविक शैली — "
+            "सभी H2 हेडिंग सहज सवालों के रूप में हों और हर सेक्शन की पहली लाइन में सीधा जवाब मिले।"
+        ),
+        "hi_h2_examples": (
+            "जैसे: `{short_comp} के इस नए ऑर्डर में असल में क्या शामिल है?`, "
+            "`कंपनी के मौजूदा आकार के मुकाबले यह डील कितनी बड़ी है?`, `काम पूरा करने में किन बातों पर नजर रहेगी?`"
+        ),
+        "ta_voice": "முதலீட்டாளர் மனதில் எழும் இயல்பான கேள்விகளுக்கு முதல் வரியிலேயே நேரடியாகப் பதிலளிக்கும் நடை.",
+        "te_voice": "ఇన్వెస్టర్ల మనసులో వచ్చే సహజమైన ప్రశ్నలకు మొదటి వాక్యంలోనే సూటిగా సమాధానమిచ్చే శైలి.",
+    },
+]
 
 
 def select_human_writing_style(uid="", recent_posts=None):
-    """અલગ-અલગ ફોર્મેટ બદલવાને બદલે એક જ મજબૂત, આંકડાકીય અને માણસે લખેલા ન્યૂઝપેપર ફોર્મેટ પર ફોકસ રાખે છે."""
-    return EDITORIAL_VOICE_CONFIG
+    """ક્રમિક પોસ્ટ્સ એકસરખી બોટ-ટેમ્પલેટ જેવી ન લાગે તે માટે 4 કુદરતી માનવીય ન્યૂઝરૂમ અંદાજ રોટેટ કરે છે (પેજ લેઆઉટ એ જ સાફ રહે છે)."""
+    seed_val = int(hashlib.md5(str(uid or get_ist_now().isoformat()).encode("utf-8")).hexdigest()[:6], 16)
+    chosen = HUMAN_WRITING_STYLES[seed_val % len(HUMAN_WRITING_STYLES)]
+    last_style = ""
+    for rp in (recent_posts or [])[:5]:
+        if isinstance(rp, dict) and rp.get("writing_style"):
+            last_style = str(rp["writing_style"]).strip()
+            break
+    if last_style and chosen["id"] == last_style:
+        chosen = HUMAN_WRITING_STYLES[(seed_val + 1) % len(HUMAN_WRITING_STYLES)]
+    return chosen
 
 
 def build_dynamic_editorial_angle(prelim_analytics, screener_info, uid="", style_cfg=None, short_comp=""):
@@ -979,7 +1166,11 @@ def clean_grammar_typos(obj, lang_hint=""):
     if isinstance(obj, list):
         return [clean_grammar_typos(x, lang_hint=lang_hint) for x in obj]
     if isinstance(obj, dict):
-        return {k: clean_grammar_typos(v, lang_hint=lang_hint) for k, v in obj.items()}
+        cleaned_d = {k: clean_grammar_typos(v, lang_hint=lang_hint) for k, v in obj.items()}
+        for hk in ("english_html", "body_html"):
+            if isinstance(cleaned_d.get(hk), str):
+                cleaned_d[hk] = re.sub(r"(<h2[^>]*>)\s*\d{1,2}[.)]\s+", r"\1", cleaned_d[hk], flags=re.I)
+        return cleaned_d
     return obj
 
 
@@ -2676,6 +2867,70 @@ def find_copyright_overlaps(source_text, article_html, ngram_size=18):
     return matches
 
 
+def detect_ai_bot_patterns(html_str, lang_code, source_text=""):
+    """
+    STRICT ANTI-AI / ANTI-BOT PATTERN DETECTOR (ZERO ROBOTIC RHYTHM ALLOWED):
+    Catches structural AI tells that slip past phrase lists:
+      1) Numbered or wrap-up H2 headings (e.g. '1. Order Details', 'Conclusion')
+      2) Excess em-dashes ('—' > 2)
+      3) 2 consecutive paragraphs starting with the exact same 2 words
+      4) 3 consecutive sentences starting with the exact same word
+      5) Robotic wrap-up closing paragraph ('Overall,', 'In summary,', 'એકંદરે', 'અંતમાં', 'कुल मिलाकर', 'अंत में')
+      6) Monotone flat English sentence-length rhythm (low burstiness)
+    """
+    errs = []
+    lang_label = LANG_DISPLAY[lang_code]["name"]
+    raw_html = str(html_str or "")
+    plain = strip_html(raw_html)
+
+    em_cnt = plain.count("—")
+    if em_cnt > 2:
+        errs.append(f"[{lang_label}] Overused em-dashes ({em_cnt} found — classic AI tell). Keep at most 1 em-dash and use normal commas/full stops.")
+
+    for h2 in re.findall(r"<h2[^>]*>(.*?)</h2>", raw_html, flags=re.I | re.S):
+        h_clean = strip_html(h2).strip()
+        if re.match(r"^\d{1,2}[.)\-:]\s+", h_clean):
+            errs.append(f"[{lang_label}] Numbered AI-style <h2> heading ('{h_clean[:45]}'). Remove numbering and write a natural newspaper heading.")
+        if re.match(r"^(?:conclusion|summary|key\s+takeaways|overview|અંતમાં|નિષ્કર્ષ|સારાંશ|निष्कर्ष|सारांश)\b", h_clean, flags=re.I):
+            errs.append(f"[{lang_label}] Robotic wrap-up <h2> heading ('{h_clean[:45]}'). Use a specific, concrete heading instead.")
+
+    paras = [strip_html(p).strip() for p in re.findall(r"<p[^>]*>(.*?)</p>", raw_html, flags=re.I | re.S) if len(strip_html(p).split()) >= 5]
+    for i in range(len(paras) - 1):
+        w1 = " ".join(paras[i].split()[:2]).lower()
+        w2 = " ".join(paras[i + 1].split()[:2]).lower()
+        if w1 and w1 == w2 and len(w1) >= 4:
+            errs.append(f"[{lang_label}] Robotic repetition: two consecutive paragraphs start identically with '{w1}'. Vary your openings like a human writer.")
+            break
+
+    if paras:
+        last_p = paras[-1].strip()
+        if re.match(
+            r"^(?:overall,|in\s+summary,|in\s+conclusion,|to\s+conclude,|to\s+sum\s+up,|looking\s+ahead,|going\s+forward,|moving\s+forward,|all\s+in\s+all,|"
+            r"એકંદરે|અંતમાં|ટૂંકમાં\s+કહીએ\s+તો|સરવાળે|નિષ્કર્ષ|"
+            r"कुल\s+मिलाकर|संक्षेप\s+में|अंत\s+में|निष्कर्ष)",
+            last_p,
+            flags=re.I,
+        ):
+            errs.append(f"[{lang_label}] Robotic AI closing paragraph starting with '{last_p[:38]}...'. End naturally on a concrete business/execution checkpoint.")
+
+    sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", plain) if len(s.strip().split()) >= 4]
+    starters = [s.split()[0].strip('"\x27\u201c\u201d\u2018\u2019(),').lower() for s in sents if s.split()]
+    for si in range(len(starters) - 2):
+        if starters[si] and len(starters[si]) >= 2 and starters[si] == starters[si + 1] == starters[si + 2]:
+            errs.append(f"[{lang_label}] Robotic AI rhythm: 3 consecutive sentences start with '{starters[si]}'. Vary sentence openings naturally.")
+            break
+
+    if lang_code == "en" and len(sents) >= 10:
+        lens = [len(s.split()) for s in sents]
+        mean_l = sum(lens) / len(lens)
+        var_l = sum((x - mean_l) ** 2 for x in lens) / len(lens)
+        std_l = var_l ** 0.5
+        if std_l < 2.4:
+            errs.append(f"[English] Monotone AI sentence rhythm detected (sentence-length std={std_l:.2f}). Mix short 8-12 word sentences with 18-24 word factual sentences.")
+
+    return errs
+
+
 def run_hard_python_gate_en(en_data, source_text, screener_info=None, extra_allowed_vals=None):
     failures = []
     faqs_en = en_data.get("faqs_en") or []
@@ -2756,13 +3011,7 @@ def run_hard_python_gate_en(en_data, source_text, screener_info=None, extra_allo
         failures.append("Bot/AI self-reference detected in English — article must read 100% human-written.")
     if re.search(r"\bAI\b", all_en_text) and not re.search(r"\bai\b", src_low_chk):
         failures.append("Stray 'AI' word detected outside verified filing context — remove completely.")
-    # Check for robotic 3-in-a-row identical sentence starters
-    en_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", strip_html(en_html)) if len(s.strip().split()) >= 5]
-    starters = [re.sub(r"[^a-z]", "", s.split()[0].lower()) for s in en_sents if s.split()]
-    for si in range(len(starters) - 2):
-        if starters[si] and starters[si] == starters[si + 1] == starters[si + 2]:
-            failures.append(f"Repetitive AI sentence rhythm: 3 consecutive sentences start with '{starters[si]}'. Vary sentence openings naturally.")
-            break
+    failures.extend(detect_ai_bot_patterns(en_html, "en", source_text=source_text))
 
     overlaps = find_copyright_overlaps(source_text, en_html, ngram_size=18)
     if overlaps:
@@ -2881,6 +3130,7 @@ def run_hard_python_gate_native(lang_data, lang_code, en_data, source_text, scre
         failures.append(f"Bot/AI self-reference detected in {lang_name} — article must read 100% human-written.")
     if re.search(r"\bAI\b", all_text) and not re.search(r"\bai\b", src_low_chk):
         failures.append(f"Stray 'AI' word detected in {lang_name} outside verified filing context — remove completely.")
+    failures.extend(detect_ai_bot_patterns(html_l, lang_code, source_text=source_text))
 
     if screener_info and is_borderline_mcap(screener_info.get("mcap_cr"), screener_info.get("category", "")):
         cap_hits = BORDERLINE_CAP_BANNED_RE.findall(all_text)
@@ -3498,7 +3748,7 @@ def render_sebi_safe_outlook_box(analytics, triggers, risks, lang_code, short_co
         )
         mom_val = (
             f"છેલ્લા 6 મહિનામાં આ કંપનીનો {format_ordinal(analytics['total_orders_6m'], 'gu')} મોટો ઓર્ડર (કુલ અંદાજિત મૂલ્ય: ₹{analytics['total_val_6m']:,.2f} કરોડ)"
-            if analytics["prev_count_6m"] >= 1 else "વર્તમાન સાયકલમાં ટ્રેક થયેલો તાજો કોર્પોરેટ ઓર્ડર"
+            if analytics["prev_count_6m"] >= 1 else "તાજેતરમાં જાહેર થયેલો નવો કોર્પોરેટ ઓર્ડર"
         )
     elif lang_code == "hi":
         box_title = f"Market Munafa डेटा आउटलुक: {short_comp} में आगे क्या देखें?"
@@ -3514,7 +3764,7 @@ def render_sebi_safe_outlook_box(analytics, triggers, risks, lang_code, short_co
         )
         mom_val = (
             f"पिछले 6 महीनों में इस कंपनी का {format_ordinal(analytics['total_orders_6m'], 'hi')} बड़ा ऑर्डर (कुल अनुमानित मूल्य: ₹{analytics['total_val_6m']:,.2f} करोड़)"
-            if analytics["prev_count_6m"] >= 1 else "वर्तमान चक्र में ट्रैक किया गया ताज़ा कॉर्पोरेट ऑर्डर"
+            if analytics["prev_count_6m"] >= 1 else "हाल ही में घोषित नया कॉर्पोरेट ऑर्डर"
         )
     elif lang_code == "ta":
         box_title = f"Market Munafa தரவு பார்வை: {short_comp} குறித்த முக்கிய அம்சங்கள்"
@@ -3963,6 +4213,7 @@ def _make_order_post_slug(
     val_cr=0.0,
     trends_bundle=None,
     existing_posts=None,
+    existing_orders=None,
 ):
     """
     વધારાની વિગતો અને રેન્ડમ હેક્સ કોડ (-a3f89c) વગર એકદમ ટૂંકો, સ્પષ્ટ Focus-Keyword URL Slug બનાવે છે
@@ -4022,31 +4273,42 @@ def _make_order_post_slug(
     if not focus_slug:
         focus_slug = _slugify(f"{comp_slug}-order-news", max_len=38)
 
-    # 2. જો એ જ કંપનીની અગાઉ પોસ્ટ હોય તો URL ટકરાવ ટાળવા માત્ર ટૂંકી રકમ (દા.ત. rvnl-472-cr-order) કે મહિનો-વર્ષ વાપરો
+    # 2. જો એ જ કંપનીની અગાઉ પોસ્ટ હોય તો URL ટકરાવ 100% ટાળવા existing_posts + existing_orders બંને ચેક કરો!
     used_slugs = set()
     for rp in (existing_posts or []):
         if isinstance(rp, dict):
             s_ex = re.sub(r"\.html?$", "", str(rp.get("slug") or rp.get("url") or "").strip().lower().rstrip("/").rsplit("/", 1)[-1])
             if s_ex:
                 used_slugs.add(s_ex)
+    for eo in (existing_orders or []):
+        if isinstance(eo, dict):
+            s_eo = re.sub(r"\.html?$", "", str(eo.get("article_url") or "").strip().lower().rstrip("/").rsplit("/", 1)[-1])
+            if s_eo:
+                used_slugs.add(s_eo)
 
     chosen_slug = focus_slug
     if chosen_slug in used_slugs:
+        day_mon = get_ist_now().strftime("%d-%b").lower()
+        mon_yr = get_ist_now().strftime("%b-%Y").lower()
+        candidates_alt = []
         if val_slug:
-            alt_val = _slugify(f"{comp_slug}-{val_slug}-order", max_len=42)
-            if alt_val not in used_slugs:
-                chosen_slug = alt_val
-            else:
-                mon_yr = get_ist_now().strftime("%b-%Y").lower()
-                chosen_slug = _slugify(f"{alt_val}-{mon_yr}", max_len=50)
+            candidates_alt.extend([
+                _slugify(f"{comp_slug}-{val_slug}-order", max_len=44),
+                _slugify(f"{comp_slug}-{val_slug}-order-{day_mon}", max_len=52),
+                _slugify(f"{comp_slug}-{val_slug}-order-{mon_yr}", max_len=52),
+            ])
+        candidates_alt.extend([
+            _slugify(f"{chosen_slug}-{day_mon}", max_len=48),
+            _slugify(f"{chosen_slug}-{mon_yr}", max_len=48),
+        ])
+        picked = next((c for c in candidates_alt if c and c not in used_slugs), "")
+        if picked:
+            chosen_slug = picked
         else:
-            mon_yr = get_ist_now().strftime("%b-%Y").lower()
-            cand_my = _slugify(f"{chosen_slug}-{mon_yr}", max_len=48)
-            if cand_my not in used_slugs:
-                chosen_slug = cand_my
-            else:
-                day_tag = get_ist_now().strftime("%d-%b-%Y").lower()
-                chosen_slug = _slugify(f"{chosen_slug}-{day_tag}", max_len=52)
+            n_seq = 2
+            while f"{chosen_slug}-{n_seq}" in used_slugs:
+                n_seq += 1
+            chosen_slug = f"{chosen_slug}-{n_seq}"
 
     print(f"   🔗 Clean Focus-Keyword URL Slug: {chosen_slug}")
     return chosen_slug
@@ -4139,6 +4401,7 @@ def _publish_order_languages_progressively(
         val_cr=val_cr,
         trends_bundle=trends_bundle,
         existing_posts=recent_posts,
+        existing_orders=existing_orders,
     )
 
     existing_thumb_url = str(uid_state.get("thumb_url") or "").strip()
