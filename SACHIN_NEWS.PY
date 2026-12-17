@@ -462,6 +462,21 @@ def strip_html(html_str):
     return " ".join(re.sub(r"<[^>]+>", " ", str(html_str or "")).split())
 
 
+def clean_short_company_name(name, max_len=28):
+    """Trims company name cleanly on word boundaries without ever cutting a word in half (e.g. 'Li')."""
+    s = " ".join(str(name or "").split()).strip()
+    if len(s) <= max_len:
+        return s
+    no_suffix = re.sub(r"\b(?:private\s+limited|pvt\.?\s*ltd\.?|limited|ltd\.?)\b\.?$", "", s, flags=re.I).strip(" ,.-")
+    if no_suffix and len(no_suffix) <= max_len:
+        return no_suffix
+    cand = no_suffix or s
+    if len(cand) <= max_len:
+        return cand
+    cut = cand[:max_len].rsplit(" ", 1)[0].strip(" ,.-")
+    return cut if len(cut) >= 4 else cand[:max_len].strip()
+
+
 def enforce_english_digits(obj):
     if isinstance(obj, str):
         return obj.translate(INDIC_DIGIT_TRANS)
@@ -559,7 +574,7 @@ def load_daily_digest_state(existing_orders=None):
         state["orders"].append({
             "id": oid or f"ord_{hashlib.md5(f_url.encode()).hexdigest()[:10]}",
             "company_name": str(eo.get("company_name") or "").strip(),
-            "short_company_name": str(eo.get("company_name") or "").strip()[:24],
+            "short_company_name": clean_short_company_name(eo.get("company_name") or ""),
             "order_value_cr": val_cr,
             "order_value_display": str(eo.get("order_value_display") or "Undisclosed"),
             "client_name": str(eo.get("client_name") or "-"),
@@ -582,6 +597,9 @@ def load_daily_digest_state(existing_orders=None):
         if f_url:
             known_filings.add(f_url)
 
+    for _ord in state["orders"]:
+        if isinstance(_ord, dict) and _ord.get("company_name"):
+            _ord["short_company_name"] = clean_short_company_name(_ord.get("short_company_name") or _ord["company_name"])
     state["slug"] = slug
     return state
 
@@ -1519,21 +1537,29 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
 
         mcap_cr = float(o.get("market_cap_cr") or 0)
         ratio_pct = o.get("ratio_pct")
-        meta_pills = [
-            f"<span><strong>{html.escape(ui['lbl_value'])}:</strong> {html.escape(val_disp)}</span>",
-            f"<span><strong>{html.escape(ui['lbl_client'])}:</strong> {html.escape(client_disp)}</span>",
-            f"<span><strong>{html.escape(ui['lbl_timeline'])}:</strong> {html.escape(tl_disp)}</span>",
-            f"<span><strong>{html.escape(ui['lbl_nature'])}:</strong> {html.escape(nature_disp)}</span>",
+        meta_items = [
+            (ui["lbl_value"], val_disp),
+            (ui["lbl_client"], client_disp),
+            (ui["lbl_timeline"], tl_disp),
+            (ui["lbl_nature"], nature_disp),
         ]
         if mcap_cr > 0:
-            meta_pills.append(f"<span><strong>{html.escape(ui['lbl_mcap'])}:</strong> ₹{mcap_cr:,.0f} Cr</span>")
+            meta_items.append((ui["lbl_mcap"], f"₹{mcap_cr:,.0f} Cr"))
         if ratio_pct is not None and ratio_pct > 0:
-            meta_pills.append(f"<span><strong>{html.escape(ui['lbl_ratio'])}:</strong> {ratio_pct:.2f}%</span>")
+            meta_items.append((ui["lbl_ratio"], f"{ratio_pct:.2f}%"))
+
+        meta_grid_cells = "".join(
+            f"<div style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:8px 10px;'>"
+            f"<div style='font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:2px;'>{html.escape(lbl)}</div>"
+            f"<div style='font-size:13.5px; font-weight:700; color:#0f172a; line-height:1.35; word-break:break-word;'>{html.escape(val)}</div>"
+            f"</div>"
+            for lbl, val in meta_items
+        )
 
         filing_btn = ""
         if o.get("filing_url"):
             filing_btn = (
-                f"<div style='margin-top:9px; font-size:13px;'>"
+                f"<div style='margin-top:11px; font-size:13px;'>"
                 f"<a href='{html.escape(o['filing_url'], quote=True)}' target='_blank' rel='nofollow noopener' style='color:#b91c1c; font-weight:700; text-decoration:none;'>"
                 f"{html.escape(ui['lbl_filing'])} &#8599;</a></div>"
             )
@@ -1541,9 +1567,9 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
         company_cards.append(f"""
   <section id="{html.escape(o['id'])}" style="background:#ffffff; border:1px solid #e2e8f0; border-left:4px solid #b91c1c; border-radius:10px; padding:16px 18px; margin-bottom:16px; box-shadow:0 2px 6px rgba(15,23,42,0.03);">
     <h2 style="margin:0 0 8px 0; padding:0; border:none !important; font-size:18.5px; color:#0f172a; line-height:1.38;">{idx}. {html.escape(heading)}</h2>
-    <p style="margin:0 0 11px 0; font-size:15px; color:#1e293b; line-height:1.75;">{html.escape(summary_p)}</p>
-    <div style="display:flex; flex-wrap:wrap; gap:8px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:9px 12px; font-size:13px; color:#334155;">
-      {" &nbsp;•&nbsp; ".join(meta_pills)}
+    <p style="margin:0 0 12px 0; font-size:15px; color:#1e293b; line-height:1.75;">{html.escape(summary_p)}</p>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:8px;">
+      {meta_grid_cells}
     </div>
     {filing_btn}
   </section>""")
@@ -1718,7 +1744,7 @@ def main():
                 continue
 
             company_name = str(extracted.get("company_name") or screener_info.get("screener_name") or raw_company).strip()
-            short_comp = str(extracted.get("short_company_name") or company_name).strip()[:24]
+            short_comp = clean_short_company_name(extracted.get("short_company_name") or company_name)
             cap_cat = screener_info["category"] if screener_info["found"] else str(extracted.get("cap_category") or "UNKNOWN")
             if cap_cat.lower() not in ("large cap", "mid cap", "small cap", "listed"):
                 print(f"   ⏭️ Skipped ineligible market cap category: {cap_cat}")
