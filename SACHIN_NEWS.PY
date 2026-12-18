@@ -600,6 +600,9 @@ def load_daily_digest_state(existing_orders=None):
     for _ord in state["orders"]:
         if isinstance(_ord, dict) and _ord.get("company_name"):
             _ord["short_company_name"] = clean_short_company_name(_ord.get("short_company_name") or _ord["company_name"])
+    # Keep hydrated orders newest-first if loaded fresh without local state file
+    if not os.path.exists(DAILY_DIGEST_STATE_FILE) and len(state["orders"]) > 1:
+        state["orders"].sort(key=lambda x: str(x.get("iso_date") or ""), reverse=True)
     state["slug"] = slug
     return state
 
@@ -1789,7 +1792,9 @@ def main():
                 "ratio_pct": ratio_pct,
                 "source": source,
                 "date": date_display,
-                "iso_date": now_ist.isoformat(timespec="seconds"),
+                "iso_date": get_ist_now().isoformat(timespec="seconds"),
+                "event_ts": item["dt"].timestamp() if item.get("dt") else time.time(),
+                "added_ts": time.time(),
                 "article_url": order_anchor_url,
                 "filing_url": link,
                 "verified": is_verified,
@@ -1803,7 +1808,8 @@ def main():
             except Exception as ot_err:
                 print(f"   ⚠️ Order Tracker sync warning: {ot_err}")
 
-            daily_state["orders"].append(order_record)
+            # Insert at TOP so newest incoming orders always appear first (#1) above older orders
+            daily_state["orders"].insert(new_orders_added, order_record)
             save_daily_digest_state(daily_state)
 
             history_keys.add(uid)
@@ -1832,8 +1838,7 @@ def main():
         print(f"\n✅ Today's Daily Order Digest ({len(all_today_orders)} orders) is already up-to-date in all 5 languages.")
         return
 
-    # Sort biggest orders first for maximum reader clarity
-    all_today_orders.sort(key=lambda x: float(x.get("order_value_cr") or 0), reverse=True)
+    # Keep newest-arrived orders strictly at the TOP (chronological newest-first order)
     uid_short = hashlib.md5(today_str.encode()).hexdigest()[:8]
     related_posts = [p for p in recent_posts if daily_slug not in str(p.get("url") or "")][:3]
 
