@@ -44,10 +44,10 @@
     "canvas:amber_terminal:38",
     "canvas:emerald_skyline:959",
     "canvas:slate_growth:484",
-    "canvas:crimson_bars:466"
+    "canvas:crimson_bars:466",
+    "canvas:crimson_bars:864"
   ],
   "used_queries": [
-    "chemical industrial manufacturing plant pipes",
     "mobile banking app smartphone finance",
     "business finance desk laptop chart",
     "high voltage power transmission towers",
@@ -86,7 +86,8 @@
     "financial district glass skyscrapers skyline",
     "stock market candlestick chart monitor",
     "corporate finance calculator report desk",
-    "corporate finance calculator report desk"
+    "corporate finance calculator report desk",
+    "business finance desk laptop chart"
   ],
-  "updated_at": "2026-12-19T20:08:36+05:30"
+  "updated_at": "2026-12-19T20:21:17+05:30"
 }
