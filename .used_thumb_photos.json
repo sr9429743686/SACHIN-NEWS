@@ -49,10 +49,10 @@
     "canvas:emerald_skyline:562",
     "canvas:crimson_bars:872",
     "canvas:navy_candles:418",
-    "canvas:indigo_towers:652"
+    "canvas:indigo_towers:652",
+    "canvas:indigo_towers:379"
   ],
   "used_queries": [
-    "high speed locomotive railway line",
     "hydroelectric dam power plant water",
     "high voltage power transmission towers",
     "steel manufacturing factory industrial",
@@ -91,7 +91,8 @@
     "stock market candlestick chart monitor",
     "stock trading analytics screen office",
     "business finance desk laptop chart",
-    "business finance desk laptop chart"
+    "business finance desk laptop chart",
+    "stock trading analytics screen office"
   ],
-  "updated_at": "2026-12-21T13:31:45+05:30"
+  "updated_at": "2026-12-21T15:29:37+05:30"
 }
