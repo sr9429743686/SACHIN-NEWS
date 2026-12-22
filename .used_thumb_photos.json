@@ -55,10 +55,10 @@
     "canvas:indigo_towers:746",
     "canvas:navy_candles:304",
     "canvas:slate_growth:848",
-    "canvas:emerald_skyline:665"
+    "canvas:emerald_skyline:665",
+    "canvas:crimson_bars:143"
   ],
   "used_queries": [
-    "electrical substation power grid infrastructure",
     "solar panel farm renewable energy sunlight",
     "oil refinery industrial plant twilight",
     "stock trading analytics screen office",
@@ -97,7 +97,8 @@
     "stock trading analytics screen office",
     "corporate finance calculator report desk",
     "financial district glass skyscrapers skyline",
-    "stock trading analytics screen office"
+    "stock trading analytics screen office",
+    "corporate finance calculator report desk"
   ],
-  "updated_at": "2026-12-22T15:55:13+05:30"
+  "updated_at": "2026-12-22T17:54:27+05:30"
 }
