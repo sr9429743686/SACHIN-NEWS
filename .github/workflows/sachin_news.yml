@@ -1,9 +1,6 @@
 name: Market Munafa Order Desk (5 Languages)
 
 on:
-  schedule:
-    # દર 20 મિનિટે (સવારે 8:50 IST થી રાત્રે 10:10 IST, સોમવાર થી શનિવાર)
-    - cron: '*/20 3-16 * * 1-6'
   workflow_dispatch:
 
 permissions:
