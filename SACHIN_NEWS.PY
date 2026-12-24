@@ -45,6 +45,7 @@ MIN_MARKET_CAP_CR = 480.0
 SMALL_CAP_CONFIRMED_CR = 520.0
 MAX_NEW_ORDERS_PER_RUN = int(os.environ.get("MAX_NEW_ORDERS_PER_RUN", "10"))
 MAX_FIX_ROUNDS = 2
+DIGEST_LAYOUT_VERSION = 2  # Bump to trigger 1-time clean refresh of today's digest on re-run
 
 ALL_SUPPORTED_LANGS = ("en", "gu", "hi", "ta", "te")
 _env_langs = [x.strip().lower() for x in os.environ.get("PUBLISH_LANGS", "en,gu,hi,ta,te").split(",") if x.strip()]
@@ -113,7 +114,7 @@ LANG_UI = {
         "live_link": "Live Market Screener (NSE/BSE)",
         "disclaimer_lbl": "Disclaimer",
         "disclaimer_txt": "This daily digest compiles verified NSE/BSE Regulation 30 corporate order filings purely for informational and educational purposes. It is not SEBI-registered investment advice or a buy/sell recommendation.",
-        "undisclosed": "Undisclosed",
+        "undisclosed": "-",
         "domestic": "Domestic",
         "international": "International",
     },
@@ -144,7 +145,7 @@ LANG_UI = {
         "live_link": "લાઈવ માર્કેટ સ્ક્રીનર (NSE/BSE)",
         "disclaimer_lbl": "ડિસ્ક્લેમર",
         "disclaimer_txt": "આ દૈનિક અહેવાલ માત્ર માહિતી અને શૈક્ષણિક હેતુ માટે સત્તાવાર NSE/BSE કોર્પોરેટ ફાઈલિંગ પર આધારિત છે. આ કોઈ SEBI-રજિસ્ટર્ડ રોકાણ કે ખરીદ-વેચાણની સલાહ નથી.",
-        "undisclosed": "જાહેર નથી",
+        "undisclosed": "-",
         "domestic": "ડોમેસ્ટિક",
         "international": "ઇન્ટરનેશનલ",
     },
@@ -175,7 +176,7 @@ LANG_UI = {
         "live_link": "लाइव मार्केट स्क्रीनर (NSE/BSE)",
         "disclaimer_lbl": "डिस्क्लेमर",
         "disclaimer_txt": "यह दैनिक रिपोर्ट केवल जानकारी और शैक्षणिक उद्देश्य के लिए आधिकारिक NSE/BSE कॉर्पोरेट फाइलिंग पर आधारित है। यह कोई SEBI-रजिस्टर्ड निवेश सलाह नहीं है।",
-        "undisclosed": "अघोषित",
+        "undisclosed": "-",
         "domestic": "घरेलू",
         "international": "अंतरराष्ट्रीय",
     },
@@ -206,7 +207,7 @@ LANG_UI = {
         "live_link": "நேரலை சந்தை ஸ்கிரீனர்",
         "disclaimer_lbl": "பொறுப்புத் துறப்பு",
         "disclaimer_txt": "இந்த தினசரி தொகுப்பு அதிகாரப்பூர்வ NSE/BSE அறிவிப்புகளின் அடிப்படையில் தகவல் நோக்கத்திற்காக மட்டுமே. இது முதலீட்டு ஆலோசனை அல்ல.",
-        "undisclosed": "வெளியிடப்படவில்லை",
+        "undisclosed": "-",
         "domestic": "உள்நாட்டு",
         "international": "சர்வதேச",
     },
@@ -237,7 +238,7 @@ LANG_UI = {
         "live_link": "లైవ్ మార్కెట్ స్క్రీనర్",
         "disclaimer_lbl": "గమనిక (Disclaimer)",
         "disclaimer_txt": "ఈ రోజువారీ నివేదిక అధికారిక NSE/BSE కార్పొరేట్ ఫైలింగ్స్ ఆధారంగా కేవలం సమాచారం కోసం మాత్రమే. ఇది పెట్టుబడి సలహా కాదు.",
-        "undisclosed": "వెల్లడించలేదు",
+        "undisclosed": "-",
         "domestic": "దేశీయ",
         "international": "అంతర్జాతీయ",
     },
@@ -378,10 +379,41 @@ AUTO_CLEAN_PATTERNS = [
     (r"आइए जानते हैं,?\s*", ""),
 ]
 
+GENERIC_BOT_FAQ_RE = re.compile(
+    r"("
+    r"આ\s+માહિતી\s+ક્યાંથી|માહિતી\s+ક્યાંથી\s+લેવામાં|આજે\s+જાહેર\s+થયેલા\s+કુલ\s+ઓર્ડર|"
+    r"આજે\s+કઈ\s+કંપનીને\s+સૌથી\s+મોટો\s+ઓર્ડર|આજે\s+કોને\s+કેટલો\s+ઓર્ડર|"
+    r"यह\s+जानकारी\s+कहां\s+से|यह\s+जानकारी\s+कहाँ\s+से|आज\s+घोषित\s+कुल\s+ऑर्डर|"
+    r"आज\s+किस\s+कंपनी\s+को\s+सबसे\s+बड़ा\s+ऑर्डर|आज\s+कुल\s+कितने\s+ऑर्डर|"
+    r"where\s+(?:is|was)\s+this\s+(?:data|information|news)\s+(?:sourced|taken|from)|"
+    r"official\s+filing\s+sources?|total\s+(?:value\s+of\s+)?orders\s+announced\s+today|"
+    r"which\s+company\s+(?:won|received|bagged)\s+the\s+(?:biggest|largest)\s+order\s+today|"
+    r"இந்த\s+தகவல்\s+எங்கிருந்து|ఈ\s+సమాచారం\s+ఎక్కడి\s+నుండి"
+    r")",
+    flags=re.I,
+)
+
+VAGUE_FIELD_RE = re.compile(
+    r"^(?:-|—|–|n/?a|na|nil|none|null|undisclosed|not\s+disclosed|not\s+specified|not\s+mentioned|"
+    r"not\s+available|confidential|commercial\s+confidence|as\s+per\s+(?:the\s+)?(?:awo|loa|loi|noa|contract|agreement|po|order|work\s+order|terms)|"
+    r"જાહેર\s+નથી|અજ્ઞાત|अघोषित|उल्लेख\s+नहीं)$",
+    flags=re.I,
+)
+
+
+def normalize_display_field(val):
+    s = " ".join(str(val or "").split()).strip()
+    if not s or VAGUE_FIELD_RE.match(s):
+        return "-"
+    return s
+
+
 HUMAN_DIGEST_MANDATE = """
 STRICT 100% HUMAN-WRITTEN NEWSPAPER DIGEST RULES (ZERO AI / ZERO BOT FEEL):
 - Write like a real senior Indian business journalist (Mint / Economic Times / Divya Bhaskar / Gujarat Samachar / Dainik Bhaskar) filing a crisp, factual "Daily Order Wins Brief" at the newsdesk.
 - SHORT, CRISP & TO THE POINT ("ટૂંકી હકીકત"): No long textbook essays, no filler paragraphs, no corporate PR fluff. Give the exact ₹ order value, client name, what the company will build/supply, and execution timeline directly.
+- NEVER write robotic labels like "Undisclosed" / "જાહેર નથી" / "अघोषित" — if order value or timeline is not disclosed, simply use "-" in metadata and explain the actual work/contract naturally in prose.
+- COMPANY-SPECIFIC REAL INVESTOR FAQs ONLY: Write FAQs that a real investor actually types on Google about specific companies (e.g. "Bondada Engineering Limited ને કેટલા કરોડનો ઓર્ડર મળ્યો?", "Panacea Biotec Limited ને કોની પાસેથી અને કેટલા કરોડનો નવો ઓર્ડર મળ્યો?"). NEVER write generic bot FAQs like "આ માહિતી ક્યાંથી લેવામાં આવી છે?", "આજે કુલ કેટલા ઓર્ડર મળ્યા?", or "Where is this data sourced from?".
 - ZERO AI PHRASES: Strictly ban "delve", "robust", "pivotal", "bolsters", "reinforces", "moreover", "furthermore", "additionally", "notably", "in conclusion", "looking ahead", "in this article", "વધુમાં,", "તદુપરાંત", "નોંધનીય છે કે", "એકંદરે,", "અંતમાં,", "આ લેખમાં", "ચાલો જાણીએ", "इसके अलावा", "गौरतलब है कि", "निष्कर्ष के तौर पर", "कुल मिलाकर".
 - ZERO SEBI VIOLATIONS: Never write buy/sell tips, price targets, stop-loss, or stock price predictions.
 - ZERO HALLUCINATED NUMBERS: Use ONLY the exact ₹ values, client names, and timelines provided in the verified orders JSON below. Keep digits in English numerals (0-9).
@@ -530,6 +562,97 @@ def get_daily_digest_slug(now_ist=None):
     return f"today-order-wins-{dt.strftime('%d-%b-%Y').lower()}"
 
 
+def _slugify_company_name(name, max_words=3):
+    s = re.sub(r"\b(?:private\s+limited|pvt\.?\s*ltd\.?|limited|ltd\.?|india)\b", " ", str(name or ""), flags=re.I)
+    toks = [w for w in re.sub(r"[^a-z0-9]+", " ", s.lower()).split() if len(w) >= 2]
+    return "-".join(toks[:max_words]).strip("-")
+
+
+def rank_top_orders_for_seo(orders):
+    """
+    Ranks today's unique companies for Slug, Title, Thumbnail & FAQs:
+      1) Large Cap orders first (sorted by highest order_value_cr, then market_cap_cr)
+      2) Remaining orders sorted by highest order_value_cr, then market_cap_cr
+    Returns (lead_order, ranked_unique_orders).
+    """
+    valid = [o for o in (orders or []) if isinstance(o, dict) and o.get("company_name")]
+    if not valid:
+        return None, []
+
+    def _is_large(o):
+        return str(o.get("cap_category") or "").strip().lower() == "large cap" or float(o.get("market_cap_cr") or 0) >= 20000.0
+
+    best_by_co = {}
+    for o in valid:
+        ck = re.sub(r"[^a-z0-9]+", "", _slugify_company_name(o.get("company_name"), max_words=3))
+        if not ck:
+            ck = str(o.get("id") or "")
+        prev = best_by_co.get(ck)
+        if prev is None or float(o.get("order_value_cr") or 0) > float(prev.get("order_value_cr") or 0):
+            best_by_co[ck] = o
+
+    unique_orders = list(best_by_co.values())
+    large_caps = sorted(
+        [o for o in unique_orders if _is_large(o)],
+        key=lambda x: (float(x.get("order_value_cr") or 0), float(x.get("market_cap_cr") or 0)),
+        reverse=True,
+    )
+    by_val = sorted(
+        unique_orders,
+        key=lambda x: (float(x.get("order_value_cr") or 0), float(x.get("market_cap_cr") or 0)),
+        reverse=True,
+    )
+
+    ranked = []
+    seen_ids = set()
+    for o in large_caps + by_val:
+        oid = str(o.get("id") or o.get("company_name"))
+        if oid not in seen_ids:
+            seen_ids.add(oid)
+            ranked.append(o)
+    lead = ranked[0] if ranked else None
+    return lead, ranked
+
+
+def build_dynamic_order_digest_slug(orders, now_ist=None):
+    """
+    Builds a crisp, human SEO slug based on today's Large Cap winner OR biggest order winner!
+    Examples:
+      - Bondada Engineering ₹5,600.99 Cr (no Large Cap) -> bondada-engineering-5601-cr-order-wins-24-dec-2026
+      - Large Cap L&T + Bondada biggest -> larsen-toubro-bondada-engineering-order-wins-24-dec-2026
+      - Single Large Cap RVNL ₹850 Cr -> rvnl-850-cr-order-win-24-dec-2026
+    """
+    dt = now_ist or get_ist_now()
+    date_part = dt.strftime("%d-%b-%Y").lower()
+    lead, ranked = rank_top_orders_for_seo(orders)
+    if not lead:
+        return get_daily_digest_slug(dt)
+
+    lead_slug = _slugify_company_name(lead.get("company_name") or lead.get("short_company_name"), max_words=2)
+    if not lead_slug:
+        return get_daily_digest_slug(dt)
+
+    lead_val = float(lead.get("order_value_cr") or 0)
+    biggest_overall = max(ranked, key=lambda x: float(x.get("order_value_cr") or 0))
+    word_order = "order-wins" if len(orders or []) > 1 else "order-win"
+
+    if biggest_overall is not lead and float(biggest_overall.get("order_value_cr") or 0) > lead_val:
+        big_slug = _slugify_company_name(biggest_overall.get("company_name") or biggest_overall.get("short_company_name"), max_words=2)
+        if big_slug and big_slug != lead_slug:
+            cand = f"{lead_slug}-{big_slug}-{word_order}-{date_part}"
+            cand = re.sub(r"-{2,}", "-", cand).strip("-")
+            if len(cand) <= 68:
+                return cand
+
+    if lead_val >= 1.0:
+        val_tag = f"{int(round(lead_val))}-cr"
+        cand = f"{lead_slug}-{val_tag}-{word_order}-{date_part}"
+    else:
+        cand = f"{lead_slug}-{word_order}-{date_part}"
+    cand = re.sub(r"-{2,}", "-", cand).strip("-")
+    return cand[:68].rstrip("-")
+
+
 def load_daily_digest_state(existing_orders=None):
     """
     આજની તારીખ માટેનું દૈનિક ઓર્ડર સ્ટેટ લોડ કરે છે.
@@ -542,6 +665,8 @@ def load_daily_digest_state(existing_orders=None):
     state = {
         "date": today_str,
         "slug": slug,
+        "prev_slugs": [],
+        "layout_ver": 1,
         "orders": [],
         "published_langs": [],
         "last_published_count": 0,
@@ -576,9 +701,9 @@ def load_daily_digest_state(existing_orders=None):
             "company_name": str(eo.get("company_name") or "").strip(),
             "short_company_name": clean_short_company_name(eo.get("company_name") or ""),
             "order_value_cr": val_cr,
-            "order_value_display": str(eo.get("order_value_display") or "Undisclosed"),
-            "client_name": str(eo.get("client_name") or "-"),
-            "execution_timeline": str(eo.get("execution_timeline") or "-"),
+            "order_value_display": (f"₹{val_cr:,.2f} Cr" if val_cr > 0 else "-"),
+            "client_name": normalize_display_field(eo.get("client_name")),
+            "execution_timeline": normalize_display_field(eo.get("execution_timeline")),
             "order_nature": str(eo.get("order_nature") or "Domestic"),
             "scope_summary": str(eo.get("scope_summary") or ""),
             "cap_category": str(eo.get("cap_category") or "Listed"),
@@ -600,10 +725,17 @@ def load_daily_digest_state(existing_orders=None):
     for _ord in state["orders"]:
         if isinstance(_ord, dict) and _ord.get("company_name"):
             _ord["short_company_name"] = clean_short_company_name(_ord.get("short_company_name") or _ord["company_name"])
+            _vc = float(_ord.get("order_value_cr") or 0)
+            _ord["order_value_display"] = f"₹{_vc:,.2f} Cr" if _vc > 0 else "-"
+            _ord["client_name"] = normalize_display_field(_ord.get("client_name"))
+            _ord["execution_timeline"] = normalize_display_field(_ord.get("execution_timeline"))
     # Keep hydrated orders newest-first if loaded fresh without local state file
     if not os.path.exists(DAILY_DIGEST_STATE_FILE) and len(state["orders"]) > 1:
         state["orders"].sort(key=lambda x: str(x.get("iso_date") or ""), reverse=True)
-    state["slug"] = slug
+    if state["orders"]:
+        state["slug"] = build_dynamic_order_digest_slug(state["orders"], now_ist)
+    else:
+        state["slug"] = slug
     return state
 
 
@@ -1323,6 +1455,31 @@ Return ONLY valid JSON:
 
 
 # ================= STEP 2: WRITE 100% HUMAN DAILY DIGEST IN EACH OF 5 LANGUAGES =================
+def resolve_order_brief(order, raw_idx, briefs_list, total_orders):
+    """Safely matches an AI brief back to its exact order by id, item_no, position, or company name."""
+    if not isinstance(briefs_list, list) or not briefs_list:
+        return {}
+    oid = str(order.get("id") or "").strip().lower()
+    item_no = raw_idx + 1
+    for b in briefs_list:
+        if isinstance(b, dict) and oid and str(b.get("id") or "").strip().lower() == oid:
+            return b
+    for b in briefs_list:
+        if not isinstance(b, dict):
+            continue
+        bno = b.get("item_no")
+        if bno is not None and str(bno).strip().isdigit() and int(str(bno).strip()) == item_no:
+            return b
+    if len(briefs_list) == total_orders and 0 <= raw_idx < len(briefs_list) and isinstance(briefs_list[raw_idx], dict):
+        return briefs_list[raw_idx]
+    co_norm = re.sub(r"[^a-z0-9]+", "", str(order.get("short_company_name") or order.get("company_name") or "").lower())
+    if len(co_norm) >= 4:
+        for b in briefs_list:
+            if isinstance(b, dict) and co_norm[:8] in re.sub(r"[^a-z0-9]+", "", str(b.get("heading") or "").lower()):
+                return b
+    return {}
+
+
 def validate_digest_lang(draft, lang_code, orders):
     errs = []
     lang_name = LANG_UI[lang_code]["name"]
@@ -1330,7 +1487,7 @@ def validate_digest_lang(draft, lang_code, orders):
     meta = str(draft.get("meta_description") or "").strip()
     intro = str(draft.get("intro_paragraph") or "").strip()
     briefs = draft.get("company_briefs") or []
-    faqs = draft.get("faqs") or []
+    faqs = [f for f in (draft.get("faqs") or []) if isinstance(f, dict) and str(f.get("q") or "").strip() and str(f.get("a") or "").strip()]
 
     if len(title) < 28 or len(title) > 105:
         errs.append(f"seo_title length ({len(title)}) must be 32-95 chars.")
@@ -1340,13 +1497,42 @@ def validate_digest_lang(draft, lang_code, orders):
         errs.append("intro_paragraph is too short.")
     if len(briefs) < len(orders):
         errs.append(f"company_briefs has {len(briefs)} items, expected {len(orders)} (one per order).")
-    if len(faqs) < 3:
-        errs.append("Must include 3 concise factual FAQs.")
+
+    _, ranked_unique = rank_top_orders_for_seo(orders)
+    min_faqs = min(3, max(1, len(ranked_unique)))
+    if len(faqs) < min_faqs:
+        errs.append(f"Must include at least {min_faqs} concise company-specific FAQs.")
+
+    # Reject robotic generic FAQs ("Where is this data from?", "What is total value today?", etc.)
+    generic_faq_hits = [str(f.get("q") or "")[:65] for f in faqs if GENERIC_BOT_FAQ_RE.search(str(f.get("q") or ""))]
+    if generic_faq_hits:
+        errs.append(
+            f"Robotic/generic FAQ(s) detected: {generic_faq_hits[:2]}. "
+            f"Replace them with real company-specific search questions naming the actual companies (e.g., '<Company Name> ને કેટલા કરોડનો નવો ઓર્ડર મળ્યો?' / 'How big is <Company Name> new order?')."
+        )
+
+    # Ensure FAQs actually name today's top companies
+    if faqs and ranked_unique:
+        co_tokens = []
+        for ro in ranked_unique[:6]:
+            first_w = re.sub(r"[^a-z0-9]", "", str(ro.get("short_company_name") or ro.get("company_name") or "").split()[0].lower())
+            if len(first_w) >= 3:
+                co_tokens.append(first_w)
+        named_faq_cnt = sum(
+            1 for f in faqs
+            if any(tok in str(f.get("q") or "").lower() for tok in co_tokens)
+        )
+        need_named = min(2, len(co_tokens))
+        if named_faq_cnt < need_named:
+            errs.append(
+                f"Only {named_faq_cnt}/{len(faqs)} FAQs name an actual company in English script. "
+                f"Start at least {need_named} FAQ questions with the exact English company name from today's orders (e.g., '{ranked_unique[0]['company_name']}...')."
+            )
 
     blob = " ".join(
         [title, meta, intro]
         + [f"{b.get('heading','')} {b.get('summary','')}" for b in briefs if isinstance(b, dict)]
-        + [f"{f.get('q','')} {f.get('a','')}" for f in faqs if isinstance(f, dict)]
+        + [f"{f.get('q','')} {f.get('a','')}" for f in faqs]
     )
     low = blob.lower()
     if ARABIC_URDU_RE.search(blob) or UNSUPPORTED_SCRIPT_RE.search(blob):
@@ -1367,12 +1553,25 @@ def validate_digest_lang(draft, lang_code, orders):
 
 def generate_daily_digest_lang(orders, lang_code, date_display):
     lang_name = LANG_UI[lang_code]["name"]
+    short_date = re.sub(r"\s+20\d{2}$", "", str(date_display or "").strip())
     total_val_cr = round(sum(float(o.get("order_value_cr") or 0) for o in orders), 2)
+    lead_ord, ranked_unique = rank_top_orders_for_seo(orders)
+    top_faq_targets = [
+        {
+            "company_name": o["company_name"],
+            "order_value_display": o["order_value_display"],
+            "client": o["client_name"],
+            "timeline": o["execution_timeline"],
+        }
+        for o in ranked_unique[:4]
+    ]
     compact_orders = [
         {
+            "item_no": idx_i,
             "id": o["id"],
             "company": o["company_name"],
             "short_name": o["short_company_name"],
+            "cap_category": o.get("cap_category", "Listed"),
             "order_value_display": o["order_value_display"],
             "order_value_cr": o["order_value_cr"],
             "client": o["client_name"],
@@ -1382,7 +1581,7 @@ def generate_daily_digest_lang(orders, lang_code, date_display):
             "market_cap_cr": o.get("market_cap_cr", 0),
             "order_to_mcap_pct": o.get("ratio_pct"),
         }
-        for o in orders
+        for idx_i, o in enumerate(orders, 1)
     ]
 
     voice_map = {
@@ -1393,6 +1592,34 @@ def generate_daily_digest_lang(orders, lang_code, date_display):
         "en": "Write in crisp, plain Mint / Economic Times Mumbai morning-desk English — 2-3 sharp factual sentences per company, zero corporate fluff.",
     }
 
+    faq_examples_map = {
+        "gu": (
+            "Example GOOD human FAQs:\n"
+            '  - "Bondada Engineering Limited ને કેટલા કરોડનો નવો ઓર્ડર મળ્યો?"\n'
+            '  - "Panacea Biotec Limited ને કોની પાસેથી અને કેટલા કરોડનો ઓર્ડર મળ્યો?"\n'
+            '  - "Pace Digitek Limited નો નવો પ્રોજેક્ટ ક્યારે પૂરો થશે?"'
+        ),
+        "hi": (
+            "Example GOOD human FAQs:\n"
+            '  - "Bondada Engineering Limited को कितने करोड़ का नया ऑर्डर मिला है?"\n'
+            '  - "Panacea Biotec Limited को किस संस्था से और कितने करोड़ का ऑर्डर मिला?"\n'
+            '  - "Pace Digitek Limited का नया प्रोजेक्ट कब तक पूरा होगा?"'
+        ),
+        "en": (
+            "Example GOOD human FAQs:\n"
+            '  - "How many crores is Bondada Engineering Limited new order worth?"\n'
+            '  - "Who awarded Panacea Biotec Limited its new vaccine supply order?"\n'
+            '  - "What is the execution timeline for Pace Digitek Limited new BESS order?"'
+        ),
+        "ta": 'Write natural company-specific Tamil questions starting with the exact English company name (e.g., "<Company Name> நிறுவனத்திற்கு எத்தனை கோடி ஆர்டர் கிடைத்தது?").',
+        "te": 'Write natural company-specific Telugu questions starting with the exact English company name (e.g., "<Company Name> కు ఎన్ని కోట్ల కొత్త ఆర్డర్ లభించింది?").',
+    }
+
+    lead_hint = (
+        f"Lead company to put FIRST in `seo_title`: {lead_ord['company_name']} ({lead_ord['order_value_display']})"
+        if lead_ord else ""
+    )
+
     prompt = f"""
 You are Sachin Patel, financial editor of Market Munafa, writing today's consolidated "Daily Corporate Order Wins — Quick Facts" brief for {date_display} in {lang_name}.
 
@@ -1401,21 +1628,30 @@ You are Sachin Patel, financial editor of Market Munafa, writing today's consoli
 LANGUAGE & VOICE INSTRUCTION:
 {voice_map[lang_code]}
 
-VERIFIED OFFICIAL NSE/BSE ORDERS FOR TODAY ({len(orders)} COMPANIES | TOTAL DISCLOSED VALUE: ₹{total_val_cr:,.2f} Cr):
+{lead_hint}
+
+TOP COMPANIES FOR HUMAN FAQs (Write 1 real investor search question for each top company below):
+{json.dumps(top_faq_targets, ensure_ascii=False, indent=2)}
+
+VERIFIED OFFICIAL NSE/BSE ORDERS FOR TODAY ({len(orders)} ORDERS | TOTAL DISCLOSED VALUE: ₹{total_val_cr:,.2f} Cr):
 {json.dumps(compact_orders, ensure_ascii=False, indent=2)}
 
 REQUIREMENTS:
-1. `seo_title`: Crisp, high-CTR {lang_name} headline (42-86 chars) naming top 2-3 companies + count/value + date ({date_display}).
-2. `meta_description`: Complete 105-150 char {lang_name} summary naming the top companies and combined order value.
-3. `intro_paragraph`: ONE crisp 2-3 sentence human opening paragraph summarizing today's corporate order announcements (how many companies, biggest deal, combined value).
-4. `company_briefs`: EXACTLY {len(orders)} items in the SAME order, matching each `id`:
+1. `seo_title`: Natural, human newspaper headline in {lang_name} (42-86 chars) leading with the #1 Large Cap / Biggest Order company + exact ₹ figure + 1-2 other top names + short date `({short_date})`.
+2. `meta_description`: Complete 105-150 char {lang_name} standfirst naming the top 2-3 companies and exact ₹ order figures.
+3. `intro_paragraph`: ONE crisp 2-3 sentence human opening paragraph starting straight with the biggest order won today.
+4. `company_briefs`: EXACTLY {len(orders)} items in the EXACT SAME order (`item_no` 1 to {len(orders)}), copying each `item_no` and `id` verbatim:
+   - `item_no`: exact integer `item_no` from input
    - `id`: exact `id` from input
-   - `heading`: Crisp natural {lang_name} heading with company name & order value (e.g. "RVNL — ₹472 Cr Railway Contract")
+   - `heading`: Crisp natural {lang_name} heading with exact company name & ₹ order value (if `order_value_cr` is 0, write ONLY the company name and short contract/work title — NEVER write "Undisclosed" / "જાહેર નથી" / "अघोषित"!)
    - `summary`: Crisp 2-3 sentence human-written "quick fact" paragraph explaining what work was won, from whom, and timeline.
-   - `client_disp`: Client name cleanly written for {lang_name} readers (keep official acronyms/names clear)
-   - `timeline_disp`: Execution timeline naturally written in {lang_name} (or "-" if undisclosed)
-5. `faqs`: 3 short, factual {lang_name} FAQs covering today's biggest order, total orders announced today, and official filing sources.
-6. Keep all numbers in English digits (0-9). Keep company names and NSE/BSE/PSU/EPC acronyms in English.
+   - `client_disp`: Client name cleanly written (use "-" if missing)
+   - `timeline_disp`: Execution timeline naturally written in {lang_name} (use "-" if missing or vague like "As per AWO")
+5. `faqs`: Write {min(4, max(3, len(top_faq_targets)))} REAL company-specific investor FAQs in {lang_name} (think: what does a real retail investor type on Google?).
+   - Start each question with the EXACT English company name from `TOP COMPANIES FOR HUMAN FAQs` above!
+   - {faq_examples_map[lang_code]}
+   - STRICTLY FORBIDDEN generic/bot FAQs: NEVER ask "Where is this data sourced from?" / "આ માહિતી ક્યાંથી લેવામાં આવી છે?", "How many total orders were announced today?" / "આજે જાહેર થયેલા કુલ ઓર્ડર્સનું મૂલ્ય કેટલું છે?", or "Which company got the biggest order today?".
+6. Keep all numbers in English digits (0-9). Keep official company names and NSE/BSE/PSU/EPC acronyms in English.
 
 Return ONLY valid JSON:
 {{
@@ -1424,6 +1660,7 @@ Return ONLY valid JSON:
   "intro_paragraph": "...",
   "company_briefs": [
     {{
+      "item_no": 1,
       "id": "ord_...",
       "heading": "...",
       "summary": "...",
@@ -1449,6 +1686,9 @@ Return ONLY valid JSON:
 Fix EVERY issue below in this {lang_name} Daily Order Wins JSON while keeping all verified numbers 100% accurate and strictly human-written:
 ISSUES:
 - {err_lines}
+
+TOP COMPANIES FOR COMPANY-SPECIFIC FAQs:
+{json.dumps(top_faq_targets, ensure_ascii=False)}
 
 CURRENT JSON:
 {json.dumps(draft, ensure_ascii=False)}
@@ -1490,18 +1730,18 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
         "publisher": {"@type": "Organization", "name": "Market Munafa", "url": SITE_BASE_URL, "logo": {"@type": "ImageObject", "url": SITE_LOGO_URL}},
     }, ensure_ascii=False)
 
-    faq_schema = json.dumps({
-        "@context": "https://schema.org",
-        "@type": "FAQPage",
-        "mainEntity": [
-            {
-                "@type": "Question",
-                "name": re.sub(r"^(?:Q|પ્ર|प्र|கே|ప్ర)\s*[:：]\s*", "", str(f.get("q", "")).strip(), flags=re.I),
-                "acceptedAnswer": {"@type": "Answer", "text": str(f.get("a", "")).strip()},
-            }
-            for f in faqs if f.get("q") and f.get("a")
-        ],
-    }, ensure_ascii=False)
+    valid_faq_entities = [
+        {
+            "@type": "Question",
+            "name": re.sub(r"^(?:Q|પ્ર|प्र|கே|ప్ర)\s*[:：]\s*", "", str(f.get("q", "")).strip(), flags=re.I),
+            "acceptedAnswer": {"@type": "Answer", "text": str(f.get("a", "")).strip()},
+        }
+        for f in faqs if isinstance(f, dict) and str(f.get("q") or "").strip() and str(f.get("a") or "").strip()
+    ]
+    faq_schema_tag = (
+        f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": valid_faq_entities}, ensure_ascii=False)}</script>'
+        if valid_faq_entities else ""
+    )
 
     # 5-Language Switcher Bar
     lang_links = []
@@ -1519,13 +1759,15 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
     # Summary Table Rows + Individual Company Quick-Fact Cards
     table_rows = []
     company_cards = []
+    briefs_list = draft.get("company_briefs") or []
     for idx, o in enumerate(orders, 1):
-        b = brief_map.get(o["id"]) or (draft.get("company_briefs")[idx - 1] if idx - 1 < len(draft.get("company_briefs") or []) else {})
-        val_disp = o["order_value_display"] if float(o.get("order_value_cr") or 0) > 0 else ui["undisclosed"]
-        client_disp = str(b.get("client_disp") or o.get("client_name") or "-").strip()
-        tl_disp = str(b.get("timeline_disp") or o.get("execution_timeline") or "-").strip()
+        b = resolve_order_brief(o, idx - 1, briefs_list, len(orders))
+        val_disp = o["order_value_display"] if float(o.get("order_value_cr") or 0) > 0 else "-"
+        client_disp = normalize_display_field(b.get("client_disp") or o.get("client_name"))
+        tl_disp = normalize_display_field(b.get("timeline_disp") or o.get("execution_timeline"))
         nature_disp = ui["international"] if "inter" in str(o.get("order_nature", "")).lower() else ui["domestic"]
-        heading = str(b.get("heading") or f"{o['short_company_name']} — {val_disp}").strip()
+        fallback_hd = f"{o['short_company_name']} — {val_disp}" if val_disp != "-" else o["short_company_name"]
+        heading = str(b.get("heading") or fallback_hd).strip()
         summary_p = str(b.get("summary") or o.get("scope_summary") or "").strip()
 
         table_rows.append(
@@ -1591,8 +1833,10 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
 
     rel_links = []
     for rp in (related_posts or [])[:3]:
-        rp_u = str(rp.get("url") or "").strip()
-        rp_t = str(rp.get("title") or "").strip()
+        rp_langs = rp.get("langs") if isinstance(rp.get("langs"), dict) else {}
+        rp_loc = rp_langs.get(lang_code) if isinstance(rp_langs.get(lang_code), dict) else {}
+        rp_u = str(rp_loc.get("url") or rp.get("url") or "").strip()
+        rp_t = str(rp_loc.get("title") or rp.get("title") or "").strip()
         if rp_u.startswith("/"):
             rp_u = f"{SITE_BASE_URL}{rp_u}"
         if rp_u and rp_t:
@@ -1601,7 +1845,7 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
     esc_title = html.escape(title, quote=True)
     return f"""
 <script type="application/ld+json">{news_schema}</script>
-<script type="application/ld+json">{faq_schema}</script>
+{faq_schema_tag}
 <article id="mm-daily-orders-{uid_short}-{lang_code}" style="font-family: {ui['font_css']}; line-height: 1.82; color: #1e293b;">
   <figure style="text-align:center; margin:0 0 16px 0;">
     <img src="{hero_ph}" alt="{esc_title}" title="{esc_title}" width="1280" height="720" loading="eager" fetchpriority="high" style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 4px 16px rgba(15,23,42,0.10);" />
@@ -1633,10 +1877,7 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
   </div>
   <h2 style="color:#0f172a; font-size:20px; margin:26px 0 14px 0; border-left:4px solid #b91c1c; padding-left:10px;">{html.escape(ui['briefs_title'])}</h2>
   {"".join(company_cards)}
-  <div style="margin:26px 0 18px 0;">
-    <h2 style="color:#0f172a; font-size:20px; margin:0 0 12px 0; border-left:4px solid #b91c1c; padding-left:10px;">{html.escape(ui['faq_title'])}</h2>
-    {faq_cards}
-  </div>
+  {f'<div style="margin:26px 0 18px 0;"><h2 style="color:#0f172a; font-size:20px; margin:0 0 12px 0; border-left:4px solid #b91c1c; padding-left:10px;">{html.escape(ui["faq_title"])}</h2>{faq_cards}</div>' if faq_cards else ''}
   <div style="margin-top:24px; padding:16px 18px; background:#fffafa; border:1px solid #fecaca; border-left:4px solid #b91c1c; border-radius:8px;">
     <div style="font-size:16px; font-weight:800; color:#0f172a; margin-bottom:10px;">{html.escape(ui['also_read'])}</div>
     <ul style="margin:0; padding-left:20px; line-height:1.75;">
@@ -1767,9 +2008,9 @@ def main():
             order_id = f"ord_{uid[:10]}"
             mcap_cr = float(screener_info.get("mcap_cr") or 0)
             ratio_pct = round((val_cr / mcap_cr) * 100.0, 2) if (val_cr > 0 and mcap_cr > 0) else None
-            val_disp = f"₹{val_cr:,.2f} Cr" if val_cr > 0 else "Undisclosed"
-            client_name = str(extracted.get("client_name") or "-").strip()
-            timeline = str(extracted.get("execution_timeline") or "-").strip()
+            val_disp = f"₹{val_cr:,.2f} Cr" if val_cr > 0 else "-"
+            client_name = normalize_display_field(extracted.get("client_name"))
+            timeline = normalize_display_field(extracted.get("execution_timeline"))
             nature = "International" if "inter" in str(extracted.get("order_nature") or "").lower() else "Domestic"
             scope_summary = str(extracted.get("scope_summary") or summary).strip()[:320]
             order_anchor_url = f"{daily_post_base_url}#{order_id}"
@@ -1823,26 +2064,55 @@ def main():
         except Exception as exc:
             print(f"   ❌ Error checking '{title}': {exc}")
 
-    # 2. Publish or Update Today's SINGLE 5-Language Digest Post if new orders arrived (or languages incomplete)
+    # 2. Publish or Update Today's SINGLE 5-Language Digest Post if new orders arrived (or slug/layout upgraded)
     all_today_orders = daily_state["orders"]
     if not all_today_orders:
         print(f"\nℹ️ No verified business orders found yet for {date_display}.")
         return
 
+    # Dynamic SEO Slug based on today's Large Cap winner OR biggest order winner!
+    old_slug_today = str(daily_state.get("slug") or "").strip()
+    daily_slug = build_dynamic_order_digest_slug(all_today_orders, now_ist)
+    slug_changed = bool(old_slug_today and old_slug_today != daily_slug)
+    if slug_changed:
+        prev_slugs = list(daily_state.get("prev_slugs") or [])
+        if old_slug_today not in prev_slugs:
+            prev_slugs.append(old_slug_today)
+        daily_state["prev_slugs"] = prev_slugs[-6:]
+        daily_state["slug"] = daily_slug
+        print(f"🔄 Dynamic Order Slug updated -> /{daily_slug} (previous: /{old_slug_today})")
+
     needs_publish = (
         new_orders_added > 0
+        or slug_changed
+        or int(daily_state.get("layout_ver") or 1) < DIGEST_LAYOUT_VERSION
         or len(all_today_orders) != int(daily_state.get("last_published_count") or 0)
         or not all(lc in (daily_state.get("published_langs") or []) for lc in ACTIVE_LANGS)
     )
     if not needs_publish:
-        print(f"\n✅ Today's Daily Order Digest ({len(all_today_orders)} orders) is already up-to-date in all 5 languages.")
+        print(f"\n✅ Today's Daily Order Digest ({len(all_today_orders)} orders | /{daily_slug}) is already up-to-date in all 5 languages.")
         return
+
+    # Sync latest anchor URL to Order Tracker if the dynamic slug changed
+    new_post_base_url = f"{SITE_BASE_URL}/posts/{now_ist.year}/{now_ist.month:02d}/{daily_slug}"
+    for _o in all_today_orders:
+        expected_anchor = f"{new_post_base_url}#{_o['id']}"
+        if _o.get("article_url") != expected_anchor:
+            _o["article_url"] = expected_anchor
+            try:
+                update_order_tracker(_o)
+            except Exception:
+                pass
 
     # Keep newest-arrived orders strictly at the TOP (chronological newest-first order)
     uid_short = hashlib.md5(today_str.encode()).hexdigest()[:8]
-    related_posts = [p for p in recent_posts if daily_slug not in str(p.get("url") or "")][:3]
+    skip_slugs = set([daily_slug, get_daily_digest_slug(now_ist)] + list(daily_state.get("prev_slugs") or []))
+    related_posts = [
+        p for p in recent_posts
+        if not any(sk and sk in str(p.get("url") or "") for sk in skip_slugs)
+    ][:3]
 
-    print(f"\n✍️ Building 100% Human-Written Daily Digest for {len(all_today_orders)} orders across {len(ACTIVE_LANGS)} languages...")
+    print(f"\n✍️ Building 100% Human-Written Daily Digest for {len(all_today_orders)} orders (Slug: /{daily_slug}) across {len(ACTIVE_LANGS)} languages...")
     lang_payloads = {}
     for lc in ACTIVE_LANGS:
         print(f"   📝 [{lc.upper()}] Writing crisp {LANG_UI[lc]['name']} daily order digest...")
@@ -1856,12 +2126,20 @@ def main():
         time.sleep(1.2)
 
     total_val_cr = round(sum(float(o.get("order_value_cr") or 0) for o in all_today_orders), 2)
-    top_names = ", ".join(o["short_company_name"].split()[0] for o in all_today_orders[:3])
-    val_sub = f"Total ₹{total_val_cr:,.0f} Cr+ | {len(all_today_orders)} Companies" if total_val_cr > 0 else f"{len(all_today_orders)} Verified Orders"
+    lead_ord, ranked_unique = rank_top_orders_for_seo(all_today_orders)
+    lead_co_disp = clean_short_company_name((lead_ord or all_today_orders[0])["short_company_name"], max_len=24)
+    lead_val_cr = float((lead_ord or {}).get("order_value_cr") or 0)
+    top_names = ", ".join(o["short_company_name"].split()[0] for o in ranked_unique[:3])
+    if lead_val_cr > 0 and len(all_today_orders) > 1:
+        val_sub = f"{lead_co_disp}: ₹{lead_val_cr:,.0f} Cr | Total ₹{total_val_cr:,.0f} Cr ({len(all_today_orders)} Orders)"
+    elif total_val_cr > 0:
+        val_sub = f"Order Value: ₹{total_val_cr:,.2f} Cr | {date_display}"
+    else:
+        val_sub = f"{len(all_today_orders)} Verified NSE/BSE Orders ({date_display})"
     local_thumb = create_editorial_news_thumbnail(
-        company_name=f"Today's Orders ({date_display})",
+        company_name=f"{lead_co_disp} & Order Wins" if len(all_today_orders) > 1 else lead_co_disp,
         headline=f"{top_names} & {len(all_today_orders)} Order Wins Today",
-        badge_text="DAILY ORDERS | NSE/BSE",
+        badge_text="ORDER WINS | NSE/BSE",
         sub_info=val_sub,
         slug_id=f"daily_ord_{uid_short}",
         exchange="NSE/BSE",
@@ -1875,6 +2153,8 @@ def main():
         custom_slug=daily_slug,
     )
 
+    daily_state["slug"] = daily_slug
+    daily_state["layout_ver"] = DIGEST_LAYOUT_VERSION
     daily_state["last_published_count"] = len(all_today_orders)
     daily_state["published_langs"] = list(ACTIVE_LANGS)
     daily_state["thumb_url"] = pub_res.get("thumbnail") or daily_state.get("thumb_url", "")
