@@ -45,7 +45,7 @@ MIN_MARKET_CAP_CR = 480.0
 SMALL_CAP_CONFIRMED_CR = 520.0
 MAX_NEW_ORDERS_PER_RUN = int(os.environ.get("MAX_NEW_ORDERS_PER_RUN", "10"))
 MAX_FIX_ROUNDS = 2
-DIGEST_LAYOUT_VERSION = 2  # Bump to trigger 1-time clean refresh of today's digest on re-run
+DIGEST_LAYOUT_VERSION = 3  # Bump to trigger 1-time clean refresh of today's digest on re-run
 
 ALL_SUPPORTED_LANGS = ("en", "gu", "hi", "ta", "te")
 _env_langs = [x.strip().lower() for x in os.environ.get("PUBLISH_LANGS", "en,gu,hi,ta,te").split(",") if x.strip()]
@@ -1773,7 +1773,7 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
         table_rows.append(
             f"<tr>"
             f"<td><strong>{idx}</strong></td>"
-            f"<td><a href='#{html.escape(o['id'])}' style='color:#0f172a; font-weight:700; text-decoration:none;'>{html.escape(o['short_company_name'])}</a></td>"
+            f"<td><a class='mm-tbl-link' href='#{html.escape(o['id'])}' style='color:#0f172a; font-weight:700; text-decoration:none;'>{html.escape(o['short_company_name'])}</a></td>"
             f"<td><strong>{html.escape(val_disp)}</strong></td>"
             f"<td>{html.escape(client_disp)}</td>"
             f"<td>{html.escape(tl_disp)}</td>"
@@ -1794,9 +1794,9 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
             meta_items.append((ui["lbl_ratio"], f"{ratio_pct:.2f}%"))
 
         meta_grid_cells = "".join(
-            f"<div style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:8px 10px;'>"
-            f"<div style='font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:2px;'>{html.escape(lbl)}</div>"
-            f"<div style='font-size:13.5px; font-weight:700; color:#0f172a; line-height:1.35; word-break:break-word;'>{html.escape(val)}</div>"
+            f"<div class='mm-meta-cell' style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:8px 10px;'>"
+            f"<div class='mm-meta-lbl' style='font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:2px;'>{html.escape(lbl)}</div>"
+            f"<div class='mm-meta-val' style='font-size:13.5px; font-weight:700; color:#0f172a; line-height:1.35; word-break:break-word;'>{html.escape(val)}</div>"
             f"</div>"
             for lbl, val in meta_items
         )
@@ -1810,9 +1810,9 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
             )
 
         company_cards.append(f"""
-  <section id="{html.escape(o['id'])}" style="background:#ffffff; border:1px solid #e2e8f0; border-left:4px solid #b91c1c; border-radius:10px; padding:16px 18px; margin-bottom:16px; box-shadow:0 2px 6px rgba(15,23,42,0.03);">
-    <h2 style="margin:0 0 8px 0; padding:0; border:none !important; font-size:18.5px; color:#0f172a; line-height:1.38;">{idx}. {html.escape(heading)}</h2>
-    <p style="margin:0 0 12px 0; font-size:15px; color:#1e293b; line-height:1.75;">{html.escape(summary_p)}</p>
+  <section id="{html.escape(o['id'])}" class="mm-order-card" style="background:#ffffff; border:1px solid #e2e8f0; border-left:4px solid #b91c1c; border-radius:10px; padding:16px 18px; margin-bottom:16px; box-shadow:0 2px 6px rgba(15,23,42,0.03);">
+    <h2 class="mm-card-h" style="margin:0 0 8px 0; padding:0; border:none !important; font-size:18.5px; color:#0f172a; line-height:1.38;">{idx}. {html.escape(heading)}</h2>
+    <p class="mm-card-p" style="margin:0 0 12px 0; font-size:15px; color:#1e293b; line-height:1.75;">{html.escape(summary_p)}</p>
     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:8px;">
       {meta_grid_cells}
     </div>
@@ -1825,9 +1825,9 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
             continue
         q_clean = re.sub(r"^(?:Q|પ્ર|प्र|கே|ప్ర)\s*[:：]\s*", "", str(f["q"]), flags=re.I).strip()
         faq_cards_list.append(
-            f"<div style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:13px 15px; margin-bottom:10px;'>"
-            f"<h3 style='margin:0 0 6px 0; font-size:15.5px; font-weight:700; color:#0f172a;'>{html.escape(ui['q_prefix'])} {html.escape(q_clean)}</h3>"
-            f"<p style='margin:0; color:#334155; font-size:14.5px; line-height:1.7;'>{html.escape(str(f['a']))}</p></div>"
+            f"<div class='mm-faq-card' style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:13px 15px; margin-bottom:10px;'>"
+            f"<h3 class='mm-faq-q' style='margin:0 0 6px 0; font-size:15.5px; font-weight:700; color:#0f172a;'>{html.escape(ui['q_prefix'])} {html.escape(q_clean)}</h3>"
+            f"<p class='mm-faq-a' style='margin:0; color:#334155; font-size:14.5px; line-height:1.7;'>{html.escape(str(f['a']))}</p></div>"
         )
     faq_cards = "".join(faq_cards_list)
 
@@ -1846,7 +1846,25 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
     return f"""
 <script type="application/ld+json">{news_schema}</script>
 {faq_schema_tag}
-<article id="mm-daily-orders-{uid_short}-{lang_code}" style="font-family: {ui['font_css']}; line-height: 1.82; color: #1e293b;">
+<style>
+  body.dark-mode .mm-digest-art {{ color:#e2e8f0 !important; }}
+  body.dark-mode .mm-digest-art p, body.dark-mode .mm-digest-art li {{ color:#cbd5e1 !important; }}
+  body.dark-mode .mm-digest-art h2, body.dark-mode .mm-digest-art h3, body.dark-mode .mm-digest-art .mm-card-h, body.dark-mode .mm-digest-art .mm-faq-q {{ color:#f8fafc !important; }}
+  body.dark-mode .mm-digest-art .mm-langbar {{ background:#161d28 !important; border-color:#253041 !important; }}
+  body.dark-mode .mm-digest-art .mm-langbar a {{ background:#0f141c !important; color:#e2e8f0 !important; border-color:#334155 !important; }}
+  body.dark-mode .mm-digest-art .mm-langbar span[aria-current="page"] {{ background:#ef4444 !important; border-color:#ef4444 !important; color:#ffffff !important; }}
+  body.dark-mode .mm-digest-art .mm-tbl-link, body.dark-mode .mm-digest-art table a {{ color:#93c5fd !important; }}
+  body.dark-mode .mm-digest-art .mm-order-card {{ background:#161d28 !important; border-color:#253041 !important; border-left-color:#ef4444 !important; }}
+  body.dark-mode .mm-digest-art .mm-order-card .mm-card-p {{ color:#cbd5e1 !important; }}
+  body.dark-mode .mm-digest-art .mm-meta-cell {{ background:#0f141c !important; border-color:#253041 !important; }}
+  body.dark-mode .mm-digest-art .mm-meta-lbl {{ color:#94a3b8 !important; }}
+  body.dark-mode .mm-digest-art .mm-meta-val {{ color:#f8fafc !important; }}
+  body.dark-mode .mm-digest-art .mm-faq-card, body.dark-mode .mm-digest-art .mm-disclaimer {{ background:#161d28 !important; border-color:#253041 !important; color:#cbd5e1 !important; }}
+  body.dark-mode .mm-digest-art .mm-also-read {{ background:#1b151a !important; border-color:#4c1d24 !important; border-left-color:#ef4444 !important; }}
+  body.dark-mode .mm-digest-art .mm-also-read div {{ color:#f8fafc !important; }}
+  body.dark-mode .mm-digest-art .mm-also-read a, body.dark-mode .mm-digest-art .mm-order-card a {{ color:#f87171 !important; }}
+</style>
+<article id="mm-daily-orders-{uid_short}-{lang_code}" class="mm-digest-art" style="font-family: {ui['font_css']}; line-height: 1.82; color: #1e293b;">
   <figure style="text-align:center; margin:0 0 16px 0;">
     <img src="{hero_ph}" alt="{esc_title}" title="{esc_title}" width="1280" height="720" loading="eager" fetchpriority="high" style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 4px 16px rgba(15,23,42,0.10);" />
     <figcaption style="font-size:12.5px; color:#64748b; margin-top:6px;">{esc_title} | Market Munafa</figcaption>
@@ -1878,7 +1896,7 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
   <h2 style="color:#0f172a; font-size:20px; margin:26px 0 14px 0; border-left:4px solid #b91c1c; padding-left:10px;">{html.escape(ui['briefs_title'])}</h2>
   {"".join(company_cards)}
   {f'<div style="margin:26px 0 18px 0;"><h2 style="color:#0f172a; font-size:20px; margin:0 0 12px 0; border-left:4px solid #b91c1c; padding-left:10px;">{html.escape(ui["faq_title"])}</h2>{faq_cards}</div>' if faq_cards else ''}
-  <div style="margin-top:24px; padding:16px 18px; background:#fffafa; border:1px solid #fecaca; border-left:4px solid #b91c1c; border-radius:8px;">
+  <div class="mm-also-read" style="margin-top:24px; padding:16px 18px; background:#fffafa; border:1px solid #fecaca; border-left:4px solid #b91c1c; border-radius:8px;">
     <div style="font-size:16px; font-weight:800; color:#0f172a; margin-bottom:10px;">{html.escape(ui['also_read'])}</div>
     <ul style="margin:0; padding-left:20px; line-height:1.75;">
       {"".join(rel_links)}
@@ -1888,7 +1906,7 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
     </ul>
   </div>
   <hr style="margin:22px 0; border:0; border-top:1px solid #e2e8f0;" />
-  <div style="background:#f8fafc; padding:13px 16px; border-radius:8px; border:1px solid #e2e8f0; font-size:13px; color:#475569;">
+  <div class="mm-disclaimer" style="background:#f8fafc; padding:13px 16px; border-radius:8px; border:1px solid #e2e8f0; font-size:13px; color:#475569;">
     <strong>{html.escape(ui['disclaimer_lbl'])}:</strong> {html.escape(ui['disclaimer_txt'])}
   </div>
 </article>
