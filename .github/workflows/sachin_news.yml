@@ -43,6 +43,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
         run: |
@@ -60,7 +62,7 @@ jobs:
         run: |
           git config --local user.email "editorial@marketmunafa.com"
           git config --local user.name "Market Munafa Desk"
-          for f in posted_history.json .gemini_quota_state.json .order_draft_cache.json .used_thumb_photos.json; do
+          for f in posted_history.json .gemini_quota_state.json .order_draft_cache.json .used_thumb_photos.json .screener_thumb_cache.json; do
             if [ -f "$f" ]; then
               git add "$f"
             fi
