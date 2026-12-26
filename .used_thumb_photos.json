@@ -70,10 +70,10 @@
     "canvas:crimson_bars:925",
     "canvas:crimson_bars:612",
     "canvas:crimson_bars:443",
-    "cf_ai:flux-1-schnell:184c86ea"
+    "cf_ai:flux-1-schnell:184c86ea",
+    "cf_ai:flux-1-schnell:4b2e15e3"
   ],
   "used_queries": [
-    "stock trading analytics screen office",
     "financial district glass skyscrapers skyline",
     "stock trading analytics screen office",
     "stock market candlestick chart monitor",
@@ -112,10 +112,12 @@
     "business finance desk laptop chart",
     "business finance desk laptop chart",
     "corporate finance calculator report desk",
-    "orders:positive:v1"
+    "orders:positive:v1",
+    "orders:positive:v0"
   ],
   "used_scenes": [
-    "orders:positive:v1"
+    "orders:positive:v1",
+    "orders:positive:v0"
   ],
-  "updated_at": "2026-12-25T23:58:12+05:30"
+  "updated_at": "2026-12-26T17:29:10+05:30"
 }
