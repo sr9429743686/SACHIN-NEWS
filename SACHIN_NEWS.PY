@@ -2122,6 +2122,10 @@ MM_GT_SCRIPT_TEMPLATE = r"""<script>
   var ART_ID = __MM_ART_ID__;
   var LOCKED_ENTITIES = __MM_LOCKED_ENTS__;
   var INC_LANGS = __MM_INC_LANGS__;
+  window.__MM_LOCKED_ENTITIES__ = (window.__MM_LOCKED_ENTITIES__ || []).concat(LOCKED_ENTITIES || []);
+  if(window.__MM_GT_ENGINE_INIT__) return;
+  window.__MM_GT_ENGINE_INIT__ = true;
+
   var protectedDone = false;
   var gtScriptLoaded = false;
   var pendingTarget = "";
@@ -2132,11 +2136,11 @@ MM_GT_SCRIPT_TEMPLATE = r"""<script>
     if(protectedDone) return;
     protectedDone = true;
     var roots = [];
-    var art = document.getElementById(ART_ID) || document.querySelector("article.mm-digest-art, article.mm-pulse-art, article");
+    var art = document.getElementById(ART_ID) || document.querySelector("article.mm-digest-art, article.mm-pulse-art, article.mm-news-art, article.mm-sa-art, article.mm-results-art, article");
     if(art) roots.push(art);
-    var h1 = document.querySelector("main h1, .post-title, h1");
+    var h1 = document.querySelector("main h1, .article-h1, .post-title, h1");
     if(h1 && (!art || !art.contains(h1))) roots.push(h1);
-    document.querySelectorAll(".ticker, .market-ticker, [class*='ticker'], header, nav, svg, time, code").forEach(function(el){
+    document.querySelectorAll(".ticker, .ticker-bar, .market-ticker, [class*='ticker'], header, .edition-bar, .section-strip, nav, svg, time, code").forEach(function(el){
       el.classList.add("notranslate");
       el.setAttribute("translate", "no");
     });
@@ -2155,9 +2159,18 @@ MM_GT_SCRIPT_TEMPLATE = r"""<script>
       });
     }
 
+    var entsAll = [];
+    var seenEnt = {};
+    (window.__MM_LOCKED_ENTITIES__ || LOCKED_ENTITIES || []).forEach(function(e){
+      var s = String(e || "").trim();
+      var k = s.toLowerCase();
+      if(s.length >= 3 && !seenEnt[k]){ seenEnt[k] = 1; entsAll.push(s); }
+    });
+    entsAll.sort(function(a, b){ return b.length - a.length; });
+
     var parts = [];
-    if(LOCKED_ENTITIES && LOCKED_ENTITIES.length){
-      var entAlts = LOCKED_ENTITIES.map(escRe).filter(Boolean);
+    if(entsAll.length){
+      var entAlts = entsAll.map(escRe).filter(Boolean);
       if(entAlts.length) parts.push("(?:" + entAlts.join("|") + ")");
     }
     parts.push("\\b[A-Z][A-Za-z0-9&.\\-]*(?:\\s+[A-Z][A-Za-z0-9&.\\-]*){0,4}\\s+(?:Limited|Ltd\\.?|Private\\s+Limited|Pvt\\.?\\s*Ltd\\.?|Industries|Infra|Infrastructure|Projects|Bank|Motors|Pharma|Pharmaceuticals|Power|Energy|Steel|Technologies|Solutions|Engineering|Holdings|Capital|Finance|Enterprises|Corp\\.?|Corporation|Systems|Logistics|Chemicals|Realty|Securities|Metals|Foods|Healthcare|Buildcon|Defence)\\b");
@@ -2232,11 +2245,10 @@ MM_GT_SCRIPT_TEMPLATE = r"""<script>
     document.querySelectorAll(".mm-langbar .mm-gt-btn").forEach(function(el){
       el.classList.toggle("mm-gt-active", el.getAttribute("data-mm-lang") === lang);
     });
-    var sel = document.querySelector(".mm-langbar .mm-gt-select");
-    if(sel){
+    document.querySelectorAll(".mm-gt-select, #mm-top-gt-select").forEach(function(sel){
       var foundOpt = Array.prototype.some.call(sel.options, function(o){ return o.value === lang; });
       sel.value = foundOpt ? lang : "";
-    }
+    });
     var st = document.getElementById("mm-gt-status");
     var stTxt = document.getElementById("mm-gt-status-txt");
     if(st && stTxt){
@@ -2264,6 +2276,15 @@ MM_GT_SCRIPT_TEMPLATE = r"""<script>
 
   window.mmGtInit = function(){
     if(window.google && google.translate && google.translate.TranslateElement){
+      var host = document.getElementById("mm_gt_host");
+      if(!host){
+        host = document.createElement("div");
+        host.id = "mm_gt_host";
+        host.className = "notranslate";
+        host.setAttribute("translate", "no");
+        host.style.cssText = "display:none !important;position:absolute;left:-9999px;";
+        document.body.appendChild(host);
+      }
       new google.translate.TranslateElement({
         pageLanguage: SRC_LANG,
         includedLanguages: INC_LANGS,
