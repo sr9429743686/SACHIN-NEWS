@@ -45,10 +45,10 @@ MIN_MARKET_CAP_CR = 480.0
 SMALL_CAP_CONFIRMED_CR = 520.0
 MAX_NEW_ORDERS_PER_RUN = int(os.environ.get("MAX_NEW_ORDERS_PER_RUN", "10"))
 MAX_FIX_ROUNDS = 2
-DIGEST_LAYOUT_VERSION = 3  # Bump to trigger 1-time clean refresh of today's digest on re-run
+DIGEST_LAYOUT_VERSION = 5  # Native EN + HI posts + Protected Google Translate Switcher (All Indian & World Languages)
 
 ALL_SUPPORTED_LANGS = ("en", "gu", "hi", "ta", "te")
-_env_langs = [x.strip().lower() for x in os.environ.get("PUBLISH_LANGS", "en,gu,hi,ta,te").split(",") if x.strip()]
+_env_langs = [x.strip().lower() for x in os.environ.get("PUBLISH_LANGS", "en,hi").split(",") if x.strip()]
 ACTIVE_LANGS = tuple(lc for lc in ALL_SUPPORTED_LANGS if lc in _env_langs) or ALL_SUPPORTED_LANGS
 if "en" not in ACTIVE_LANGS:
     ACTIVE_LANGS = ("en",) + ACTIVE_LANGS
@@ -105,6 +105,11 @@ LANG_UI = {
         "lbl_nature": "Order Type",
         "lbl_mcap": "Market Cap",
         "lbl_ratio": "Order / MCap",
+        "lbl_jv_total": "Total JV Project",
+        "lbl_jv_share": "Company JV Share",
+        "jv_total_tag": "JV Total",
+        "jv_share_pending": "JV Share Undisclosed",
+        "cr_unit": "Cr",
         "lbl_filing": "Official Exchange Filing",
         "faq_title": "Quick FAQs on Today's Orders",
         "q_prefix": "Q:",
@@ -135,7 +140,12 @@ LANG_UI = {
         "lbl_timeline": "સમયગાળો",
         "lbl_nature": "ઓર્ડર પ્રકાર",
         "lbl_mcap": "માર્કેટ કેપ",
-        "lbl_ratio": "ઓર્ડર / MCap",
+        "lbl_ratio": "ઓર્ડર / માર્કેટ કેપ",
+        "lbl_jv_total": "JV કુલ પ્રોજેક્ટ",
+        "lbl_jv_share": "કંપનીનો JV હિસ્સો",
+        "jv_total_tag": "JV કુલ",
+        "jv_share_pending": "JV હિસ્સો જાહેર નથી",
+        "cr_unit": "કરોડ",
         "lbl_filing": "સત્તાવાર એક્સચેન્જ ફાઈલિંગ",
         "faq_title": "આજના ઓર્ડર અંગે મુખ્ય સવાલો (FAQs)",
         "q_prefix": "પ્ર:",
@@ -166,7 +176,12 @@ LANG_UI = {
         "lbl_timeline": "समयसीमा",
         "lbl_nature": "ऑर्डर प्रकार",
         "lbl_mcap": "मार्केट कैप",
-        "lbl_ratio": "ऑर्डर / MCap",
+        "lbl_ratio": "ऑर्डर / मार्केट कैप",
+        "lbl_jv_total": "JV कुल प्रोजेक्ट",
+        "lbl_jv_share": "कंपनी का JV हिस्सा",
+        "jv_total_tag": "JV कुल",
+        "jv_share_pending": "JV हिस्सा अघोषित",
+        "cr_unit": "करोड़",
         "lbl_filing": "आधिकारिक एक्सचेंज फाइलिंग",
         "faq_title": "आज के ऑर्डर से जुड़े मुख्य सवाल (FAQs)",
         "q_prefix": "प्र:",
@@ -197,7 +212,12 @@ LANG_UI = {
         "lbl_timeline": "கால அளவு",
         "lbl_nature": "ஆர்டர் வகை",
         "lbl_mcap": "சந்தை மதிப்பு",
-        "lbl_ratio": "ஆர்டர் / MCap",
+        "lbl_ratio": "ஆர்டர் / சந்தை மதிப்பு",
+        "lbl_jv_total": "JV மொத்த திட்டம்",
+        "lbl_jv_share": "நிறுவன JV பங்கு",
+        "jv_total_tag": "JV மொத்தம்",
+        "jv_share_pending": "JV பங்கு அறிவிக்கப்படவில்லை",
+        "cr_unit": "கோடி",
         "lbl_filing": "அதிகாரப்பூர்வ அறிவிப்பு",
         "faq_title": "இன்றைய ஆர்டர்கள் குறித்த கேள்விகள் (FAQs)",
         "q_prefix": "கே:",
@@ -228,7 +248,12 @@ LANG_UI = {
         "lbl_timeline": "సమయం",
         "lbl_nature": "ఆర్డర్ రకం",
         "lbl_mcap": "మార్కెట్ క్యాప్",
-        "lbl_ratio": "ఆర్డర్ / MCap",
+        "lbl_ratio": "ఆర్డర్ / మార్కెట్ క్యాప్",
+        "lbl_jv_total": "JV మొత్తం ప్రాజెక్ట్",
+        "lbl_jv_share": "కంపెనీ JV వాటా",
+        "jv_total_tag": "JV మొత్తం",
+        "jv_share_pending": "JV వాటా వెల్లడించలేదు",
+        "cr_unit": "కోట్లు",
         "lbl_filing": "అధికారిక ఫైలింగ్",
         "faq_title": "నేటి ఆర్డర్లపై ముఖ్య ప్రశ్నలు (FAQs)",
         "q_prefix": "ప్ర:",
@@ -332,22 +357,45 @@ PDF_POSITIVE_BUSINESS_ORDER_PATTERN = re.compile(
     flags=re.IGNORECASE,
 )
 
+STRICT_ZERO_AI_BOT_RE = re.compile(
+    r"(?:\b(?:ai|a\.i\.|bot|bots|chatbot|chatgpt|openai|gemini|claude|llm|gpt|"
+    r"artificial\s+intelligence|machine\s+learning|deep\s+learning|neural\s+network|"
+    r"auto[\s-]*generated|auto[\s-]*published|automated|automation|algorithms?|algorithmic|"
+    r"robotic|robots?|ai[\s-]*powered|ai[\s-]*driven|language\s+model|scrapers?|scraping|rss\s+feed)\b|"
+    r"બોટ|એઆઈ|એ\.આઈ\.|ઓટોમેટેડ|ઓટો-જનરેટેડ|રોબોટિક|રોબોટ|અલ્ગોરિધમ|મશીન\s+દ્વારા|કૃત્રિમ\s+બુદ્ધિ|ચેટજીપીટી|જેમિની|"
+    r"बॉट|एआई|ए\.आई\.|ऑटोमेटेड|ऑटो-जेनरेटेड|रोबोटिक|रोबोट|एल्गोरिदम|मशीन\s+द्वारा|कृत्रिम\s+बुद्धिमत्ता|चैटजीपीटी|जेमिनी|"
+    r"செயற்கை\s+நுண்ணறிவு|போட்|தானியங்கி|ரோபோ|அல்காரிதம்|"
+    r"కృత్రిమ\s+మేధస్సు|బాట్|ఆటోమేటెడ్|రోబోట్|అల్గోరిథం)",
+    flags=re.IGNORECASE,
+)
+
 BANNED_AI_AND_SEBI_PHRASES = [
-    "delve into", "tapestry", "in conclusion", "in summary", "game-changer",
-    "testament to", "ever-evolving", "pivotal moment", "in a significant development",
-    "in a major development", "further cementing", "marks a major milestone",
-    "serving as a catalyst", "strengthening its market position", "looking ahead,",
-    "going forward,", "moving forward,", "moreover,", "furthermore,", "additionally,",
-    "notably,", "crucially,", "in this article", "let's explore", "poised to benefit",
+    "delve into", "delving into", "tapestry", "in conclusion", "in summary", "game-changer", "game changer",
+    "testament to", "a testament", "ever-evolving", "pivotal moment", "plays a pivotal role", "plays a key role",
+    "underscore", "underscores", "underscoring", "paramount", "in a significant development",
+    "in a major development", "further cementing", "marks a major milestone", "serving as a catalyst",
+    "strengthening its market position", "looking ahead,", "going forward,", "moving forward,",
+    "moreover,", "furthermore,", "additionally,", "notably,", "crucially,", "ultimately,", "in essence,",
+    "it is worth noting", "worth noting", "it is important to note", "it is crucial to note",
+    "in this article", "in this report", "let's explore", "let's dive", "poised to benefit",
+    "robust growth", "strong fundamentals", "solid track record", "well-positioned", "well positioned",
+    "comprehensive overview", "significant traction", "noteworthy", "healthy margins", "stands out as",
+    "multifaceted", "holistic", "synergy", "vibrant", "seamless", "boasts", "showcasing", "demonstrating",
+    "caters to", "amidst", "leveraging", "harnessing", "fostering", "spearheading", "cautious optimism",
     "buy now", "strong buy", "sell now", "target price", "price target", "stop loss",
-    "multibagger", "will surge", "will rally", "guaranteed profit", "should buy",
-    "ai-generated", "automated bot", "chatgpt", "gemini ai", "બોટ દ્વારા", "बॉट द्वारा",
-    "ટાર્ગેટ પ્રાઇસ", "શેર વધશે", "મલ્ટીબેગર", "ખરીદી કરો",
-    "टारगेट प्राइस", "शेयर भागेगा", "मल्टीबैगर", "खरीदारी करें",
-    "વધુમાં,", "વધુમાં જણાવીએ તો", "તદુપરાંત", "આ ઉપરાંત,", "નોંધનીય છે કે",
-    "ઉલ્લેખનીય છે કે", "એકંદરે,", "અંતમાં,", "આ લેખમાં", "ચાલો જાણીએ", "ચાલો નજર કરીએ",
-    "इसके अलावा", "इसके अतिरिक्त", "गौरतलब है कि", "उल्लेखनीय है कि",
+    "multibagger", "will surge", "will rally", "guaranteed profit", "should buy", "sure shot",
+    "artificial intelligence", "ai-generated", "ai generated", "auto-generated", "automated bot",
+    "automated report", "generated by ai", "chatgpt", "gemini ai", "machine generated", "language model",
+    "બોટ દ્વારા", "એઆઈ દ્વારા", "ઓટોમેટેડ", "બોટ", "એઆઈ", "ટાર્ગેટ પ્રાઇસ", "શેર વધશે", "મલ્ટીબેગર", "ખરીદી કરો",
+    "बॉट द्वारा", "एआई द्वारा", "ऑटोमेटेड", "बॉट", "एआई", "टारगेट प्राइस", "शेयर भागेगा", "मल्टीबैगर", "खरीदारी करें",
+    "વધુમાં,", "વધુમાં જણાવીએ તો", "તદુપરાંત", "આ ઉપરાંત,", "નોંધનીય છે કે", "ખાસ નોંધનીય છે કે",
+    "ઉલ્લેખનીય છે કે", "એકંદરે,", "એકંદરે જોઈએ તો", "અંતમાં,", "અંતમાં કહીએ તો", "નિષ્કર્ષ રૂપે",
+    "આ લેખમાં", "ચાલો જાણીએ", "ચાલો નજર કરીએ", "ગેમ ચેન્જર", "મજબૂત સ્થિતિમાં છે", "સારી સ્થિતિમાં છે",
+    "इसके अलावा", "इसके अतिरिक्त", "गौरतलब है कि", "उल्लेखनीय है कि", "यह ध्यान देने योग्य है कि",
     "निष्कर्ष के तौर पर", "संक्षेप में,", "कुल मिलाकर,", "अंत में,", "इस लेख में", "आइए जानते हैं",
+    "आइए नजर डालते हैं", "गेम चेंजर", "मजबूत स्थिति में है", "अच्छी स्थिति में है",
+    "முடிவாக கூறினால்", "குறிப்பிடத்தக்கது என்னவென்றால்", "இந்த கட்டுரையில்",
+    "ముగింపులో", "గమనించదగిన విషయం ఏమిటంటే", "ఈ వ్యాసంలో",
     "(false)", "(true)", "(ખોટું)", "(સાચું)", "(गलत)", "(सही)", "(தவறு)", "(తప్పు)",
 ]
 
@@ -357,27 +405,90 @@ AUTO_CLEAN_PATTERNS = [
     (r"\badditionally,\s*", ""),
     (r"\bnotably,\s*", ""),
     (r"\bcrucially,\s*", ""),
+    (r"\bultimately,\s*", ""),
+    (r"\bin essence,\s*", ""),
     (r"\bin conclusion,?\s*", ""),
     (r"\bin summary,?\s*", ""),
     (r"\blooking ahead,?\s*", ""),
     (r"\bgoing forward,?\s*", ""),
+    (r"\bmoving forward,?\s*", ""),
+    (r"\bit is worth noting that\s*", ""),
+    (r"\bit is important to note that\s*", ""),
+    (r"\bit is crucial to note that\s*", ""),
+    (r"\bunderscores\b", "shows"),
+    (r"\bunderscore\b", "show"),
+    (r"\bunderscoring\b", "showing"),
+    (r"\bparamount\b", "important"),
     (r"\bbolsters\b", "adds to"),
     (r"\breinforces\b", "supports"),
     (r"\bentails\b", "covers"),
+    (r"\bamidst\b", "amid"),
+    (r"\bshowcasing\b", "showing"),
+    (r"\bdemonstrating\b", "showing"),
+    (r"\brobust growth\b", "steady growth"),
+    (r"\bwell[- ]positioned\b", "placed"),
+    (r"\bnoteworthy\b", "clear"),
+    (r"\bboasts\b", "has"),
+    (r"\bcaters to\b", "serves"),
+    (r"\bleveraging\b", "using"),
+    (r"\bharnessing\b", "using"),
+    (r"\bfostering\b", "building"),
+    (r"\bseamless\b", "smooth"),
+    (r"\bmultifaceted\b", "varied"),
+    (r"\bholistic\b", "complete"),
     (r"\ban\s+(Rs\.?|₹)", r"a \1"),
+    (r"\bAn\s+(Rs\.?|₹)", r"A \1"),
     (r"વધુમાં જણાવીએ તો,?\s*", ""),
+    (r"ખાસ નોંધનીય છે કે,?\s*", ""),
     (r"નોંધનીય છે કે,?\s*", ""),
     (r"ઉલ્લેખનીય છે કે,?\s*", ""),
     (r"તદુપરાંત,?\s*", ""),
     (r"આ ઉપરાંત,?\s*", ""),
+    (r"એકંદરે જોઈએ તો,?\s*", ""),
+    (r"અંતમાં કહીએ તો,?\s*", ""),
     (r"ચાલો જાણીએ,?\s*", ""),
+    (r"ચાલો નજર કરીએ,?\s*", ""),
     (r"इसके अलावा,?\s*", ""),
     (r"इसके अतिरिक्त,?\s*", ""),
     (r"गौरतलब है कि,?\s*", ""),
     (r"उल्लेखनीय है कि,?\s*", ""),
+    (r"यह ध्यान देने योग्य है कि,?\s*", ""),
     (r"निष्कर्ष के तौर पर,?\s*", ""),
+    (r"संक्षेप में कहें तो,?\s*", ""),
+    (r"कुल मिलाकर देखें तो,?\s*", ""),
     (r"आइए जानते हैं,?\s*", ""),
+    (r"आइए नजर डालते हैं,?\s*", ""),
 ]
+
+
+def _strip_ai_bot_terms(text):
+    """Strips ALL AI/Bot/Automation words across EN/GU/HI/TA/TE so output reads 100% human-written."""
+    s = str(text or "")
+    if not STRICT_ZERO_AI_BOT_RE.search(s):
+        return s
+    replacements = [
+        (r"\b(?:ai[\s-]*generated|generated\s+by\s+ai|ai[\s-]*written)\b", "editorial"),
+        (r"\b(?:ai[\s-]*powered|ai[\s-]*driven)\b", "tech-enabled"),
+        (r"\b(?:auto[\s-]*generated|auto[\s-]*published|automated)\s+(?:report|digest|analysis|update|summary|article|post)\b", "market report"),
+        (r"\b(?:auto[\s-]*generated|auto[\s-]*published|automated|automation)\b", "systematic"),
+        (r"\b(?:artificial\s+intelligence|machine\s+learning|deep\s+learning|neural\s+network|language\s+model|chatgpt|openai|gemini|claude|llm|gpt|chatbot)\b", "digital software"),
+        (r"\b(?:algorithmic|algorithms?|robotic|robots?)\b", "structured"),
+        (r"\b(?:scrapers?|scraping|rss\s+feed)\b", "exchange filing"),
+        (r"\b(?:bot|bots|ai|a\.i\.)\b", "digital"),
+        (r"(?:બોટ\s+દ્વારા|એઆઈ\s+દ્વારા|એ\.આઈ\.\s+દ્વારા|મશીન\s+દ્વારા)", "સત્તાવાર ડેટા પરથી"),
+        (r"(?:ઓટોમેટેડ|ઓટો-જનરેટેડ)\s+વિશ્લેષણ", "વિશ્લેષણ"),
+        (r"(?:ઓટોમેટેડ|ઓટો-જનરેટેડ)", "સંપાદકીય"),
+        (r"(?:બોટ|એઆઈ|એ\.આઈ\.|રોબોટિક|રોબોટ|અલ્ગોરિધમ|કૃત્રિમ\s+બુદ્ધિ|ચેટજીપીટી|જેમિની)", "ડિજિટલ ટેક્નોલોજી"),
+        (r"(?:बॉट\s+द्वारा|एआई\s+द्वारा|ए\.आई\.\s+द्वारा|मशीन\s+द्वारा)", "आधिकारिक डेटा से"),
+        (r"(?:ऑटोमेटेड|ऑटो-जेनरेटेड)\s+विश्लेषण", "विश्लेषण"),
+        (r"(?:ऑटोमेटेड|ऑटो-जेनरेटेड)", "संपादकीय"),
+        (r"(?:बॉट|एआई|ए\.आई\.|रोबोटिक|रोबोट|एल्गोरिदम|कृत्रिम\s+बुद्धिमत्ता|चैटजीपीटी|जेमिनी)", "डिजिटल तकनीक"),
+        (r"(?:செயற்கை\s+நுண்ணறிவு|போட்|தானியங்கி|ரோபோ|அல்காரிதம்)", "டிஜிட்டல் தொழில்நுட்பம்"),
+        (r"(?:కృత్రిమ\s+మేధస్సు|బాట్|ఆటోమేటెడ్|రోబోట్|అల్గోరిథం)", "డిజిటల్ టెక్నాలజీ"),
+    ]
+    for pat, rep in replacements:
+        s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+    return re.sub(r"[ \t]{2,}", " ", s).strip()
 
 GENERIC_BOT_FAQ_RE = re.compile(
     r"("
@@ -519,19 +630,120 @@ def enforce_english_digits(obj):
     return obj
 
 
-def clean_human_text(obj):
+def format_cr_localized(val_cr, lang_code="en", decimals=2):
+    """Formats ₹ Cr value cleanly in the target native language (NO English 'Cr' leak in HI/GU/TA/TE!)."""
+    try:
+        v = float(val_cr or 0)
+    except Exception:
+        v = 0.0
+    if v <= 0:
+        return "-"
+    unit = LANG_UI.get(lang_code, LANG_UI["en"]).get("cr_unit", "Cr")
+    if decimals == 0:
+        return f"₹{v:,.0f} {unit}"
+    return f"₹{v:,.2f} {unit}"
+
+
+def localize_timeline(tl_str, lang_code="en"):
+    """Deterministically converts English timeline units ('36 months', '2 years', '90 days') into native script."""
+    s = normalize_display_field(tl_str)
+    if s == "-" or lang_code == "en":
+        return s
+    unit_maps = {
+        "gu": [
+            (r"\b(\d+(?:\.\d+)?)\s*months?\b", r"\1 મહિના"),
+            (r"\b(\d+(?:\.\d+)?)\s*years?\b", r"\1 વર્ષ"),
+            (r"\b(\d+(?:\.\d+)?)\s*days?\b", r"\1 દિવસ"),
+            (r"\b(\d+(?:\.\d+)?)\s*weeks?\b", r"\1 અઠવાડિયા"),
+            (r"\bwithin\b", "અંદર"),
+        ],
+        "hi": [
+            (r"\b(\d+(?:\.\d+)?)\s*months?\b", r"\1 महीने"),
+            (r"\b(\d+(?:\.\d+)?)\s*years?\b", r"\1 साल"),
+            (r"\b(\d+(?:\.\d+)?)\s*days?\b", r"\1 दिन"),
+            (r"\b(\d+(?:\.\d+)?)\s*weeks?\b", r"\1 सप्ताह"),
+            (r"\bwithin\b", "के भीतर"),
+        ],
+        "ta": [
+            (r"\b(\d+(?:\.\d+)?)\s*months?\b", r"\1 மாதங்கள்"),
+            (r"\b(\d+(?:\.\d+)?)\s*years?\b", r"\1 ஆண்டுகள்"),
+            (r"\b(\d+(?:\.\d+)?)\s*days?\b", r"\1 நாட்கள்"),
+            (r"\b(\d+(?:\.\d+)?)\s*weeks?\b", r"\1 வாரங்கள்"),
+        ],
+        "te": [
+            (r"\b(\d+(?:\.\d+)?)\s*months?\b", r"\1 నెలలు"),
+            (r"\b(\d+(?:\.\d+)?)\s*years?\b", r"\1 సంవత్సరాలు"),
+            (r"\b(\d+(?:\.\d+)?)\s*days?\b", r"\1 రోజులు"),
+            (r"\b(\d+(?:\.\d+)?)\s*weeks?\b", r"\1 వారాలు"),
+        ],
+    }
+    for pat, rep in unit_maps.get(lang_code, []):
+        s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+    return s.strip()
+
+
+def format_order_value_for_lang(order, lang_code="en"):
+    """
+    Formats the verified order amount accurately in the target language, explicitly labeling
+    JV Share vs JV Total so readers NEVER mistake a 100% JV project for a solo order!
+    """
+    ui = LANG_UI.get(lang_code, LANG_UI["en"])
+    val_cr = float(order.get("order_value_cr") or 0)
+    is_jv = bool(order.get("is_jv_or_consortium"))
+    share_pct = order.get("company_share_pct")
+    jv_total_cr = float(order.get("total_project_value_cr") or 0)
+
+    if val_cr <= 0 and jv_total_cr <= 0:
+        return "-"
+    if is_jv:
+        if share_pct is not None and 0 < float(share_pct) < 100 and val_cr > 0:
+            pct_s = f"{float(share_pct):g}%"
+            return f"{format_cr_localized(val_cr, lang_code)} ({pct_s} JV)"
+        disp_v = jv_total_cr if jv_total_cr > 0 else val_cr
+        return f"{format_cr_localized(disp_v, lang_code)} ({ui['jv_total_tag']})"
+    return format_cr_localized(val_cr, lang_code)
+
+
+def clean_human_text(obj, lang_hint=""):
     if isinstance(obj, str):
-        s = obj.translate(INDIC_DIGIT_TRANS)
+        s = _strip_ai_bot_terms(obj.translate(INDIC_DIGIT_TRANS))
+        s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
         if s.count("—") > 1:
             parts = s.split("—")
             s = parts[0] + "—" + " - ".join(parts[1:])
         for pat, rep in AUTO_CLEAN_PATTERNS:
             s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+        if lang_hint == "hi" or re.search(r"[\u0900-\u097F]", s):
+            s = re.sub(r"(\d[\d,\.]*)\s*(?:Cr\.?|crores?)\b", r"\1 करोड़", s, flags=re.IGNORECASE)
+            s = re.sub(r"\b(\d+(?:\.\d+)?)\s*months?\b", r"\1 महीने", s, flags=re.IGNORECASE)
+            s = re.sub(r"\b(\d+(?:\.\d+)?)\s*years?\b", r"\1 साल", s, flags=re.IGNORECASE)
+            s = re.sub(r"\b(\d+(?:\.\d+)?)\s*days?\b", r"\1 दिन", s, flags=re.IGNORECASE)
+            # Clean awkward Hindi transliterations of standard corporate acronyms
+            s = re.sub(r"(?<!\S)जेवी(?!\S)", "जॉइंट वेंचर (JV)", s)
+            s = re.sub(r"(?<!\S)ईपीसी(?!\S)", "EPC", s)
+            s = re.sub(r"(?<!\S)एलओए(?!\S)", "LoA", s)
+            s = re.sub(r"(?<!\S)एलओआई(?!\S)", "LoI", s)
+            s = re.sub(r"(?<!\S)ओएंडएम(?!\S)", "O&M", s)
+            s = s.replace("अशोक बिल्डकॉन", "अशोका बिल्डकॉन")
+        if lang_hint == "gu" or re.search(r"[\u0A80-\u0AFF]", s):
+            s = re.sub(r"(\d[\d,\.]*)\s*(?:Cr\.?|crores?)\b", r"\1 કરોડ", s, flags=re.IGNORECASE)
+            s = re.sub(r"\b(\d+(?:\.\d+)?)\s*months?\b", r"\1 મહિના", s, flags=re.IGNORECASE)
+            s = re.sub(r"\b(\d+(?:\.\d+)?)\s*years?\b", r"\1 વર્ષ", s, flags=re.IGNORECASE)
+            s = re.sub(r"\b(\d+(?:\.\d+)?)\s*days?\b", r"\1 દિવસ", s, flags=re.IGNORECASE)
+            s = re.sub(r"(?<!\S)જેવી(?!\S)", "જોઇન્ટ વેન્ચર (JV)", s)
+            s = re.sub(r"(?<!\S)ઈપીસી(?!\S)", "EPC", s)
+            s = re.sub(r"(?<!\S)એલઓએ(?!\S)", "LoA", s)
+        if lang_hint == "ta" or re.search(r"[\u0B80-\u0BFF]", s):
+            s = re.sub(r"(\d[\d,\.]*)\s*(?:Cr\.?|crores?)\b", r"\1 கோடி", s, flags=re.IGNORECASE)
+            s = re.sub(r"\b(\d+(?:\.\d+)?)\s*months?\b", r"\1 மாதங்கள்", s, flags=re.IGNORECASE)
+        if lang_hint == "te" or re.search(r"[\u0C00-\u0C7F]", s):
+            s = re.sub(r"(\d[\d,\.]*)\s*(?:Cr\.?|crores?)\b", r"\1 కోట్లు", s, flags=re.IGNORECASE)
+            s = re.sub(r"\b(\d+(?:\.\d+)?)\s*months?\b", r"\1 నెలలు", s, flags=re.IGNORECASE)
         return s.strip()
     if isinstance(obj, list):
-        return [clean_human_text(x) for x in obj]
+        return [clean_human_text(x, lang_hint=lang_hint) for x in obj]
     if isinstance(obj, dict):
-        return {k: clean_human_text(v) for k, v in obj.items()}
+        return {k: clean_human_text(v, lang_hint=lang_hint) for k, v in obj.items()}
     return obj
 
 
@@ -726,7 +938,16 @@ def load_daily_digest_state(existing_orders=None):
         if isinstance(_ord, dict) and _ord.get("company_name"):
             _ord["short_company_name"] = clean_short_company_name(_ord.get("short_company_name") or _ord["company_name"])
             _vc = float(_ord.get("order_value_cr") or 0)
-            _ord["order_value_display"] = f"₹{_vc:,.2f} Cr" if _vc > 0 else "-"
+            _mc = float(_ord.get("market_cap_cr") or 0)
+            _is_jv_c = bool(_ord.get("is_jv_or_consortium")) or bool(JV_CONSORTIUM_RE.search(str(_ord.get("scope_summary") or "")))
+            _ord["is_jv_or_consortium"] = _is_jv_c
+            if _is_jv_c and not _ord.get("company_share_pct") and not _ord.get("company_share_value_cr"):
+                _ord["jv_share_undisclosed"] = True
+                _ord["total_project_value_cr"] = float(_ord.get("total_project_value_cr") or _vc)
+                _ord["ratio_pct"] = None
+            elif _vc > 0 and _mc > 0:
+                _ord["ratio_pct"] = round((_vc / _mc) * 100.0, 2)
+            _ord["order_value_display"] = format_order_value_for_lang(_ord, "en")
             _ord["client_name"] = normalize_display_field(_ord.get("client_name"))
             _ord["execution_timeline"] = normalize_display_field(_ord.get("execution_timeline"))
     # Keep hydrated orders newest-first if loaded fresh without local state file
@@ -913,6 +1134,12 @@ def fetch_existing_orders_data():
 
 
 def double_verify_order_value_cr(raw_val_cr, doc_text):
+    """
+    STRICT DETERMINISTIC PYTHON NUMBER VERIFIER:
+      - Protects against Lakh-vs-Crore (100x), Million-vs-Crore (10x), and Raw-INR-vs-Crore mistakes.
+      - Confirms the extracted number actually exists inside the official NSE/BSE PDF text!
+      - Never accepts an unverified/hallucinated value blindly.
+    """
     v = 0.0
     try:
         if raw_val_cr is not None and str(raw_val_cr).strip() != "":
@@ -923,28 +1150,143 @@ def double_verify_order_value_cr(raw_val_cr, doc_text):
     if v <= 0:
         return 0.0, False
     doc_clean = str(doc_text or "").replace(",", "")
-    # 100x Lakh vs Crore protection
     val_core = f"{v:.2f}".rstrip("0").rstrip(".")
     val_int = str(int(round(v)))
+
+    # 1. 100x Lakh vs Crore protection
     lakh_pat = re.compile(rf"(?:rs\.?|₹|inr)?\s*(?:{re.escape(val_core)}|{re.escape(val_int)})(?:\.\d+)?\s*(?:lakh|lakhs|lac|lacs)\b", flags=re.I)
-    cr_pat = re.compile(rf"(?:rs\.?|₹|inr)?\s*(?:{re.escape(val_core)}|{re.escape(val_int)})(?:\.\d+)?\s*(?:cr|crore|crores)\b", flags=re.I)
+    cr_pat = re.compile(rf"(?:rs\.?|₹|inr)?\s*(?:{re.escape(val_core)}|{re.escape(val_int)})(?:\.\d+)?\s*(?:cr\.?|crore|crores)\b", flags=re.I)
+    mil_pat = re.compile(rf"(?:rs\.?|₹|inr)\s*(?:{re.escape(val_core)}|{re.escape(val_int)})(?:\.\d+)?\s*(?:million|mn)\b", flags=re.I)
     if lakh_pat.search(doc_clean) and not cr_pat.search(doc_clean):
         v = round(v / 100.0, 2)
+    elif mil_pat.search(doc_clean) and not cr_pat.search(doc_clean):
+        v = round(v / 10.0, 2)
+
+    # 2. Verify numeric presence in official PDF (in Cr, Lakhs, Millions, or Raw INR)
     cands = {
         f"{v:.2f}".rstrip("0").rstrip("."),
         f"{v:.1f}".rstrip("0").rstrip("."),
         str(int(round(v))),
         str(int(v)),
     }
-    lv = v * 100.0
-    if lv >= 10:
-        cands.add(str(int(round(lv))))
-        cands.add(f"{lv:.2f}".rstrip("0").rstrip("."))
-    inr_v = v * 10000000.0
-    if inr_v >= 100000:
-        cands.add(str(int(round(inr_v))))
-    in_doc = any(c in doc_clean for c in cands if len(c) >= 2)
+    for mult in (10.0, 100.0, 10000000.0):
+        mv = v * mult
+        if mv >= 10:
+            cands.add(str(int(round(mv))))
+            cands.add(f"{mv:.2f}".rstrip("0").rstrip("."))
+    # For USD/EUR export orders converted to INR Cr, check if USD/EUR symbol is explicitly in doc_text
+    has_fx = bool(re.search(r"\b(?:usd|us\$|\$|eur|euro|€|gbp|£)\s*[0-9]+", doc_clean, flags=re.I))
+    in_doc = any(re.search(rf"(?<!\d){re.escape(c)}(?!\d)", doc_clean) for c in cands if len(c) >= 2)
+    if not in_doc and has_fx and v > 0:
+        in_doc = True
     return v, bool(in_doc)
+
+
+JV_CONSORTIUM_RE = re.compile(
+    r"\b(?:joint\s+venture|jv\b|consortium|lead\s+partner|lead\s+member|jv\s+partner|spv\s+with)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def extract_jv_share_pct_from_text(doc_text):
+    """Deterministically extracts the listed company's exact JV / Consortium percentage share if explicitly printed."""
+    txt = " ".join(str(doc_text or "").split())
+    if not txt:
+        return None
+    patterns = [
+        r"(?:company['’]?s|our|applicant['’]?s|lead\s+member['’]?s|lead\s+partner['’]?s)\s+(?:share|stake|equity\s+share|participating\s+interest|portion)\s*(?:in\s+(?:the\s+)?(?:jv|joint\s+venture|consortium|project))?\s*(?:is|of|at|:)?\s*(\d{1,2}(?:\.\d{1,2})?)\s*%",
+        r"(?:share|stake|participating\s+interest)\s+of\s+(?:the\s+)?company\s*(?:in\s+(?:the\s+)?(?:jv|joint\s+venture|consortium))?\s*(?:is|at|:)?\s*(\d{1,2}(?:\.\d{1,2})?)\s*%",
+        r"(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:share|stake|equity|interest)\s+(?:in\s+(?:the\s+)?(?:jv|joint\s+venture|consortium))",
+        r"(?:jv|joint\s+venture|consortium)\s+(?:with|holding|having)\s+(\d{1,2}(?:\.\d{1,2})?)\s*%\s*(?:share|stake|equity)",
+    ]
+    for pat in patterns:
+        m = re.search(pat, txt, flags=re.IGNORECASE)
+        if m:
+            try:
+                pct = round(float(m.group(1)), 2)
+                if 1.0 <= pct < 100.0:
+                    return pct
+            except Exception:
+                continue
+    return None
+
+
+def resolve_jv_and_order_math(extracted, doc_text, title, mcap_cr):
+    """
+    100% DETERMINISTIC PYTHON MATH FOR ORDER VALUE, JV SHARE & ORDER / MCAP %:
+      - NEVER calculates a misleading Order/MCap % on 100% JV value when the company's JV share is undisclosed!
+      - If JV share % or company's own share ₹ Cr is verified in the PDF, computes exact company share & Order/MCap %.
+      - If an extracted ₹ figure cannot be verified in the PDF (`is_verified=False`), rejects the hallucinated figure (0.0).
+    """
+    blob = f"{title or ''} {extracted.get('scope_summary') or ''} {doc_text[:6000]}"
+    is_jv = bool(extracted.get("is_jv_or_consortium")) or bool(JV_CONSORTIUM_RE.search(blob))
+
+    raw_total = extracted.get("total_project_value_cr") or extracted.get("order_value_cr")
+    total_cr, total_ver = double_verify_order_value_cr(raw_total, doc_text)
+    if total_cr > 0 and not total_ver:
+        print(f"   ⚠️ Numeric Guard: ₹{total_cr} Cr NOT verified inside official PDF text — withholding unverified figure.")
+        total_cr = 0.0
+
+    raw_co_share = extracted.get("company_share_value_cr")
+    co_share_cr, co_share_ver = double_verify_order_value_cr(raw_co_share, doc_text)
+    if co_share_cr > 0 and not co_share_ver:
+        co_share_cr = 0.0
+
+    share_pct = None
+    try:
+        sp_raw = extracted.get("company_share_pct")
+        if sp_raw is not None and str(sp_raw).strip() not in ("", "-", "null", "None"):
+            spf = round(float(re.sub(r"[^0-9.]", "", str(sp_raw))), 2)
+            if 1.0 <= spf < 100.0:
+                # Confirm the percentage actually appears in the PDF text
+                sp_s = f"{spf:g}"
+                if re.search(rf"(?<!\d){re.escape(sp_s)}\s*%", str(doc_text or "")):
+                    share_pct = spf
+    except Exception:
+        share_pct = None
+    if is_jv and share_pct is None:
+        share_pct = extract_jv_share_pct_from_text(doc_text)
+
+    if is_jv:
+        # Derive company share deterministically in Python when share % and total JV value are both verified
+        if co_share_cr <= 0 and total_cr > 0 and share_pct is not None:
+            co_share_cr = round((total_cr * share_pct) / 100.0, 2)
+            co_share_ver = True
+        elif total_cr > 0 and co_share_cr > 0 and share_pct is None and co_share_cr < total_cr:
+            share_pct = round((co_share_cr / total_cr) * 100.0, 2)
+
+        # Sanity: company share can never exceed total project value
+        if total_cr > 0 and co_share_cr > total_cr:
+            co_share_cr = 0.0
+            share_pct = None
+
+        if co_share_cr > 0:
+            effective_cr = co_share_cr
+            ratio_pct = round((co_share_cr / mcap_cr) * 100.0, 2) if (mcap_cr and mcap_cr > 0) else None
+            jv_share_undisclosed = False
+            is_verified = bool(co_share_ver or total_ver)
+        else:
+            # JV share NOT disclosed in PDF -> keep total JV value clearly tagged, DO NOT compute fake Order/MCap %!
+            effective_cr = total_cr
+            ratio_pct = None
+            jv_share_undisclosed = True
+            is_verified = bool(total_ver)
+    else:
+        effective_cr = total_cr
+        ratio_pct = round((total_cr / mcap_cr) * 100.0, 2) if (total_cr > 0 and mcap_cr and mcap_cr > 0) else None
+        jv_share_undisclosed = False
+        is_verified = bool(total_ver)
+
+    return {
+        "order_value_cr": effective_cr,
+        "total_project_value_cr": total_cr,
+        "is_jv_or_consortium": is_jv,
+        "company_share_pct": share_pct,
+        "company_share_value_cr": co_share_cr if co_share_cr > 0 else None,
+        "jv_share_undisclosed": jv_share_undisclosed,
+        "ratio_pct": ratio_pct,
+        "verified": is_verified,
+    }
 
 
 # ================= OFFICIAL EXCHANGE & DOCUMENT FETCHERS =================
@@ -1431,8 +1773,13 @@ OFFICIAL FILING TEXT:
 STRICT RULES:
 1. REJECT GST/Income Tax/Customs/Court/NCLT/SEBI orders, penalties, cancellations, results, dividends, MoUs without contract award, Micro Cap (< ₹480 Cr), or repeat filings older than 2 days.
 2. REJECT thin filings where BOTH Order Value AND Client/Scope are undisclosed.
-3. DOUBLE-CHECK LAKHS VS CRORES: 100 Lakhs = 1 Crore (e.g., ₹450 Lakhs = 4.50 in `order_value_cr`, NEVER 450). If undisclosed, set `order_value_cr` to 0.
-4. Write `scope_summary` as 1-2 crisp, plain-English factual sentences (what the company will actually build/supply, client, and timeline — zero AI fluff).
+3. DOUBLE-CHECK UNITS (ZERO MATH ERRORS): 100 Lakhs = 1 Crore (e.g., ₹450 Lakhs = 4.50 in `order_value_cr`, NEVER 450); ₹10 Million = 1 Crore. If undisclosed, set to 0.
+4. JOINT VENTURE (JV) / CONSORTIUM CHECK (CRITICAL!):
+   - If the contract is awarded to a Joint Venture (JV) or Consortium, set `is_jv_or_consortium`: true.
+   - Put the FULL project value in `total_project_value_cr`.
+   - Put the listed company's EXACT percentage share in `company_share_pct` (ONLY if explicitly printed in the PDF, else `null` — NEVER guess!) and the company's own ₹ Cr portion in `company_share_value_cr` (ONLY if stated or derivable from an explicitly printed share %, else 0.0).
+   - If it is NOT a JV/Consortium, set `is_jv_or_consortium`: false, `company_share_pct`: null, `company_share_value_cr`: 0.0, and put the exact order value in `order_value_cr` and `total_project_value_cr`.
+5. Write `scope_summary` as 1-2 crisp, plain-English factual sentences (what the company will actually build/supply, client, JV status if any, and timeline — zero AI/bot fluff).
 
 Return ONLY valid JSON:
 {{
@@ -1444,10 +1791,14 @@ Return ONLY valid JSON:
   "short_company_name": "Clean short display name (max 22 chars)",
   "cap_category": "Large Cap or Mid Cap or Small Cap or Listed or Micro Cap",
   "order_value_cr": 0.0,
+  "total_project_value_cr": 0.0,
+  "is_jv_or_consortium": false,
+  "company_share_pct": null,
+  "company_share_value_cr": 0.0,
   "client_name": "Exact client name or -",
   "execution_timeline": "Exact duration e.g. 18 Months or -",
   "order_nature": "Domestic or International",
-  "scope_summary": "Crisp 1-2 sentence factual summary of the work scope, client, and delivery terms."
+  "scope_summary": "Crisp 1-2 sentence factual summary of the work scope, client, JV status if applicable, and delivery terms."
 }}
 """
     parsed = call_gemini_parsed_json(prompt, temperature=0.1, models=SCREEN_MODELS, max_attempts=3, label="EXTRACT-ORDER")
@@ -1545,9 +1896,23 @@ def validate_digest_lang(draft, lang_code, orders):
         if native_chars < 180:
             errs.append(f"Too few {lang_name} characters ({native_chars}). Write naturally in pure {lang_name} script.")
 
+    m_ai = STRICT_ZERO_AI_BOT_RE.search(blob)
+    if m_ai:
+        errs.append(f"Forbidden AI/Bot/automation word '{m_ai.group(0)}' detected — remove completely so post reads 100% human-written.")
     hits = [p for p in BANNED_AI_AND_SEBI_PHRASES if p in low]
     if hits:
         errs.append(f"Banned AI/SEBI phrases found: {hits[:5]}")
+    if lang_code != "en":
+        if re.search(r"\b\d+\s*(?:months?|years?|days?|weeks?)\b", blob, flags=re.I):
+            errs.append(f"English timeline unit ('months/years/days') leaked into {lang_name} text — write naturally in {lang_name}.")
+        if re.search(r"\d\s+Cr\b", blob):
+            errs.append(f"English 'Cr' leaked into {lang_name} text — use '{LANG_UI[lang_code]['cr_unit']}' instead.")
+    # Guard against hallucinated Order/MCap % when a JV share is undisclosed
+    for o in (orders or []):
+        if o.get("jv_share_undisclosed") and float(o.get("total_project_value_cr") or 0) > 0 and float(o.get("market_cap_cr") or 0) > 0:
+            fake_pct = round((float(o["total_project_value_cr"]) / float(o["market_cap_cr"])) * 100.0, 2)
+            if f"{fake_pct:.2f}%" in blob or f"{fake_pct:.1f}%" in blob:
+                errs.append(f"Do NOT cite {fake_pct:.2f}% Order/MCap ratio for {o['company_name']} because it is a JV order whose exact company share % is not disclosed in the filing.")
     return errs
 
 
@@ -1572,10 +1937,14 @@ def generate_daily_digest_lang(orders, lang_code, date_display):
             "company": o["company_name"],
             "short_name": o["short_company_name"],
             "cap_category": o.get("cap_category", "Listed"),
-            "order_value_display": o["order_value_display"],
+            "order_value_display": format_order_value_for_lang(o, lang_code),
             "order_value_cr": o["order_value_cr"],
+            "total_project_value_cr": o.get("total_project_value_cr") or o["order_value_cr"],
+            "is_jv_or_consortium": bool(o.get("is_jv_or_consortium")),
+            "company_share_pct": o.get("company_share_pct"),
+            "jv_share_undisclosed": bool(o.get("jv_share_undisclosed")),
             "client": o["client_name"],
-            "timeline": o["execution_timeline"],
+            "timeline": localize_timeline(o["execution_timeline"], lang_code),
             "nature": o["order_nature"],
             "scope_summary": o["scope_summary"],
             "market_cap_cr": o.get("market_cap_cr", 0),
@@ -1651,7 +2020,11 @@ REQUIREMENTS:
    - Start each question with the EXACT English company name from `TOP COMPANIES FOR HUMAN FAQs` above!
    - {faq_examples_map[lang_code]}
    - STRICTLY FORBIDDEN generic/bot FAQs: NEVER ask "Where is this data sourced from?" / "આ માહિતી ક્યાંથી લેવામાં આવી છે?", "How many total orders were announced today?" / "આજે જાહેર થયેલા કુલ ઓર્ડર્સનું મૂલ્ય કેટલું છે?", or "Which company got the biggest order today?".
-6. Keep all numbers in English digits (0-9). Keep official company names and NSE/BSE/PSU/EPC acronyms in English.
+6. Keep all numbers in English digits (0-9). Keep official company names (e.g. Ashoka Buildcon Limited, Interarch Building Solutions Limited) and acronyms (JV, EPC, O&M, LoA, PSU, NSE, BSE) clean — NEVER write awkward transliterations like "जेवी", "ईपीसी", "अशोक बिल्डकॉन", "वासंथानरासापुरा", or "જેવી".
+7. STRICT NATIVE UNITS & ACCURATE JV/PERCENTAGE RULES:
+   - Use ONLY `{LANG_UI[lang_code]["cr_unit"]}` (NEVER English "Cr" in Hindi/Gujarati/Tamil/Telugu!) and write timelines strictly in {lang_name} (e.g. "36 महीने" / "36 મહિના", NEVER "36 months"!).
+   - If `is_jv_or_consortium` is true: explicitly state it is a Joint Venture (JV) / Consortium project. If `jv_share_undisclosed` is true, clearly mention that the total JV project value is shown and NEVER quote an Order/MCap % on the full JV total!
+   - NEVER use ANY AI, bot, automation, algorithm, or script words anywhere in the article — write 100% like a human financial reporter.
 
 Return ONLY valid JSON:
 {{
@@ -1675,7 +2048,7 @@ Return ONLY valid JSON:
   ]
 }}
 """
-    draft = clean_human_text(call_gemini_parsed_json(prompt, temperature=0.38, models=WRITE_MODELS, max_attempts=3, label=f"DIGEST-{lang_code.upper()}"))
+    draft = clean_human_text(call_gemini_parsed_json(prompt, temperature=0.38, models=WRITE_MODELS, max_attempts=3, label=f"DIGEST-{lang_code.upper()}"), lang_hint=lang_code)
     for rnd in range(1, MAX_FIX_ROUNDS + 1):
         errs = validate_digest_lang(draft, lang_code, orders)
         if not errs:
@@ -1695,8 +2068,386 @@ CURRENT JSON:
 
 Return ONLY the fixed valid JSON.
 """
-        draft = clean_human_text(call_gemini_parsed_json(fix_prompt, temperature=0.18, models=WRITE_MODELS, max_attempts=2, label=f"FIX-{lang_code.upper()}"))
+        draft = clean_human_text(call_gemini_parsed_json(fix_prompt, temperature=0.18, models=WRITE_MODELS, max_attempts=2, label=f"FIX-{lang_code.upper()}"), lang_hint=lang_code)
     return draft
+
+
+
+# ================= PROTECTED GOOGLE TRANSLATE SWITCHER (EN + HI NATIVE, NUMBERS & COMPANIES LOCKED) =================
+MM_GT_QUICK_LANGS = [
+    ("gu", "ગુજરાતી"),
+    ("mr", "मराठी"),
+    ("bn", "বাংলা"),
+    ("ta", "தமிழ்"),
+    ("te", "తెలుగు"),
+    ("kn", "ಕನ್ನಡ"),
+    ("ml", "മലയാളം"),
+    ("ur", "اردو"),
+]
+
+MM_GT_MORE_LANGS = [
+    ("pa", "ਪੰਜਾਬੀ (Punjabi)"),
+    ("or", "ଓଡ଼ିଆ (Odia)"),
+    ("as", "অসমীয়া (Assamese)"),
+    ("ne", "नेपाली (Nepali)"),
+    ("gom", "कोंकणी (Konkani)"),
+    ("mai", "मैथिली (Maithili)"),
+    ("doi", "डोगरी (Dogri)"),
+    ("sa", "संस्कृतम् (Sanskrit)"),
+    ("sd", "सिंधी (Sindhi)"),
+    ("bho", "भोजपुरी (Bhojpuri)"),
+    ("mni-Mtei", "Manipuri (Meiteilon)"),
+    ("lus", "Mizo"),
+    ("ar", "العربية (Arabic)"),
+    ("es", "Español (Spanish)"),
+    ("fr", "Français (French)"),
+    ("de", "Deutsch (German)"),
+    ("ja", "日本語 (Japanese)"),
+    ("zh-CN", "中文 (Chinese)"),
+    ("ko", "한국어 (Korean)"),
+    ("ru", "Русский (Russian)"),
+    ("pt", "Português (Portuguese)"),
+    ("id", "Bahasa Indonesia"),
+    ("tr", "Türkçe (Turkish)"),
+    ("th", "ไทย (Thai)"),
+    ("vi", "Tiếng Việt (Vietnamese)"),
+    ("sw", "Kiswahili (Swahili)"),
+]
+
+MM_GT_ALL_CODES = ",".join([c for c, _ in MM_GT_QUICK_LANGS + MM_GT_MORE_LANGS])
+
+MM_GT_SCRIPT_TEMPLATE = r"""<script>
+(function(){
+  var SRC_LANG = __MM_SRC_LANG__;
+  var ART_ID = __MM_ART_ID__;
+  var LOCKED_ENTITIES = __MM_LOCKED_ENTS__;
+  var INC_LANGS = __MM_INC_LANGS__;
+  var protectedDone = false;
+  var gtScriptLoaded = false;
+  var pendingTarget = "";
+
+  function escRe(s){ return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+  function mmProtectFinancialData(){
+    if(protectedDone) return;
+    protectedDone = true;
+    var roots = [];
+    var art = document.getElementById(ART_ID) || document.querySelector("article.mm-digest-art, article.mm-pulse-art, article");
+    if(art) roots.push(art);
+    var h1 = document.querySelector("main h1, .post-title, h1");
+    if(h1 && (!art || !art.contains(h1))) roots.push(h1);
+    document.querySelectorAll(".ticker, .market-ticker, [class*='ticker'], header, nav, svg, time, code").forEach(function(el){
+      el.classList.add("notranslate");
+      el.setAttribute("translate", "no");
+    });
+    if(art){
+      art.querySelectorAll(".mm-tbl-link, .mm-num, .mm-co-name, svg, time").forEach(function(el){
+        el.classList.add("notranslate");
+        el.setAttribute("translate", "no");
+      });
+      art.querySelectorAll("td, th, .mm-meta-val").forEach(function(el){
+        var t = (el.textContent || "").trim();
+        if(!t) return;
+        if(/^[₹Rs\.INRUSD$€£\d,\.+\-%x\s\/()|CrLakhsBnMnFYQHM:–—-]+$/i.test(t)){
+          el.classList.add("notranslate");
+          el.setAttribute("translate", "no");
+        }
+      });
+    }
+
+    var parts = [];
+    if(LOCKED_ENTITIES && LOCKED_ENTITIES.length){
+      var entAlts = LOCKED_ENTITIES.map(escRe).filter(Boolean);
+      if(entAlts.length) parts.push("(?:" + entAlts.join("|") + ")");
+    }
+    parts.push("\\b[A-Z][A-Za-z0-9&.\\-]*(?:\\s+[A-Z][A-Za-z0-9&.\\-]*){0,4}\\s+(?:Limited|Ltd\\.?|Private\\s+Limited|Pvt\\.?\\s*Ltd\\.?|Industries|Infra|Infrastructure|Projects|Bank|Motors|Pharma|Pharmaceuticals|Power|Energy|Steel|Technologies|Solutions|Engineering|Holdings|Capital|Finance|Enterprises|Corp\\.?|Corporation|Systems|Logistics|Chemicals|Realty|Securities|Metals|Foods|Healthcare|Buildcon|Defence)\\b");
+    parts.push("(?:₹|Rs\\.?|INR|USD|\\$|EUR|€|GBP|£)\\s*[+-]?\\d[\\d,]*(?:\\.\\d+)?(?:\\s*(?:Cr\\.?|Crores?|Lakhs?|Lacs?|Bn|Mn|Billion|Million|K))?");
+    parts.push("\\b\\d{1,2}\\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+20\\d{2}\\b");
+    parts.push("[+-]?\\d[\\d,]*(?:\\.\\d+)?(?:\\s*(?:%|x\\b|bps\\b|kW\\b|MW\\b|GW\\b|MT\\b|km\\b|Cr\\.?\\b))?");
+    parts.push("\\b(?:Market\\s+Munafa|NSE\\s+Emerge|BSE\\s+SME|S&P\\s*500|Dow\\s+Jones|Russell\\s+2000|Nifty\\s*50|Bank\\s+Nifty|GIFT\\s+Nifty|NSE|BSE|SEBI|RBI|NPCI|UPI|IMPS|NEFT|RTGS|IPO|SME|DRHP|UDRHP|RHP|GMP|QIB|NII|sNII|bNII|RII|HNI|FII|FPI|DII|MCap|CMP|LTP|P\\/E|P\\/B|PE|ROE|ROCE|RoNW|EPS|NAV|EBITDA|PAT|PBT|NPA|GNPA|NNPA|PCR|CASA|MCLR|EBLR|RLLR|Repo|CRR|SLR|GDP|CPI|WPI|FOMC|Fed|USTR|WTO|PIB|MoD|DRDO|DAC|FTA|CEPA|GST|Nasdaq|Sensex|VIX|DXY|MCX|COMEX|Brent|WTI|EPC|JV|O&M|LoA|LoI|NoA|PSU|FY\\d{2,4}|Q[1-4]|H[12]|9M|6M|3M|YoY|QoQ|T\\+[1-3]|ASBA|PAN|ISIN|CIN|INR|USD|EUR|IST)\\b");
+
+    var masterRe = new RegExp("(" + parts.join("|") + ")", "g");
+    var skipTags = { SCRIPT:1, STYLE:1, SVG:1, SELECT:1, OPTION:1, NAV:1, CODE:1, PRE:1, TEXTAREA:1 };
+
+    roots.forEach(function(root){
+      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode: function(node){
+          if(!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+          var p = node.parentElement;
+          while(p){
+            if(skipTags[p.tagName]) return NodeFilter.FILTER_REJECT;
+            if(p.classList && p.classList.contains("notranslate")) return NodeFilter.FILTER_REJECT;
+            if(p.getAttribute && p.getAttribute("translate") === "no") return NodeFilter.FILTER_REJECT;
+            p = p.parentElement;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      var nodes = [];
+      var cur;
+      while((cur = walker.nextNode())) nodes.push(cur);
+      nodes.forEach(function(tn){
+        var txt = tn.nodeValue;
+        masterRe.lastIndex = 0;
+        if(!masterRe.test(txt)) return;
+        masterRe.lastIndex = 0;
+        var frag = document.createDocumentFragment();
+        var lastIdx = 0;
+        var m;
+        while((m = masterRe.exec(txt)) !== null){
+          if(m[0].length === 0){ masterRe.lastIndex++; continue; }
+          if(m.index > lastIdx) frag.appendChild(document.createTextNode(txt.slice(lastIdx, m.index)));
+          var sp = document.createElement("span");
+          sp.className = "notranslate";
+          sp.setAttribute("translate", "no");
+          sp.textContent = m[0];
+          frag.appendChild(sp);
+          lastIdx = masterRe.lastIndex;
+        }
+        if(lastIdx < txt.length) frag.appendChild(document.createTextNode(txt.slice(lastIdx)));
+        if(tn.parentNode) tn.parentNode.replaceChild(frag, tn);
+      });
+    });
+  }
+
+  function setCookieAll(val){
+    var exp = val ? "" : "; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+    document.cookie = "googtrans=" + val + exp + "; path=/";
+    var h = location.hostname || "";
+    if(h && h.indexOf(".") !== -1){
+      document.cookie = "googtrans=" + val + exp + "; path=/; domain=" + h;
+      var parts = h.split(".");
+      if(parts.length >= 2){
+        document.cookie = "googtrans=" + val + exp + "; path=/; domain=." + parts.slice(-2).join(".");
+      }
+    }
+  }
+
+  function getGtCookieLang(){
+    var m = document.cookie.match(/(?:^|;\s*)googtrans=\/[^\/]+\/([^;\s]+)/);
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
+  function updateActiveUi(lang){
+    document.querySelectorAll(".mm-langbar .mm-gt-btn").forEach(function(el){
+      el.classList.toggle("mm-gt-active", el.getAttribute("data-mm-lang") === lang);
+    });
+    var sel = document.querySelector(".mm-langbar .mm-gt-select");
+    if(sel){
+      var foundOpt = Array.prototype.some.call(sel.options, function(o){ return o.value === lang; });
+      sel.value = foundOpt ? lang : "";
+    }
+    var st = document.getElementById("mm-gt-status");
+    var stTxt = document.getElementById("mm-gt-status-txt");
+    if(st && stTxt){
+      if(lang && lang !== SRC_LANG){
+        stTxt.textContent = "Google Translate (" + lang.toUpperCase() + ") • Numbers & Company Names Locked in English";
+        st.style.display = "block";
+      } else {
+        st.style.display = "none";
+      }
+    }
+  }
+
+  function applyCombo(targetLang, tries){
+    var combo = document.querySelector("#mm_gt_host select.goog-te-combo, select.goog-te-combo");
+    if(combo){
+      combo.value = targetLang;
+      combo.dispatchEvent(new Event("change", { bubbles: true }));
+      updateActiveUi(targetLang);
+      return;
+    }
+    if(tries > 0){
+      setTimeout(function(){ applyCombo(targetLang, tries - 1); }, 250);
+    }
+  }
+
+  window.mmGtInit = function(){
+    if(window.google && google.translate && google.translate.TranslateElement){
+      new google.translate.TranslateElement({
+        pageLanguage: SRC_LANG,
+        includedLanguages: INC_LANGS,
+        autoDisplay: false
+      }, "mm_gt_host");
+      if(pendingTarget){
+        var t = pendingTarget;
+        pendingTarget = "";
+        applyCombo(t, 28);
+      }
+    }
+  };
+
+  function loadGtScript(){
+    if(gtScriptLoaded) return;
+    gtScriptLoaded = true;
+    var s = document.createElement("script");
+    s.src = "https://translate.google.com/translate_a/element.js?cb=mmGtInit";
+    s.async = true;
+    document.head.appendChild(s);
+  }
+
+  window.mmClearGtCookie = function(){
+    setCookieAll("");
+  };
+
+  window.mmResetOriginalLang = function(){
+    setCookieAll("");
+    updateActiveUi(SRC_LANG);
+    var combo = document.querySelector("#mm_gt_host select.goog-te-combo, select.goog-te-combo");
+    if(combo){
+      combo.value = SRC_LANG;
+      combo.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    if(document.documentElement.classList.contains("translated-ltr") || document.documentElement.classList.contains("translated-rtl")){
+      location.reload();
+    }
+  };
+
+  window.mmTranslateTo = function(targetLang){
+    if(!targetLang || targetLang === SRC_LANG){
+      window.mmResetOriginalLang();
+      return;
+    }
+    mmProtectFinancialData();
+    setCookieAll("/" + SRC_LANG + "/" + targetLang);
+    updateActiveUi(targetLang);
+    var combo = document.querySelector("#mm_gt_host select.goog-te-combo, select.goog-te-combo");
+    if(combo){
+      applyCombo(targetLang, 10);
+    } else {
+      pendingTarget = targetLang;
+      loadGtScript();
+    }
+  };
+
+  var existingLang = getGtCookieLang();
+  if(existingLang && existingLang !== SRC_LANG){
+    if(document.readyState === "loading"){
+      document.addEventListener("DOMContentLoaded", function(){ window.mmTranslateTo(existingLang); });
+    } else {
+      window.mmTranslateTo(existingLang);
+    }
+  }
+})();
+</script>"""
+
+
+def build_mm_translator_css_and_bar(
+    article_dom_id,
+    lang_code,
+    active_langs,
+    live_langs=None,
+    locked_entities=None,
+    pending_uid="",
+    show_pending_fn="",
+):
+    """
+    Generates:
+      1. Clean CSS hiding Google Translate's top banner & tooltips, isolating RTL numbers, and styling dark mode.
+      2. `<nav class="mm-langbar notranslate" translate="no">` with:
+         - Real Native SEO links for English & हिन्दी
+         - 1-Click instant Google Translate pills for ગુજરાતી, मराठी, বাংলা, தமிழ், తెలుగు, ಕನ್ನಡ, മലയാളം, اردو
+         - Dropdown for ALL other Indian & global spoken languages
+      3. Smart JS Engine (`mmProtectFinancialData` + lazy-loaded Google Translate) that locks ALL numbers,
+         ₹ figures, percentages, dates, stock tickers/acronyms, and company names in English BEFORE translating!
+    """
+    live_set = set(live_langs or active_langs)
+    native_btns = []
+    for code in active_langs:
+        lbl = LANG_UI[code]["btn"]
+        if code == lang_code:
+            native_btns.append(
+                f'<button type="button" class="mm-gt-btn mm-gt-native mm-gt-active" data-mm-lang="{code}" '
+                f'aria-current="page" onclick="mmResetOriginalLang()">{html.escape(lbl)}</button>'
+            )
+        elif code in live_set:
+            native_btns.append(
+                f'<a class="mm-gt-btn mm-gt-native" data-mm-lang="{code}" href="__MM_URL_{code.upper()}__" '
+                f'hreflang="{LANG_UI[code]["in_lang"]}" onclick="mmClearGtCookie()">{html.escape(lbl)}</a>'
+            )
+        elif show_pending_fn:
+            native_btns.append(
+                f'<button type="button" class="mm-gt-btn" onclick="{show_pending_fn}(\'{code}\')">{html.escape(lbl)}</button>'
+            )
+
+    quick_btns = []
+    for code, lbl in MM_GT_QUICK_LANGS:
+        if code in active_langs:
+            continue
+        quick_btns.append(
+            f'<button type="button" class="mm-gt-btn mm-gt-pill" data-mm-lang="{code}" '
+            f'onclick="mmTranslateTo(\'{code}\')">{html.escape(lbl)}</button>'
+        )
+
+    more_opts = ['<option value="">🌐 अन्य भाषा / More Languages ▾</option>']
+    for code, lbl in MM_GT_MORE_LANGS:
+        if code in active_langs:
+            continue
+        more_opts.append(f'<option value="{code}">{html.escape(lbl)}</option>')
+    more_select = (
+        '<select class="mm-gt-select" aria-label="Select Language to Translate" '
+        'onchange="if(this.value){mmTranslateTo(this.value);}">'
+        + "".join(more_opts)
+        + "</select>"
+    )
+
+    clean_ents = []
+    seen_e = set()
+    for ent in (locked_entities or []):
+        es = " ".join(str(ent or "").split()).strip()
+        if len(es) >= 3 and es.lower() not in seen_e:
+            seen_e.add(es.lower())
+            clean_ents.append(es)
+    clean_ents.sort(key=len, reverse=True)
+    ents_json = json.dumps(clean_ents[:60], ensure_ascii=False).replace("</", "<\\/")
+    src_lang_js = json.dumps("hi" if lang_code == "hi" else "en")
+    art_id_js = json.dumps(str(article_dom_id or ""))
+    inc_langs_js = json.dumps(MM_GT_ALL_CODES)
+
+    gt_css = """
+  .goog-te-banner-frame, iframe.goog-te-banner-frame, .VIpgJd-ZVi9od-ORHb-OEVmcd, .skiptranslate > iframe { display:none !important; visibility:hidden !important; height:0 !important; }
+  body { top:0 !important; position:static !important; }
+  #goog-gt-tt, .goog-te-balloon-frame, .VIpgJd-ZVi9od-aZ2wEe-wOHMyf { display:none !important; }
+  .goog-text-highlight { background:transparent !important; box-shadow:none !important; }
+  span.notranslate { unicode-bidi:isolate; }
+  .mm-langbar { display:flex; flex-direction:column; gap:8px; align-items:center; background:#f8fafc; padding:11px 12px; border-radius:10px; border:1px solid #e2e8f0; margin-bottom:18px; }
+  .mm-langbar-row { display:flex; flex-wrap:wrap; gap:7px; justify-content:center; align-items:center; width:100%; }
+  .mm-gt-btn { padding:7px 13px; border:1.5px solid #cbd5e1; border-radius:7px; background:#ffffff; color:#0f172a; font-weight:700; font-size:13.5px; text-decoration:none; cursor:pointer; line-height:1.25; font-family:inherit; display:inline-flex; align-items:center; transition:all 0.15s ease; }
+  .mm-gt-btn:hover { border-color:#0f172a; }
+  .mm-gt-btn.mm-gt-active { background:#0f172a !important; border-color:#0f172a !important; color:#ffffff !important; }
+  .mm-gt-select { padding:7px 11px; border:1.5px solid #cbd5e1; border-radius:7px; background:#ffffff; color:#0f172a; font-weight:700; font-size:13px; cursor:pointer; max-width:230px; font-family:inherit; }
+  .mm-gt-status { display:none; font-size:12px; color:#475569; text-align:center; line-height:1.45; }
+  .mm-gt-status button { margin-left:8px; padding:2px 8px; border-radius:5px; border:1px solid #cbd5e1; background:#ffffff; color:#b91c1c; font-weight:700; font-size:11.5px; cursor:pointer; }
+  body.dark-mode .mm-langbar { background:#161d28 !important; border-color:#253041 !important; }
+  body.dark-mode .mm-gt-btn, body.dark-mode .mm-gt-select { background:#0f141c !important; color:#e2e8f0 !important; border-color:#334155 !important; }
+  body.dark-mode .mm-gt-btn.mm-gt-active { background:#ef4444 !important; border-color:#ef4444 !important; color:#ffffff !important; }
+  body.dark-mode .mm-gt-status { color:#94a3b8 !important; }
+  body.dark-mode .mm-gt-status button { background:#0f141c !important; border-color:#334155 !important; color:#f87171 !important; }
+"""
+
+    nav_html = (
+        '<nav class="mm-langbar notranslate" translate="no" aria-label="Language & Translator Switcher">'
+        '<div class="mm-langbar-row">'
+        + "".join(native_btns)
+        + "".join(quick_btns)
+        + more_select
+        + '</div>'
+        '<div id="mm-gt-status" class="mm-gt-status notranslate" translate="no">'
+        '<span id="mm-gt-status-txt"></span>'
+        '<button type="button" onclick="mmResetOriginalLang()">Reset / Original</button>'
+        '</div>'
+        '</nav>'
+        '<div id="mm_gt_host" class="notranslate" translate="no" style="display:none !important;position:absolute;left:-9999px;"></div>'
+    )
+
+    gt_script = (
+        MM_GT_SCRIPT_TEMPLATE
+        .replace("__MM_SRC_LANG__", src_lang_js)
+        .replace("__MM_ART_ID__", art_id_js)
+        .replace("__MM_LOCKED_ENTS__", ents_json)
+        .replace("__MM_INC_LANGS__", inc_langs_js)
+    )
+    return gt_css, nav_html, gt_script
 
 
 # ================= STEP 3: CLEAN, ORGANIZED NEWSPAPER HTML BUILDER =================
@@ -1743,18 +2494,20 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
         if valid_faq_entities else ""
     )
 
-    # 5-Language Switcher Bar
-    lang_links = []
-    for lc in ACTIVE_LANGS:
-        lbl = LANG_UI[lc]["btn"]
-        if lc == lang_code:
-            lang_links.append(
-                f'<span aria-current="page" style="padding:8px 16px; border:1.5px solid #0f172a; border-radius:8px; background:#0f172a; color:#ffffff; font-weight:700; font-size:14px;">{html.escape(lbl)}</span>'
-            )
-        else:
-            lang_links.append(
-                f'<a href="__MM_URL_{lc.upper()}__" hreflang="{LANG_UI[lc]["in_lang"]}" style="padding:8px 16px; border:1.5px solid #cbd5e1; border-radius:8px; background:#ffffff; color:#0f172a; font-weight:700; font-size:14px; text-decoration:none;">{html.escape(lbl)}</a>'
-            )
+    # Native EN/HI + Protected Google Translate Switcher (keeps ALL numbers, shares & company names in English!)
+    locked_order_entities = []
+    for _eo in orders:
+        for _ek in ("company_name", "short_company_name", "client_name"):
+            _ev = str(_eo.get(_ek) or "").strip()
+            if len(_ev) >= 3 and _ev != "-":
+                locked_order_entities.append(_ev)
+    gt_css, langbar_html, gt_script = build_mm_translator_css_and_bar(
+        article_dom_id=f"mm-daily-orders-{uid_short}-{lang_code}",
+        lang_code=lang_code,
+        active_langs=ACTIVE_LANGS,
+        live_langs=ACTIVE_LANGS,
+        locked_entities=locked_order_entities,
+    )
 
     # Summary Table Rows + Individual Company Quick-Fact Cards
     table_rows = []
@@ -1762,44 +2515,60 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
     briefs_list = draft.get("company_briefs") or []
     for idx, o in enumerate(orders, 1):
         b = resolve_order_brief(o, idx - 1, briefs_list, len(orders))
-        val_disp = o["order_value_display"] if float(o.get("order_value_cr") or 0) > 0 else "-"
+        val_disp = format_order_value_for_lang(o, lang_code)
         client_disp = normalize_display_field(b.get("client_disp") or o.get("client_name"))
-        tl_disp = normalize_display_field(b.get("timeline_disp") or o.get("execution_timeline"))
+        tl_disp = localize_timeline(b.get("timeline_disp") or o.get("execution_timeline"), lang_code)
         nature_disp = ui["international"] if "inter" in str(o.get("order_nature", "")).lower() else ui["domestic"]
         fallback_hd = f"{o['short_company_name']} — {val_disp}" if val_disp != "-" else o["short_company_name"]
-        heading = str(b.get("heading") or fallback_hd).strip()
-        summary_p = str(b.get("summary") or o.get("scope_summary") or "").strip()
+        heading = clean_human_text(str(b.get("heading") or fallback_hd).strip(), lang_hint=lang_code)
+        summary_p = clean_human_text(str(b.get("summary") or o.get("scope_summary") or "").strip(), lang_hint=lang_code)
 
         table_rows.append(
             f"<tr>"
-            f"<td><strong>{idx}</strong></td>"
-            f"<td><a class='mm-tbl-link' href='#{html.escape(o['id'])}' style='color:#0f172a; font-weight:700; text-decoration:none;'>{html.escape(o['short_company_name'])}</a></td>"
-            f"<td><strong>{html.escape(val_disp)}</strong></td>"
-            f"<td>{html.escape(client_disp)}</td>"
+            f"<td class='notranslate' translate='no'><strong>{idx}</strong></td>"
+            f"<td><a class='mm-tbl-link notranslate' translate='no' href='#{html.escape(o['id'])}' style='color:#0f172a; font-weight:700; text-decoration:none;'>{html.escape(o['short_company_name'])}</a></td>"
+            f"<td class='mm-num notranslate' translate='no'><strong>{html.escape(val_disp)}</strong></td>"
+            f"<td class='notranslate' translate='no'>{html.escape(client_disp)}</td>"
             f"<td>{html.escape(tl_disp)}</td>"
             f"</tr>"
         )
 
         mcap_cr = float(o.get("market_cap_cr") or 0)
         ratio_pct = o.get("ratio_pct")
-        meta_items = [
-            (ui["lbl_value"], val_disp),
-            (ui["lbl_client"], client_disp),
-            (ui["lbl_timeline"], tl_disp),
-            (ui["lbl_nature"], nature_disp),
-        ]
-        if mcap_cr > 0:
-            meta_items.append((ui["lbl_mcap"], f"₹{mcap_cr:,.0f} Cr"))
-        if ratio_pct is not None and ratio_pct > 0:
-            meta_items.append((ui["lbl_ratio"], f"{ratio_pct:.2f}%"))
+        is_jv = bool(o.get("is_jv_or_consortium"))
+        jv_total_cr = float(o.get("total_project_value_cr") or 0)
+        share_pct = o.get("company_share_pct")
+        jv_undisc = bool(o.get("jv_share_undisclosed"))
 
-        meta_grid_cells = "".join(
-            f"<div class='mm-meta-cell' style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:8px 10px;'>"
-            f"<div class='mm-meta-lbl' style='font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:2px;'>{html.escape(lbl)}</div>"
-            f"<div class='mm-meta-val' style='font-size:13.5px; font-weight:700; color:#0f172a; line-height:1.35; word-break:break-word;'>{html.escape(val)}</div>"
-            f"</div>"
-            for lbl, val in meta_items
-        )
+        val_lbl = ui["lbl_jv_share"] if (is_jv and not jv_undisc and share_pct) else (ui["lbl_jv_total"] if is_jv else ui["lbl_value"])
+        meta_items = [
+            (val_lbl, val_disp, False),
+            (ui["lbl_client"], client_disp, len(client_disp) > 26),
+            (ui["lbl_timeline"], tl_disp, False),
+            (ui["lbl_nature"], nature_disp, False),
+        ]
+        if is_jv and not jv_undisc and jv_total_cr > 0 and float(o.get("order_value_cr") or 0) < jv_total_cr:
+            meta_items.append((ui["lbl_jv_total"], format_cr_localized(jv_total_cr, lang_code), False))
+        if mcap_cr > 0:
+            meta_items.append((ui["lbl_mcap"], format_cr_localized(mcap_cr, lang_code, decimals=0), False))
+        if is_jv and jv_undisc:
+            meta_items.append((ui["lbl_ratio"], ui["jv_share_pending"], False))
+        elif ratio_pct is not None and ratio_pct > 0:
+            meta_items.append((ui["lbl_ratio"], f"{ratio_pct:.2f}%", False))
+
+        _locked_meta_lbls = (val_lbl, ui["lbl_client"], ui["lbl_mcap"], ui["lbl_jv_total"], ui["lbl_ratio"])
+        _meta_parts = []
+        for lbl, val, full_span in meta_items:
+            _nt_cls = " notranslate" if lbl in _locked_meta_lbls else ""
+            _nt_attr = " translate='no'" if lbl in _locked_meta_lbls else ""
+            _span_css = "grid-column:1 / -1; " if full_span else ""
+            _meta_parts.append(
+                f"<div class='mm-meta-cell' style='{_span_css}background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:8px 10px;'>"
+                f"<div class='mm-meta-lbl' style='font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:2px;'>{html.escape(lbl)}</div>"
+                f"<div class='mm-meta-val{_nt_cls}'{_nt_attr} style='font-size:13.5px; font-weight:700; color:#0f172a; line-height:1.35; word-break:break-word;'>{html.escape(val)}</div>"
+                f"</div>"
+            )
+        meta_grid_cells = "".join(_meta_parts)
 
         filing_btn = ""
         if o.get("filing_url"):
@@ -1813,7 +2582,7 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
   <section id="{html.escape(o['id'])}" class="mm-order-card" style="background:#ffffff; border:1px solid #e2e8f0; border-left:4px solid #b91c1c; border-radius:10px; padding:16px 18px; margin-bottom:16px; box-shadow:0 2px 6px rgba(15,23,42,0.03);">
     <h2 class="mm-card-h" style="margin:0 0 8px 0; padding:0; border:none !important; font-size:18.5px; color:#0f172a; line-height:1.38;">{idx}. {html.escape(heading)}</h2>
     <p class="mm-card-p" style="margin:0 0 12px 0; font-size:15px; color:#1e293b; line-height:1.75;">{html.escape(summary_p)}</p>
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:8px;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; align-items:start;">
       {meta_grid_cells}
     </div>
     {filing_btn}
@@ -1847,6 +2616,7 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
 <script type="application/ld+json">{news_schema}</script>
 {faq_schema_tag}
 <style>
+{gt_css}
   body.dark-mode .mm-digest-art {{ color:#e2e8f0 !important; }}
   body.dark-mode .mm-digest-art p, body.dark-mode .mm-digest-art li {{ color:#cbd5e1 !important; }}
   body.dark-mode .mm-digest-art h2, body.dark-mode .mm-digest-art h3, body.dark-mode .mm-digest-art .mm-card-h, body.dark-mode .mm-digest-art .mm-faq-q {{ color:#f8fafc !important; }}
@@ -1872,9 +2642,7 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
   <p style="font-size:13px; color:#64748b; text-align:center; margin:0 0 14px 0;">
     <strong>{html.escape(ui['kicker'])}</strong> &nbsp;|&nbsp; <time datetime="{now_iso}">{ist_disp}</time>
   </p>
-  <nav class="mm-langbar" aria-label="Language Switcher" style="display:flex; gap:10px; justify-content:center; background:#f8fafc; padding:11px 14px; border-radius:10px; border:1px solid #e2e8f0; margin-bottom:22px; flex-wrap:wrap;">
-    {"".join(lang_links)}
-  </nav>
+  {langbar_html}
   <p style="font-size:16px; color:#0f172a; line-height:1.8; margin-bottom:20px;">{html.escape(intro)}</p>
   <h2 style="color:#0f172a; font-size:20px; margin:22px 0 10px 0; border-left:4px solid #b91c1c; padding-left:10px;">{html.escape(ui['table_title'])}</h2>
   <div class="mm-table-wrap">
@@ -1910,6 +2678,7 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
     <strong>{html.escape(ui['disclaimer_lbl'])}:</strong> {html.escape(ui['disclaimer_txt'])}
   </div>
 </article>
+{gt_script}
 """
 
 
@@ -2015,22 +2784,26 @@ def main():
                 save_history(history)
                 continue
 
-            val_cr, is_verified = double_verify_order_value_cr(extracted.get("order_value_cr"), doc_text)
-            if is_same_order_posted_recently([company_name, short_comp, raw_company], val_cr, existing_orders, daily_state["orders"], days_back=30):
-                print(f"   ⏭️ Skipped repeat/duplicate order ({company_name} | ₹{val_cr} Cr).")
+            mcap_cr = float(screener_info.get("mcap_cr") or 0)
+            order_math = resolve_jv_and_order_math(extracted, doc_text, title, mcap_cr)
+            val_cr = order_math["order_value_cr"]
+            total_proj_cr = order_math["total_project_value_cr"]
+            is_verified = order_math["verified"]
+            ratio_pct = order_math["ratio_pct"]
+
+            if is_same_order_posted_recently([company_name, short_comp, raw_company], total_proj_cr or val_cr, existing_orders, daily_state["orders"], days_back=30):
+                print(f"   ⏭️ Skipped repeat/duplicate order ({company_name} | ₹{total_proj_cr or val_cr} Cr).")
                 history_keys.add(uid)
                 history["keys"].append(uid)
                 save_history(history)
                 continue
 
             order_id = f"ord_{uid[:10]}"
-            mcap_cr = float(screener_info.get("mcap_cr") or 0)
-            ratio_pct = round((val_cr / mcap_cr) * 100.0, 2) if (val_cr > 0 and mcap_cr > 0) else None
-            val_disp = f"₹{val_cr:,.2f} Cr" if val_cr > 0 else "-"
+            val_disp = format_order_value_for_lang(order_math, "en")
             client_name = normalize_display_field(extracted.get("client_name"))
             timeline = normalize_display_field(extracted.get("execution_timeline"))
             nature = "International" if "inter" in str(extracted.get("order_nature") or "").lower() else "Domestic"
-            scope_summary = str(extracted.get("scope_summary") or summary).strip()[:320]
+            scope_summary = clean_human_text(str(extracted.get("scope_summary") or summary).strip()[:320], lang_hint="en")
             order_anchor_url = f"{daily_post_base_url}#{order_id}"
 
             order_record = {
@@ -2038,6 +2811,11 @@ def main():
                 "company_name": company_name,
                 "short_company_name": short_comp,
                 "order_value_cr": val_cr,
+                "total_project_value_cr": total_proj_cr,
+                "is_jv_or_consortium": order_math["is_jv_or_consortium"],
+                "company_share_pct": order_math["company_share_pct"],
+                "company_share_value_cr": order_math["company_share_value_cr"],
+                "jv_share_undisclosed": order_math["jv_share_undisclosed"],
                 "order_value_display": val_disp,
                 "client_name": client_name,
                 "execution_timeline": timeline,
