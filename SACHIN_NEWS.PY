@@ -45,16 +45,12 @@ MIN_MARKET_CAP_CR = 480.0
 SMALL_CAP_CONFIRMED_CR = 520.0
 MAX_NEW_ORDERS_PER_RUN = int(os.environ.get("MAX_NEW_ORDERS_PER_RUN", "10"))
 MAX_FIX_ROUNDS = 2
-DIGEST_LAYOUT_VERSION = 6  # Locked permanent daily URLs (EN+HI) + Top-3 Standalone Mega Order Posts
+DIGEST_LAYOUT_VERSION = 8  # Fixed once-per-day slug: today-share-order-DD-MM-YYYY
 ENABLE_STANDALONE_ORDERS = os.environ.get("ENABLE_STANDALONE_ORDERS", "true").lower() == "true"
 MAX_STANDALONE_ORDERS_PER_DAY = int(os.environ.get("MAX_STANDALONE_ORDERS_PER_DAY", "3"))
 MAX_STANDALONE_ORDERS_PER_RUN = int(os.environ.get("MAX_STANDALONE_ORDERS_PER_RUN", "3"))
 STANDALONE_LARGE_CAP_MIN_CR = float(os.environ.get("STANDALONE_LARGE_CAP_MIN_CR", "20000.0"))
-STANDALONE_LARGE_CAP_ORDER_MIN_CR = float(os.environ.get("STANDALONE_LARGE_CAP_ORDER_MIN_CR", "50.0"))
-STANDALONE_MID_CAP_MIN_CR = float(os.environ.get("STANDALONE_MID_CAP_MIN_CR", "5000.0"))
-STANDALONE_MID_CAP_ORDER_MIN_CR = float(os.environ.get("STANDALONE_MID_CAP_ORDER_MIN_CR", "200.0"))
-STANDALONE_SMALL_CAP_MIN_CR = float(os.environ.get("STANDALONE_SMALL_CAP_MIN_CR", "2000.0"))
-STANDALONE_SMALL_CAP_ORDER_MIN_CR = float(os.environ.get("STANDALONE_SMALL_CAP_ORDER_MIN_CR", "250.0"))
+STANDALONE_LARGE_CAP_ORDER_MIN_CR = float(os.environ.get("STANDALONE_LARGE_CAP_ORDER_MIN_CR", "100.0"))
 
 ALL_SUPPORTED_LANGS = ("en", "gu", "hi", "ta", "te")
 _env_langs = [x.strip().lower() for x in os.environ.get("PUBLISH_LANGS", "en,hi").split(",") if x.strip()]
@@ -691,16 +687,44 @@ def localize_timeline(tl_str, lang_code="en"):
     return s.strip()
 
 
+KNOWN_UPPER_ACRONYMS = (
+    "BHEL", "HAL", "BEL", "NTPC", "ONGC", "RVNL", "IRCTC", "IRFC", "NHPC", "NBCC",
+    "HUDCO", "IOCL", "BPCL", "HPCL", "GAIL", "SAIL", "CIL", "PFC", "REC", "SBI",
+    "HDFC", "ICICI", "TCS", "HCL", "OPGCL", "PGCIL", "BSNL", "MTNL", "DRDO", "ISRO",
+    "SEBI", "RBI", "NSE", "BSE", "NCLT", "USFDA", "EPC", "PSU", "BESS", "HVDC", "GIS",
+)
+_ACRONYM_FIX_RES = [(re.compile(rf"\b{acr}\b", flags=re.IGNORECASE), acr) for acr in KNOWN_UPPER_ACRONYMS]
+
+
+def fix_currency_and_acronyms(text, lang_hint=""):
+    s = str(text or "")
+    s = re.sub(r"\b(?:Rs\.?|INR)\s*(?=\d)", "₹", s, flags=re.IGNORECASE)
+    s = re.sub(r"₹\s+(?=\d)", "₹", s)
+    for rx, acr in _ACRONYM_FIX_RES:
+        s = rx.sub(acr, s)
+    return s
+
+
 def format_order_value_for_lang(order, lang_code="en"):
     """
-    Formats the verified order amount accurately in the target language, explicitly labeling
-    JV Share vs JV Total so readers NEVER mistake a 100% JV project for a solo order!
+    Formats the verified order amount accurately in the target language, supporting both exact
+    amounts and disclosed ranges (e.g., ₹100–150 Cr) plus explicit JV Share vs JV Total labels.
     """
     ui = LANG_UI.get(lang_code, LANG_UI["en"])
+    unit = ui.get("cr_unit", "Cr")
     val_cr = float(order.get("order_value_cr") or 0)
     is_jv = bool(order.get("is_jv_or_consortium"))
     share_pct = order.get("company_share_pct")
     jv_total_cr = float(order.get("total_project_value_cr") or 0)
+    range_raw = normalize_display_field(order.get("order_value_range_text"))
+
+    if range_raw != "-" and re.search(r"\d+\s*(?:-|–|to)\s*\d+", range_raw, flags=re.I):
+        m_r = re.search(r"([0-9,]+(?:\.[0-9]+)?)\s*(?:-|–|to)\s*([0-9,]+(?:\.[0-9]+)?)", range_raw, flags=re.I)
+        if m_r:
+            base_r = f"₹{m_r.group(1)}–{m_r.group(2)} {unit}"
+            if is_jv:
+                return f"{base_r} ({ui['jv_total_tag']})"
+            return base_r
 
     if val_cr <= 0 and jv_total_cr <= 0:
         return "-"
@@ -717,6 +741,7 @@ def clean_human_text(obj, lang_hint=""):
     if isinstance(obj, str):
         s = _strip_ai_bot_terms(obj.translate(INDIC_DIGIT_TRANS))
         s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+        s = fix_currency_and_acronyms(s, lang_hint=lang_hint)
         if s.count("—") > 1:
             parts = s.split("—")
             s = parts[0] + "—" + " - ".join(parts[1:])
@@ -781,17 +806,15 @@ def save_history(history_dict):
 
 
 def get_daily_digest_slug(now_ist=None):
+    """Fixed ONCE-PER-DAY focus slug: today-share-order-DD-MM-YYYY (e.g. today-share-order-30-12-2026)."""
     dt = now_ist or get_ist_now()
-    return f"today-order-wins-{dt.strftime('%d-%b-%Y').lower()}"
+    return f"today-share-order-{dt.strftime('%d-%m-%Y')}"
 
 
 def get_daily_order_slug_for_lang(lang_code, now_ist=None):
-    """LOCKED permanent daily order digest slug per language — NEVER changes mid-day!"""
+    """LOCKED permanent daily order digest slug per language — generated ONCE per day, NEVER changes!"""
     dt = now_ist or get_ist_now()
-    d_part = dt.strftime("%d-%b-%Y").lower()
-    if lang_code == "hi":
-        return f"aaj-ke-corporate-order-{d_part}"
-    return f"today-order-wins-{d_part}"
+    return f"today-share-order-{dt.strftime('%d-%m-%Y')}"
 
 
 def _slugify_company_name(name, max_words=3):
@@ -973,11 +996,9 @@ def load_daily_digest_state(existing_orders=None):
     # Keep hydrated orders newest-first if loaded fresh without local state file
     if not os.path.exists(DAILY_DIGEST_STATE_FILE) and len(state["orders"]) > 1:
         state["orders"].sort(key=lambda x: str(x.get("iso_date") or ""), reverse=True)
-    # LOCK today's daily digest slug permanently so URL NEVER changes mid-day!
-    if not state.get("slug"):
-        state["slug"] = slug
-    if not state.get("hi_slug"):
-        state["hi_slug"] = get_daily_order_slug_for_lang("hi", now_ist)
+    # LOCK today's daily digest slug permanently (today-share-order-DD-MM-YYYY) — NEVER changes mid-day!
+    state["slug"] = slug
+    state["hi_slug"] = get_daily_order_slug_for_lang("hi", now_ist)
     state.setdefault("standalone_published", [])
     return state
 
@@ -1689,59 +1710,170 @@ def ocr_scanned_pdf_with_gemini(pdf_bytes):
             )
             txt = (resp.text or "").strip()
             if len(txt) > 100:
-                return txt[:14000]
+                return txt[:18000]
         except Exception:
             continue
     return ""
 
 
+def _clean_filing_boilerplate(text):
+    """Strips noisy corporate letterhead/address lines while keeping ALL Annexure-A & SEBI Reg 30 details crisp."""
+    s = str(text or "")
+    s = re.sub(r"\bCIN\s*[:\-]?\s*[A-Z0-9]{15,25}\b", " ", s, flags=re.I)
+    s = re.sub(r"(?:Regd\.?|Registered|Corporate|Head)\s+Office\s*[:\-][^\n]{0,220}", " ", s, flags=re.I)
+    s = re.sub(r"(?:Phiroze\s+Jeejeebhoy\s+Towers|Dalal\s+Street|Exchange\s+Plaza|Bandra[- ]Kurla\s+Complex)[^\n]{0,140}", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:Tel|Fax|Email|Website|E-mail)\s*[:\-][^\n|]{0,95}", " ", s, flags=re.I)
+    cleaned_lines = []
+    for ln in s.splitlines():
+        ln_c = re.sub(r"[ \t]{2,}", " ", ln).strip()
+        if ln_c:
+            cleaned_lines.append(ln_c)
+    return "\n".join(cleaned_lines)
+
+
 def _read_pdf_bytes(pdf_bytes):
+    """
+    HIGH-CLARITY PDF READER:
+      1) Uses pdfplumber (if installed) to extract BOTH structured Annexure-A tables (`Key | Value`)
+         AND layout-clean text across up to 12 pages so NO order value/range/client/timeline is missed!
+      2) Falls back cleanly to pypdf across up to 12 pages.
+      3) Automatically runs Gemini Vision OCR if the PDF is scanned/image-only.
+    """
+    parts = []
     try:
-        reader = PdfReader(io.BytesIO(pdf_bytes))
-        full_txt = "\n".join(p.extract_text().strip() for p in reader.pages[:8] if p.extract_text()).strip()
-        return full_txt[:14000] if len(full_txt) >= 150 else (ocr_scanned_pdf_with_gemini(pdf_bytes) or full_txt[:14000])
+        import pdfplumber
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            for pg_i, page in enumerate(pdf.pages[:12], 1):
+                pg_txt = (page.extract_text(layout=False) or "").strip()
+                tbl_lines = []
+                try:
+                    for tbl in (page.extract_tables() or []):
+                        for row in (tbl or []):
+                            cells = [" ".join(str(c or "").split()).strip() for c in row]
+                            cells = [c for c in cells if c]
+                            if len(cells) >= 2:
+                                tbl_lines.append(" | ".join(cells))
+                except Exception:
+                    pass
+                block = []
+                if pg_txt:
+                    block.append(pg_txt)
+                if tbl_lines:
+                    block.append("[ANNEXURE / TABLE DATA]\n" + "\n".join(tbl_lines))
+                if block:
+                    parts.append(f"--- Page {pg_i} ---\n" + "\n".join(block))
     except Exception:
-        return ocr_scanned_pdf_with_gemini(pdf_bytes)
+        pass
+
+    full_txt = _clean_filing_boilerplate("\n\n".join(parts)) if parts else ""
+
+    if len(full_txt) < 180:
+        try:
+            reader = PdfReader(io.BytesIO(pdf_bytes))
+            pypdf_pages = []
+            for pg_i, p in enumerate(reader.pages[:12], 1):
+                t = (p.extract_text() or "").strip()
+                if t:
+                    pypdf_pages.append(f"--- Page {pg_i} ---\n{t}")
+            alt_txt = _clean_filing_boilerplate("\n\n".join(pypdf_pages))
+            if len(alt_txt) > len(full_txt):
+                full_txt = alt_txt
+        except Exception:
+            pass
+
+    if len(full_txt) >= 160:
+        return full_txt[:18000]
+    ocr_txt = ocr_scanned_pdf_with_gemini(pdf_bytes)
+    return (ocr_txt or full_txt)[:18000]
+
+
+def _extract_html_tables_structured(raw_html):
+    rows_out = []
+    for tbl_m in re.findall(r"<table\b[^>]*>(.*?)</table>", str(raw_html or ""), flags=re.I | re.S):
+        for tr_m in re.findall(r"<tr\b[^>]*>(.*?)</tr>", tbl_m, flags=re.I | re.S):
+            cells = [" ".join(html.unescape(re.sub(r"<[^>]+>", " ", c)).split()).strip()
+                     for c in re.findall(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", tr_m, flags=re.I | re.S)]
+            cells = [c for c in cells if c]
+            if len(cells) >= 2:
+                rows_out.append(" | ".join(cells[:6]))
+    return rows_out
 
 
 def _read_xbrl_xml_bytes(xml_bytes):
+    """
+    DEEP XBRL / XML READER:
+      - Reads unitRef, decimals, and scale attributes to avoid Lakh/Crore/INR confusion.
+      - Decodes HTML tables embedded inside XBRL TextBlock nodes cleanly.
+      - Auto-annotates raw INR values >= 1 Crore (`= ₹X.XX Cr`).
+    """
     ignore = {"identifier", "scheme", "instant", "startdate", "enddate", "measure", "explicitmember", "typedmember", "context", "unit", "schemaref"}
     lines = []
     try:
-        for elem in ET.fromstring(xml_bytes).iter():
+        root = ET.fromstring(xml_bytes)
+        unit_map = {}
+        for u_el in root.iter():
+            if u_el.tag.split("}")[-1].lower() == "unit":
+                uid = u_el.attrib.get("id", "")
+                m_txt = " ".join((ch.text or "").strip() for ch in u_el.iter() if ch.tag.split("}")[-1].lower() == "measure").strip()
+                if uid and m_txt:
+                    unit_map[uid] = m_txt
+
+        for elem in root.iter():
             val = (elem.text or "").strip()
             tag_local = elem.tag.split("}")[-1].strip()
             if not val or tag_local.lower() in ignore:
                 continue
-            val_clean = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", val)).split())
+            raw_unesc = html.unescape(val)
+            if "<table" in raw_unesc.lower():
+                t_rows = _extract_html_tables_structured(raw_unesc)
+                if t_rows:
+                    label = re.sub(r"(?<!^)(?=[A-Z])", " ", tag_local)
+                    lines.append(f"{label} [TABLE]: " + " ; ".join(t_rows[:25]))
+                    continue
+            val_clean = " ".join(re.sub(r"<[^>]+>", " ", raw_unesc).split()).strip()
             if not val_clean:
                 continue
             label = re.sub(r"(?<!^)(?=[A-Z])", " ", tag_local)
+            u_ref = elem.attrib.get("unitRef", "")
+            u_desc = unit_map.get(u_ref, u_ref)
             disp = val_clean
-            if re.fullmatch(r"\d+(?:\.\d+)?", val_clean) and not re.search(r"(code|scrip|cin|isin|pin|phone|year|date|number|no)", tag_local, flags=re.I):
+            if re.fullmatch(r"-?\d+(?:\.\d+)?", val_clean) and not re.search(r"(code|scrip|cin|isin|pin|phone|year|date|number|no|serial)", tag_local, flags=re.I):
                 try:
                     nf = float(val_clean)
-                    if nf >= 10000000:
-                        disp = f"{val_clean} (= ₹{nf / 10000000.0:,.2f} Cr)"
+                    scale_attr = elem.attrib.get("scale")
+                    nf_scaled = nf * (10 ** int(scale_attr)) if (scale_attr and re.fullmatch(r"-?\d+", str(scale_attr).strip())) else nf
+                    if abs(nf_scaled) >= 10000000 and ("inr" in u_desc.lower() or not u_desc):
+                        disp = f"{val_clean} (= ₹{nf_scaled / 10000000.0:,.2f} Cr)"
+                    elif "lakh" in tag_local.lower() and abs(nf) >= 1:
+                        disp = f"{val_clean} Lakhs (= ₹{nf / 100.0:,.2f} Cr)"
+                    elif u_desc and "inr" in u_desc.lower():
+                        disp = f"{val_clean} ({u_desc})"
                 except Exception:
                     pass
             ln = f"{label}: {disp}"
             if ln not in lines:
                 lines.append(ln)
-        return "\n".join(lines)[:14000]
+        return _clean_filing_boilerplate("\n".join(lines))[:18000]
     except Exception:
         return ""
 
 
 def _read_bse_xbrl_html_bytes(html_bytes):
+    """Structured BSE CorpXbrlGen.aspx & HTML filing reader (preserves Regulation 30 table pairs)."""
     try:
         raw_html = html_bytes.decode("utf-8", errors="ignore")
+        tbl_rows = _extract_html_tables_structured(raw_html)
         cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
         cleaned = re.sub(r"</(tr|p|div|li|br|h[1-6])>", "\n", cleaned, flags=re.I)
         cleaned = re.sub(r"</td>\s*<td[^>]*>", ": ", cleaned, flags=re.I)
         cleaned = html.unescape(re.sub(r"<[^>]+>", " ", cleaned))
         lines = [" ".join(ln.split()) for ln in cleaned.splitlines() if len(" ".join(ln.split())) > 2]
-        return "\n".join(lines)[:14000]
+        out = []
+        if tbl_rows:
+            out.append("[STRUCTURED FILING TABLE]\n" + "\n".join(tbl_rows[:45]))
+        if lines:
+            out.append("[FULL TEXT]\n" + "\n".join(lines))
+        return _clean_filing_boilerplate("\n\n".join(out))[:18000]
     except Exception:
         return ""
 
@@ -1764,7 +1896,7 @@ def extract_filing_document_text(link):
                 parts = [_read_pdf_bytes(zf.read(n)) for n in zf.namelist() if n.lower().endswith(".pdf")][:2]
                 if not any(parts):
                     parts = [_read_xbrl_xml_bytes(zf.read(n)) for n in zf.namelist() if n.lower().endswith(".xml")][:2]
-                return "\n".join(p for p in parts if p)[:14000]
+                return "\n".join(p for p in parts if p)[:18000]
         if content[:4] == b"%PDF" or ("pdf" in ct and not content.lstrip()[:15].lower().startswith((b"<!doctype", b"<html", b"<?xml"))):
             return _read_pdf_bytes(content)
         stripped = content.lstrip()
@@ -1790,7 +1922,7 @@ TITLE: {title}
 SUMMARY: {summary}
 SCREENER DATA: {json.dumps(screener_info)}
 OFFICIAL FILING TEXT:
-{doc_text[:8500]}
+{doc_text[:13500]}
 
 STRICT RULES:
 1. REJECT GST/Income Tax/Customs/Court/NCLT/SEBI orders, penalties, cancellations, results, dividends, MoUs without contract award, Micro Cap (< ₹480 Cr), or repeat filings older than 2 days.
@@ -1817,10 +1949,13 @@ Return ONLY valid JSON:
   "is_jv_or_consortium": false,
   "company_share_pct": null,
   "company_share_value_cr": 0.0,
+  "order_value_range_text": "Exact range if filing states a range like '₹100-150 Cr' (and put lower bound e.g. 100.0 in order_value_cr), else empty string",
+  "gst_status": "Excluding GST or Including GST or empty",
+  "related_party": "No or Yes or empty",
   "client_name": "Exact client name or -",
   "execution_timeline": "Exact duration e.g. 18 Months or -",
   "order_nature": "Domestic or International",
-  "scope_summary": "Crisp 1-2 sentence factual summary of the work scope, client, JV status if applicable, and delivery terms."
+  "scope_summary": "Crisp 2-3 sentence complete factual summary covering exact project/work scope, location/capacity, client, GST treatment, JV status if applicable, and delivery milestones."
 }}
 """
     parsed = call_gemini_parsed_json(prompt, temperature=0.1, models=SCREEN_MODELS, max_attempts=3, label="EXTRACT-ORDER")
@@ -2028,8 +2163,8 @@ VERIFIED OFFICIAL NSE/BSE ORDERS FOR TODAY ({len(orders)} ORDERS | TOTAL DISCLOS
 {json.dumps(compact_orders, ensure_ascii=False, indent=2)}
 
 REQUIREMENTS:
-1. `seo_title`: Natural, human newspaper headline in {lang_name} (42-86 chars) leading with the #1 Large Cap / Biggest Order company + exact ₹ figure + 1-2 other top names + short date `({short_date})`.
-2. `meta_description`: Complete 105-150 char {lang_name} standfirst naming the top 2-3 companies and exact ₹ order figures.
+1. `seo_title`: Natural, human newspaper headline in {lang_name} (42-86 chars) leading with the biggest order company + exact `₹` figure (NEVER `Rs` or `Rs.`!) + 1-2 other top names + short date `({short_date})`. Keep acronyms like `BHEL`, `HAL`, `BEL`, `NTPC`, `RVNL` in ALL CAPS and avoid cryptic jargon like `LNTP` in headlines.
+2. `meta_description`: Complete 105-150 char {lang_name} standfirst naturally focusing on "Today Share Order" / "आज के शेयर ऑर्डर" and naming the top 2-3 companies with exact ₹ order figures.
 3. `intro_paragraph`: ONE crisp 2-3 sentence human opening paragraph starting straight with the biggest order won today.
 4. `company_briefs`: EXACTLY {len(orders)} items in the EXACT SAME order (`item_no` 1 to {len(orders)}), copying each `item_no` and `id` verbatim:
    - `item_no`: exact integer `item_no` from input
@@ -2743,28 +2878,34 @@ MIXED_SCRIPT_WORD_RE = re.compile(r"\S*(?:[A-Za-z][\u0900-\u0CFF]|[\u0900-\u0CFF
 
 def is_mega_order_standalone_worthy(order_rec):
     """
-    STRICT GATE: Only the BIGGEST / BEST corporate orders get a dedicated standalone post (max 3/day):
-      1) Large Cap (>= ₹20,000 Cr MCap) with verified order >= ₹50 Cr (or major named contract)
-      2) Mid Cap (>= ₹5,000 Cr MCap) with mega order >= ₹200 Cr
-      3) Small Cap (>= ₹2,000 Cr MCap) with blockbuster order >= ₹250 Cr (or Order/MCap >= 15%)
-    All other verified orders remain cleanly inside the SINGLE Daily All-in-One Order Digest!
+    STRICT LARGE-CAP ONLY STANDALONE GATE:
+      - ONLY Large Cap companies (Market Cap >= ₹20,000 Cr) with a MAJOR order (>= ₹100 Cr or major disclosed range)
+        get a dedicated standalone post (max 3/day).
+      - ALL Mid Cap, Small Cap, and smaller orders go strictly into the SINGLE Daily All-in-One Order Digest!
+      - Any order published as Standalone is AUTOMATICALLY EXCLUDED from the Daily Digest (ZERO duplication!).
     """
     if not isinstance(order_rec, dict) or not order_rec.get("company_name"):
         return False, 0
     mcap = float(order_rec.get("market_cap_cr") or 0)
+    cap_cat = str(order_rec.get("cap_category") or "").strip().lower()
+    is_large_cap = (mcap >= STANDALONE_LARGE_CAP_MIN_CR) or (cap_cat == "large cap" and mcap == 0)
+    if not is_large_cap:
+        return False, 0
+
     val = float(order_rec.get("order_value_cr") or 0)
     tot = float(order_rec.get("total_project_value_cr") or val)
     eff_v = max(val, tot)
-    ratio = float(order_rec.get("ratio_pct") or 0)
+    range_txt = str(order_rec.get("order_value_range_text") or "")
+    if eff_v <= 0 and range_txt:
+        m_r = re.search(r"([0-9,]+(?:\.[0-9]+)?)", range_txt)
+        if m_r:
+            try:
+                eff_v = float(m_r.group(1).replace(",", ""))
+            except Exception:
+                pass
 
-    if mcap >= STANDALONE_LARGE_CAP_MIN_CR and (eff_v >= STANDALONE_LARGE_CAP_ORDER_MIN_CR or (eff_v == 0 and order_rec.get("client_name") != "-")):
-        score = 240 + min(80, int(eff_v // 50)) + (25 if mcap >= 100000 else (15 if mcap >= 50000 else 5))
-        return True, score
-    if mcap >= STANDALONE_MID_CAP_MIN_CR and eff_v >= STANDALONE_MID_CAP_ORDER_MIN_CR:
-        score = 180 + min(60, int(eff_v // 50)) + (15 if ratio >= 5.0 else 0)
-        return True, score
-    if mcap >= STANDALONE_SMALL_CAP_MIN_CR and (eff_v >= STANDALONE_SMALL_CAP_ORDER_MIN_CR or (eff_v >= 120.0 and ratio >= 15.0)):
-        score = 140 + min(50, int(eff_v // 60)) + (20 if ratio >= 15.0 else 0)
+    if eff_v >= STANDALONE_LARGE_CAP_ORDER_MIN_CR:
+        score = 260 + min(100, int(eff_v // 50)) + (30 if mcap >= 100000 else (15 if mcap >= 50000 else 5))
         return True, score
     return False, 0
 
@@ -2949,6 +3090,9 @@ HINDI EDITORIAL STYLE (Independent Dainik Bhaskar / Moneycontrol Hindi Reporter 
         "client_name": order_rec.get("client_name", "-"),
         "execution_timeline": tl_disp,
         "order_nature": order_rec.get("order_nature", "Domestic"),
+        "order_value_range_text": order_rec.get("order_value_range_text", ""),
+        "gst_status": order_rec.get("gst_status", "-"),
+        "related_party": order_rec.get("related_party", "-"),
         "scope_summary": order_rec.get("scope_summary", ""),
     }
 
@@ -2957,18 +3101,21 @@ You are Sachin Patel, financial editor of Market Munafa, writing a dedicated, 10
 
 {style_guide}
 
-NON-NEGOTIABLE 200/200 ACCURACY & ZERO-AI RULES:
+NON-NEGOTIABLE 200/200 ACCURACY, COMPLETE DETAILS & ZERO-AI RULES:
 1. ZERO AI / BOT WORDS: Never use AI, bot, automated, algorithm, delve, robust, pivotal, bolsters, underscores, moreover, furthermore, additionally, notably, in conclusion, looking ahead, in this article, इसके अलावा, गौरतलब है कि, निष्कर्ष के तौर पर, कुल मिलाकर, आइए जानते हैं.
-2. 100% EXACT VERIFIED NUMBERS: Use ONLY the exact ₹ values, JV share %, Market Cap, and timeline from VERIFIED ORDER FACTS and OFFICIAL FILING TEXT below.
-   - If `is_jv_or_consortium` is true and `jv_share_undisclosed` is true, state clearly that it is a JV total value without disclosed company % share — NEVER quote Order/MCap % on the full JV total!
+2. COMPLETE VERIFIED DETAILS FROM PDF/XBRL/XML (WRITE LIKE A REAL SENIOR REPORTER!):
+   - Read EVERY line and table row in COMPLETE OFFICIAL EXCHANGE FILING below — report the exact project scope, plant/site location, awarding client, order value/range, GST status (excluding/including GST if stated), domestic vs international nature, execution timeline, JV/consortium share, and related-party disclosure naturally in clear human prose!
+   - If the filing uses technical contract terms like LNTP (Limited Notice to Proceed), LoA, or EPC, NEVER dump cryptic abbreviations like "LNTP" into `seo_title` — use plain reader-friendly words in the headline (e.g. "BHEL Wins ₹100–150 Cr Odisha Power Plant Order From OPGCL") and clearly explain what LNTP/LoA means in the body!
+   - ALWAYS use **`₹`** (NEVER `Rs` or `Rs.`) and keep well-known company acronyms in ALL CAPS (`BHEL`, `HAL`, `BEL`, `NTPC`, `ONGC`, `RVNL`, `OPGCL`, `SBI` — NEVER `Bhel`!).
+   - If `is_jv_or_consortium` is true and `jv_share_undisclosed` is true, clearly state it is a JV total value without disclosed company % share — NEVER quote Order/MCap % on the full JV total!
 3. ZERO SEBI VIOLATIONS: Strictly NO buy/sell calls, NO target prices, NO stop-loss, NO stock price forecasts.
-4. Keep paragraphs short (2-3 crisp lines). Every sentence must deliver real verified facts from the PDF/XML/XBRL.
+4. Keep paragraphs crisp (2-3 lines each) and rich in verified facts — target ~400-520 words across intro + 3-4 sub-sections.
 
 VERIFIED ORDER FACTS (LOCKED BY PYTHON MATH):
 {json.dumps(locked_order_json, ensure_ascii=False, indent=2)}
 
 COMPLETE OFFICIAL EXCHANGE FILING (PDF/XML/XBRL):
-{doc_text[:9500]}
+{doc_text[:14000]}
 
 Return ONLY valid JSON:
 {{
@@ -3348,11 +3495,13 @@ def publish_standalone_mega_orders(all_today_orders, doc_cache_by_id, daily_stat
             continue
 
         co_disp = clean_short_company_name(order_rec["short_company_name"], max_len=24)
-        val_sub = f"Order Value: {order_rec['order_value_display']} | {order_rec.get('cap_category', 'Listed')}" if order_rec.get("order_value_display", "-") != "-" else f"Verified Order Win ({date_display})"
+        val_show = format_order_value_for_lang(order_rec, "en")
+        val_sub = f"Order Value: {val_show} | {order_rec.get('cap_category', 'Large Cap')}" if val_show != "-" else f"Large Cap Order Win ({date_display})"
+        sector_ctx = f"{str((en_draft or {}).get('seo_title') or '')} {order_rec.get('scope_summary', '')[:120]}".strip()
         local_thumb = create_editorial_news_thumbnail(
             company_name=co_disp,
-            headline=str((en_draft or {}).get("seo_title") or f"{co_disp} Order Win"),
-            badge_text=f"{str(order_rec.get('cap_category', 'STOCK')).upper()} | MEGA ORDER",
+            headline=sector_ctx or f"{co_disp} Order Win",
+            badge_text="LARGE CAP | MEGA ORDER",
             sub_info=val_sub,
             slug_id=f"sa_ord_{uid_short}",
             exchange="NSE/BSE",
@@ -3378,6 +3527,8 @@ def publish_standalone_mega_orders(all_today_orders, doc_cache_by_id, daily_stat
         daily_state.setdefault("standalone_published", []).append({
             "id": oid,
             "company_name": order_rec["company_name"],
+            "en_title": str((lang_payloads.get("en") or {}).get("title") or order_rec["company_name"]),
+            "hi_title": str((lang_payloads.get("hi") or {}).get("title") or order_rec["company_name"]),
             "en_slug": en_slug_final,
             "hi_slug": hi_slug_final,
             "en_url": pub_res.get("url", ""),
@@ -3499,6 +3650,22 @@ def main():
 
             mcap_cr = float(screener_info.get("mcap_cr") or 0)
             order_math = resolve_jv_and_order_math(extracted, doc_text, title, mcap_cr)
+            val_range_txt = normalize_display_field(extracted.get("order_value_range_text"))
+            if val_range_txt == "-":
+                m_rng_doc = re.search(r"(?:₹|rs\.?|inr)\s*([0-9,]+(?:\.[0-9]+)?)\s*(?:-|–|to)\s*(?:₹|rs\.?|inr)?\s*([0-9,]+(?:\.[0-9]+)?)\s*(?:crores?|cr\b)", doc_text[:8000], flags=re.I)
+                if m_rng_doc:
+                    val_range_txt = f"₹{m_rng_doc.group(1)}–{m_rng_doc.group(2)} Cr"
+                    if order_math["order_value_cr"] <= 0:
+                        try:
+                            lb = float(m_rng_doc.group(1).replace(",", ""))
+                            order_math["order_value_cr"] = lb
+                            order_math["total_project_value_cr"] = lb
+                            order_math["verified"] = True
+                            if mcap_cr > 0 and not order_math["is_jv_or_consortium"]:
+                                order_math["ratio_pct"] = round((lb / mcap_cr) * 100.0, 2)
+                        except Exception:
+                            pass
+            order_math["order_value_range_text"] = "" if val_range_txt == "-" else val_range_txt
             val_cr = order_math["order_value_cr"]
             total_proj_cr = order_math["total_project_value_cr"]
             is_verified = order_math["verified"]
@@ -3530,6 +3697,9 @@ def main():
                 "company_share_value_cr": order_math["company_share_value_cr"],
                 "jv_share_undisclosed": order_math["jv_share_undisclosed"],
                 "order_value_display": val_disp,
+                "order_value_range_text": order_math.get("order_value_range_text", ""),
+                "gst_status": normalize_display_field(extracted.get("gst_status")),
+                "related_party": normalize_display_field(extracted.get("related_party")),
                 "client_name": client_name,
                 "execution_timeline": timeline,
                 "order_nature": nature,
@@ -3574,47 +3744,76 @@ def main():
         except Exception as exc:
             print(f"   ❌ Error checking '{title}': {exc}")
 
-    # 2. Publish or Update Today's SINGLE 5-Language Digest Post if new orders arrived (or slug/layout upgraded)
+    # 2A. Publish Large-Cap Standalone Mega Order Posts FIRST (so they are NEVER repeated inside the combined digest!)
     all_today_orders = daily_state["orders"]
     if not all_today_orders:
         print(f"\nℹ️ No verified business orders found yet for {date_display}.")
         return
 
-    # LOCKED PERMANENT DAILY ORDER DIGEST URLs (NEVER change URL mid-day — zero redirect churn!)
-    daily_slug = str(daily_state.get("slug") or get_daily_digest_slug(now_ist)).strip() or get_daily_digest_slug(now_ist)
-    daily_hi_slug = str(daily_state.get("hi_slug") or get_daily_order_slug_for_lang("hi", now_ist)).strip()
+    sa_cnt = publish_standalone_mega_orders(all_today_orders, doc_cache_by_id, daily_state, history, now_ist, date_display, recent_posts)
+    if sa_cnt:
+        print(f"\n🚀 Total Large-Cap Standalone Order Posts published this run: {sa_cnt}")
+
+    # Exclude ALL orders published as Standalone today from the combined Daily Digest (ZERO duplication!)
+    sa_entries_today = [x for x in (daily_state.get("standalone_published") or []) if isinstance(x, dict)]
+    sa_ids_today = {str(x.get("id") or "") for x in sa_entries_today if x.get("id")}
+    sa_cos_today = {re.sub(r"[^a-z0-9]+", "", str(x.get("company_name") or "").lower()) for x in sa_entries_today if x.get("company_name")}
+
+    digest_orders = [
+        o for o in all_today_orders
+        if str(o.get("id") or "") not in sa_ids_today
+        and re.sub(r"[^a-z0-9]+", "", str(o.get("company_name") or "").lower()) not in sa_cos_today
+    ]
+
+    if not digest_orders:
+        print(f"\n✅ All {len(all_today_orders)} order(s) today were published as dedicated Large-Cap Standalone posts — skipping combined Daily Digest to prevent duplication!")
+        return
+
+    # 2B. Publish or Update Today's LOCKED Daily All-in-One Digest ONLY for the remaining non-standalone orders!
+    daily_slug = get_daily_digest_slug(now_ist)
+    daily_hi_slug = get_daily_order_slug_for_lang("hi", now_ist)
+    digest_sig = hashlib.md5(json.dumps([o.get("id", "") for o in digest_orders]).encode("utf-8")).hexdigest()
 
     needs_publish = (
-        new_orders_added > 0
+        digest_sig != str(daily_state.get("last_digest_sig") or "")
         or int(daily_state.get("layout_ver") or 1) < DIGEST_LAYOUT_VERSION
-        or len(all_today_orders) != int(daily_state.get("last_published_count") or 0)
+        or len(digest_orders) != int(daily_state.get("last_published_count") or 0)
         or not all(lc in (daily_state.get("published_langs") or []) for lc in ACTIVE_LANGS)
     )
     if not needs_publish:
-        print(f"\n✅ Today's Daily Order Digest ({len(all_today_orders)} orders | EN: /{daily_slug} | HI: /{daily_hi_slug}) is already up-to-date.")
-        sa_cnt = publish_standalone_mega_orders(all_today_orders, doc_cache_by_id, daily_state, history, now_ist, date_display, recent_posts)
-        if sa_cnt:
-            print(f"\n🚀 Total Standalone Mega Order Posts published this run: {sa_cnt}")
+        print(f"\n✅ Today's Daily Order Digest ({len(digest_orders)} non-standalone orders | EN: /{daily_slug} | HI: /{daily_hi_slug}) is already up-to-date.")
         return
 
-    # Keep newest-arrived orders strictly at the TOP (chronological newest-first order)
     uid_short = hashlib.md5(today_str.encode()).hexdigest()[:8]
     skip_slugs = set([daily_slug, daily_hi_slug, get_daily_digest_slug(now_ist)] + list(daily_state.get("prev_slugs") or []))
-    related_posts = [
+    sa_related_links = []
+    for sa_e in sa_entries_today:
+        if sa_e.get("en_url"):
+            sa_related_links.append({
+                "title": sa_e.get("en_title") or sa_e.get("company_name", ""),
+                "url": sa_e.get("en_url"),
+                "langs": {
+                    "en": {"title": sa_e.get("en_title") or sa_e.get("company_name", ""), "url": sa_e.get("en_url")},
+                    "hi": {"title": sa_e.get("hi_title") or sa_e.get("en_title") or sa_e.get("company_name", ""), "url": sa_e.get("hi_url") or sa_e.get("en_url")},
+                },
+            })
+    other_recent = [
         p for p in recent_posts
         if not any(sk and sk in str(p.get("url") or "") for sk in skip_slugs)
-    ][:3]
+        and str(p.get("url") or "") not in {x["url"] for x in sa_related_links}
+    ]
+    related_posts = (sa_related_links + other_recent)[:4]
 
-    print(f"\n✍️ Updating LOCKED Daily Order Digest ({len(all_today_orders)} orders | EN: /{daily_slug} | HI: /{daily_hi_slug})...")
+    print(f"\n✍️ Updating LOCKED Daily Order Digest ({len(digest_orders)} remaining orders; {len(sa_ids_today)} Large-Cap standalone excluded | EN: /{daily_slug} | HI: /{daily_hi_slug})...")
     lang_payloads = {}
     en_digest_title_ref = ""
     ordered_lcs = ["en"] + [lc for lc in ACTIVE_LANGS if lc != "en"] if "en" in ACTIVE_LANGS else list(ACTIVE_LANGS)
     for lc in ordered_lcs:
         print(f"   📝 [{lc.upper()}] Writing crisp {LANG_UI[lc]['name']} daily order digest...")
-        draft = generate_daily_digest_lang(all_today_orders, lc, date_display, en_title_ref=en_digest_title_ref)
+        draft = generate_daily_digest_lang(digest_orders, lc, date_display, en_title_ref=en_digest_title_ref)
         if lc == "en":
             en_digest_title_ref = str(draft.get("seo_title") or "")
-        art_html = build_daily_digest_html(lc, draft, all_today_orders, now_ist, related_posts, uid_short)
+        art_html = build_daily_digest_html(lc, draft, digest_orders, now_ist, related_posts, uid_short)
         lc_slug = daily_slug if lc == "en" else (daily_hi_slug if lc == "hi" else daily_slug)
         lang_payloads[lc] = {
             "title": draft["seo_title"],
@@ -3624,20 +3823,22 @@ def main():
         }
         time.sleep(1.2)
 
-    total_val_cr = round(sum(float(o.get("order_value_cr") or 0) for o in all_today_orders), 2)
-    lead_ord, ranked_unique = rank_top_orders_for_seo(all_today_orders)
-    lead_co_disp = clean_short_company_name((lead_ord or all_today_orders[0])["short_company_name"], max_len=24)
+    total_val_cr = round(sum(float(o.get("order_value_cr") or 0) for o in digest_orders), 2)
+    lead_ord, ranked_unique = rank_top_orders_for_seo(digest_orders)
+    lead_co_disp = clean_short_company_name((lead_ord or digest_orders[0])["short_company_name"], max_len=24)
+    lead_val_disp = format_order_value_for_lang(lead_ord or digest_orders[0], "en")
     lead_val_cr = float((lead_ord or {}).get("order_value_cr") or 0)
     top_names = ", ".join(o["short_company_name"].split()[0] for o in ranked_unique[:3])
-    if lead_val_cr > 0 and len(all_today_orders) > 1:
-        val_sub = f"{lead_co_disp}: ₹{lead_val_cr:,.0f} Cr | Total ₹{total_val_cr:,.0f} Cr ({len(all_today_orders)} Orders)"
-    elif total_val_cr > 0:
-        val_sub = f"Order Value: ₹{total_val_cr:,.2f} Cr | {date_display}"
+    if lead_val_cr > 0 and len(digest_orders) > 1:
+        val_sub = f"{lead_co_disp}: {lead_val_disp} | Total ₹{total_val_cr:,.0f} Cr ({len(digest_orders)} Orders)"
+    elif lead_val_disp != "-":
+        val_sub = f"Order Value: {lead_val_disp} | {date_display}"
     else:
-        val_sub = f"{len(all_today_orders)} Verified NSE/BSE Orders ({date_display})"
+        val_sub = f"{len(digest_orders)} Verified NSE/BSE Orders ({date_display})"
+    lead_scope = str((lead_ord or digest_orders[0]).get("scope_summary") or "")[:100]
     local_thumb = create_editorial_news_thumbnail(
-        company_name=f"{lead_co_disp} & Order Wins" if len(all_today_orders) > 1 else lead_co_disp,
-        headline=f"{top_names} & {len(all_today_orders)} Order Wins Today",
+        company_name=f"{lead_co_disp} & Order Wins" if len(digest_orders) > 1 else lead_co_disp,
+        headline=f"{top_names} {lead_scope} Corporate Order Wins",
         badge_text="ORDER WINS | NSE/BSE",
         sub_info=val_sub,
         slug_id=f"daily_ord_{uid_short}",
@@ -3656,19 +3857,15 @@ def main():
     daily_state["slug"] = daily_slug
     daily_state["hi_slug"] = daily_hi_slug
     daily_state["layout_ver"] = DIGEST_LAYOUT_VERSION
-    daily_state["last_published_count"] = len(all_today_orders)
+    daily_state["last_published_count"] = len(digest_orders)
+    daily_state["last_digest_sig"] = digest_sig
     daily_state["published_langs"] = list(ACTIVE_LANGS)
     daily_state["thumb_url"] = pub_res.get("thumbnail") or daily_state.get("thumb_url", "")
     save_daily_digest_state(daily_state)
 
-    print(f"\n🎉 Published LOCKED Daily Order Digest ({len(all_today_orders)} orders) in ALL {len(ACTIVE_LANGS)} LANGUAGES:")
+    print(f"\n🎉 Published LOCKED Daily Order Digest ({len(digest_orders)} non-standalone orders) in ALL {len(ACTIVE_LANGS)} LANGUAGES:")
     for lc, u in (pub_res.get("urls") or {"en": pub_res.get("url")}).items():
         print(f"   🔗 [{lc.upper()}] {u}")
-
-    # Publish dedicated permanent standalone posts ONLY for today's TOP 3 BIGGEST / LARGE-CAP order wins!
-    sa_cnt = publish_standalone_mega_orders(all_today_orders, doc_cache_by_id, daily_state, history, now_ist, date_display, recent_posts)
-    if sa_cnt:
-        print(f"\n🚀 Total Standalone Mega Order Posts published this run: {sa_cnt}")
 
 
 if __name__ == "__main__":
