@@ -8,5 +8,25 @@
     "cmp": "142",
     "pe": "13.1",
     "ts": 1798524227.095552
+  },
+  "bharat heavy electricals": {
+    "name": "Bharat Heavy Electricals Ltd",
+    "about": "Bharat Heavy Electricals Ltd is an integrated power plant equipment manufacturer engaged in design, engineering, manufacture, erection, testing, commissioning and servicing of a wide range of products and services for the core sectors of the economy, viz. Power, transmission, Ind",
+    "sector_key": "solar_power",
+    "industry_phrase": "Electrical Equipment Heavy Electrical Equipment",
+    "mcap_cr": "1,48,336",
+    "cmp": "426",
+    "pe": "51.5",
+    "ts": 1798649593.209757
+  },
+  "tejas networks": {
+    "name": "Tejas Networks Ltd",
+    "about": "Incorporated in 2000,Tejas Networks Ltd designs and manufactures wireline and wireless networking products, with a focus on technology, innovation and R&D. TNL carrier-class products are used by telecom service providers, utilities, governments, and defence networks in 75+ countr",
+    "sector_key": "defence",
+    "industry_phrase": "Telecom - Equipment & Accessories Telecom - Equipment & Accessories",
+    "mcap_cr": "6,885",
+    "cmp": "386",
+    "pe": "142",
+    "ts": 1798649615.345218
   }
 }

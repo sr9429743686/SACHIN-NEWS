@@ -1,19 +1,5 @@
 {
   "keys": [
-    "2026-11-28|adani_energy_solutions|M_AND_A",
-    "2026-11-28|adani_energy_solutions|M_AND_A",
-    "45540584f9c8cc8933e5c4025b7033f4",
-    "8374c81a836b977d4c4a8b6b6de096dd",
-    "2717697deb63d1679a6be7cb4b278577",
-    "912be85c224e6ff1255101b8a89e56a3",
-    "523e5d82ad79d36a2d19861a1e7ba3c0",
-    "4169cc29e4c8d9d920fcf8f8a8cf5650",
-    "428dac04ffe22b054468f2855c30a115",
-    "dc4595ae016d1e78d507920ee79c94bf",
-    "8f01a9aad358efc58da0c71b27ef8fe1",
-    "4037915f990192434108490c002b0ba6",
-    "2026-11-28|ram_ratna_wires|IMPORTANT_UPDATE",
-    "2026-11-28|ram_ratna_wires|CORPORATE_ACTION",
     "682bb5a878b65d1e36fe106ffbaa5e0d",
     "2026-11-28|kec_international|ORDER",
     "2026-11-28|kec_international|ORDER",
@@ -1499,7 +1485,21 @@
     "d0bf0dd0053615556127e69243829020",
     "bd5076af66645374ed9220cc42c17484",
     "18fec84a2167fce7d748cb419de9689b",
-    "e601fc182f495e60b00c04923f45a942"
+    "e601fc182f495e60b00c04923f45a942",
+    "93befc594020897143246552d19a7f5e",
+    "58324e098233b431c46e2c83417b04e8",
+    "e803cbe8abdae8d3ff95dcdb498bb051",
+    "4bd30a8a08284c121e0175d4dbaaf959",
+    "0d562437dcfb5cc0e8f742cc1ade0f16",
+    "0a005fab3ed103321c28b19a49e16f5b",
+    "2bb533ed1a8b9e96bcdbb1e87bef34c8",
+    "0ec0fb0e792c1d461c60a71734846fc7",
+    "6b4679eed6b0fdaaccdac7155a71acff",
+    "89e74680324d3a40f2c1661fa2a05ec3",
+    "4db9e7b5e02f90b71ac415e015e553fc",
+    "9567c67ec3da053f76a8dc5d1ea8069a",
+    "1d609c398c991f4a633a470959cc59d1",
+    "560a60414a45b1a1385fee76508e15e8"
   ],
   "titles": [
     "Power Grid Corporation Faces NSE & BSE Fines Over Board Composition",
@@ -1669,5 +1669,9 @@
     "Krystal Integrated Bags ₹34.19 Cr East Central Railway Housekeeping Contract",
     "Anondita Medicare Wins NACO Tender for 9.24 Crore Condoms",
     "Om Power Bags ₹229.74 Cr GETCO Cable Laying Contract in Rajkot"
+  ],
+  "standalone_uids": [
+    "ord_e601fc182f",
+    "ord_1d609c398c"
   ]
 }
