@@ -13,7 +13,7 @@ concurrency:
 jobs:
   run-order-news-desk:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Repository
@@ -37,10 +37,19 @@ jobs:
           WEB_REPO: "sr9429743686/marketmunafa-web"
           WEB_BRANCH: "main"
           WEB_GH_TOKEN: ${{ secrets.WEB_GH_TOKEN }}
+          AUTHOR_NAME: "Sachin Patel"
           PUBLISH_LANGS: "en,hi"
           CLEAN_POST_URLS: "1"
-          USE_FOCUS_KEYWORD_SLUG: "true"
-          MAX_POSTS_PER_RUN: "4"
+          MAX_NEW_ORDERS_PER_RUN: "10"
+          ENABLE_STANDALONE_ORDERS: "true"
+          MAX_STANDALONE_ORDERS_PER_DAY: "3"
+          MAX_STANDALONE_ORDERS_PER_RUN: "3"
+          STANDALONE_LARGE_CAP_MIN_CR: "20000"
+          STANDALONE_LARGE_CAP_ORDER_MIN_CR: "50"
+          STANDALONE_MID_CAP_MIN_CR: "5000"
+          STANDALONE_MID_CAP_ORDER_MIN_CR: "200"
+          STANDALONE_SMALL_CAP_MIN_CR: "2000"
+          STANDALONE_SMALL_CAP_ORDER_MIN_CR: "250"
           GEMINI_MODEL: "gemini-3.5-flash-lite"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
@@ -64,7 +73,7 @@ jobs:
         run: |
           git config --local user.name "Market Munafa Desk"
           git config --local user.email "editorial@marketmunafa.com"
-          for f in posted_history.json .gemini_quota_state.json .order_draft_cache.json .used_thumb_photos.json .screener_thumb_cache.json; do
+          for f in posted_history.json .daily_orders_digest_state.json .gemini_quota_state.json .order_draft_cache.json .used_thumb_photos.json .screener_thumb_cache.json; do
             if [ -f "$f" ]; then
               git add "$f"
             fi
