@@ -45,7 +45,16 @@ MIN_MARKET_CAP_CR = 480.0
 SMALL_CAP_CONFIRMED_CR = 520.0
 MAX_NEW_ORDERS_PER_RUN = int(os.environ.get("MAX_NEW_ORDERS_PER_RUN", "10"))
 MAX_FIX_ROUNDS = 2
-DIGEST_LAYOUT_VERSION = 5  # Native EN + HI posts + Protected Google Translate Switcher (All Indian & World Languages)
+DIGEST_LAYOUT_VERSION = 6  # Locked permanent daily URLs (EN+HI) + Top-3 Standalone Mega Order Posts
+ENABLE_STANDALONE_ORDERS = os.environ.get("ENABLE_STANDALONE_ORDERS", "true").lower() == "true"
+MAX_STANDALONE_ORDERS_PER_DAY = int(os.environ.get("MAX_STANDALONE_ORDERS_PER_DAY", "3"))
+MAX_STANDALONE_ORDERS_PER_RUN = int(os.environ.get("MAX_STANDALONE_ORDERS_PER_RUN", "3"))
+STANDALONE_LARGE_CAP_MIN_CR = float(os.environ.get("STANDALONE_LARGE_CAP_MIN_CR", "20000.0"))
+STANDALONE_LARGE_CAP_ORDER_MIN_CR = float(os.environ.get("STANDALONE_LARGE_CAP_ORDER_MIN_CR", "50.0"))
+STANDALONE_MID_CAP_MIN_CR = float(os.environ.get("STANDALONE_MID_CAP_MIN_CR", "5000.0"))
+STANDALONE_MID_CAP_ORDER_MIN_CR = float(os.environ.get("STANDALONE_MID_CAP_ORDER_MIN_CR", "200.0"))
+STANDALONE_SMALL_CAP_MIN_CR = float(os.environ.get("STANDALONE_SMALL_CAP_MIN_CR", "2000.0"))
+STANDALONE_SMALL_CAP_ORDER_MIN_CR = float(os.environ.get("STANDALONE_SMALL_CAP_ORDER_MIN_CR", "250.0"))
 
 ALL_SUPPORTED_LANGS = ("en", "gu", "hi", "ta", "te")
 _env_langs = [x.strip().lower() for x in os.environ.get("PUBLISH_LANGS", "en,hi").split(",") if x.strip()]
@@ -756,15 +765,17 @@ def load_history():
                     return {"keys": data, "titles": []}
                 data.setdefault("keys", [])
                 data.setdefault("titles", [])
+                data.setdefault("standalone_uids", [])
                 return data
         except Exception:
             pass
-    return {"keys": [], "titles": []}
+    return {"keys": [], "titles": [], "standalone_uids": []}
 
 
 def save_history(history_dict):
     history_dict["keys"] = history_dict["keys"][-1500:]
     history_dict["titles"] = history_dict["titles"][-500:]
+    history_dict["standalone_uids"] = history_dict.get("standalone_uids", [])[-600:]
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
         json.dump(history_dict, f, ensure_ascii=False, indent=2)
 
@@ -772,6 +783,15 @@ def save_history(history_dict):
 def get_daily_digest_slug(now_ist=None):
     dt = now_ist or get_ist_now()
     return f"today-order-wins-{dt.strftime('%d-%b-%Y').lower()}"
+
+
+def get_daily_order_slug_for_lang(lang_code, now_ist=None):
+    """LOCKED permanent daily order digest slug per language — NEVER changes mid-day!"""
+    dt = now_ist or get_ist_now()
+    d_part = dt.strftime("%d-%b-%Y").lower()
+    if lang_code == "hi":
+        return f"aaj-ke-corporate-order-{d_part}"
+    return f"today-order-wins-{d_part}"
 
 
 def _slugify_company_name(name, max_words=3):
@@ -953,10 +973,12 @@ def load_daily_digest_state(existing_orders=None):
     # Keep hydrated orders newest-first if loaded fresh without local state file
     if not os.path.exists(DAILY_DIGEST_STATE_FILE) and len(state["orders"]) > 1:
         state["orders"].sort(key=lambda x: str(x.get("iso_date") or ""), reverse=True)
-    if state["orders"]:
-        state["slug"] = build_dynamic_order_digest_slug(state["orders"], now_ist)
-    else:
+    # LOCK today's daily digest slug permanently so URL NEVER changes mid-day!
+    if not state.get("slug"):
         state["slug"] = slug
+    if not state.get("hi_slug"):
+        state["hi_slug"] = get_daily_order_slug_for_lang("hi", now_ist)
+    state.setdefault("standalone_published", [])
     return state
 
 
@@ -1916,7 +1938,7 @@ def validate_digest_lang(draft, lang_code, orders):
     return errs
 
 
-def generate_daily_digest_lang(orders, lang_code, date_display):
+def generate_daily_digest_lang(orders, lang_code, date_display, en_title_ref=""):
     lang_name = LANG_UI[lang_code]["name"]
     short_date = re.sub(r"\s+20\d{2}$", "", str(date_display or "").strip())
     total_val_cr = round(sum(float(o.get("order_value_cr") or 0) for o in orders), 2)
@@ -1955,7 +1977,7 @@ def generate_daily_digest_lang(orders, lang_code, date_display):
 
     voice_map = {
         "gu": "દિવ્ય ભાસ્કર / ગુજરાત સમાચાર બિઝનેસ ડેસ્ક જેવી એકદમ કુદરતી, સરળ અને ટૂંકી ગુજરાતીમાં લખો. અંગ્રેજીનું શાબ્દિક ભાષાંતર બિલકુલ ન કરવું. દરેક કંપની માટે 2-3 સીધા અને સ્પષ્ટ વાક્યોમાં ટૂંકી હકીકત આપો.",
-        "hi": "दैनिक भास्कर / मिंट हिन्दी बिजनेस डेस्क जैसी सहज, बोलचाल की सीधी हिन्दी में लिखें। हर कंपनी के लिए 2-3 छोटे और साफ वाक्यों में संक्षिप्त तथ्य दें।",
+        "hi": f"दैनिक भास्कर / Moneycontrol हिन्दी बिजनेस डेस्क जैसी सहज, बोलचाल की सीधी हिन्दी में लिखें। अंग्रेजी हेडलाइन ({en_title_ref}) का सीधा अनुवाद न करें — हिन्दी पाठकों के लिए अलग, दमदार हेडलाइन और स्वाभाविक शैली रखें। हर कंपनी के लिए 2-3 छोटे और साफ वाक्यों में संक्षिप्त तथ्य दें।",
         "ta": "Write in crisp, contemporary Dinamalar/Dinamani Tamil business desk style — natural everyday Tamil, 2-3 short factual sentences per company.",
         "te": "Write in crisp, contemporary Eenadu/Sakshi Telugu business desk style — natural everyday Telugu, 2-3 short factual sentences per company.",
         "en": "Write in crisp, plain Mint / Economic Times Mumbai morning-desk English — 2-3 sharp factual sentences per company, zero corporate fluff.",
@@ -2703,6 +2725,675 @@ def build_daily_digest_html(lang_code, draft, orders, now_ist, related_posts, ui
 """
 
 
+
+
+# ==============================================================================
+# STANDALONE MEGA ORDER ENGINE (ONLY TOP 3 BIGGEST / LARGE-CAP ORDERS / DAY!)
+# ==============================================================================
+SA_SLUG_STOP_WORDS = {
+    "the", "a", "an", "of", "for", "to", "in", "on", "at", "by", "from", "with", "into", "over",
+    "and", "or", "its", "their", "this", "that", "has", "have", "ltd", "limited", "private", "pvt",
+    "india", "company", "reg", "regulation", "intimation", "disclosure", "under", "bse", "nse",
+    "today", "latest", "breaking", "news", "update", "updates", "market", "stock", "share",
+    "report", "article", "details", "full", "check", "rs", "inr", "2025", "2026", "2027",
+}
+
+MIXED_SCRIPT_WORD_RE = re.compile(r"\S*(?:[A-Za-z][\u0900-\u0CFF]|[\u0900-\u0CFF][A-Za-z])\S*")
+
+
+def is_mega_order_standalone_worthy(order_rec):
+    """
+    STRICT GATE: Only the BIGGEST / BEST corporate orders get a dedicated standalone post (max 3/day):
+      1) Large Cap (>= ₹20,000 Cr MCap) with verified order >= ₹50 Cr (or major named contract)
+      2) Mid Cap (>= ₹5,000 Cr MCap) with mega order >= ₹200 Cr
+      3) Small Cap (>= ₹2,000 Cr MCap) with blockbuster order >= ₹250 Cr (or Order/MCap >= 15%)
+    All other verified orders remain cleanly inside the SINGLE Daily All-in-One Order Digest!
+    """
+    if not isinstance(order_rec, dict) or not order_rec.get("company_name"):
+        return False, 0
+    mcap = float(order_rec.get("market_cap_cr") or 0)
+    val = float(order_rec.get("order_value_cr") or 0)
+    tot = float(order_rec.get("total_project_value_cr") or val)
+    eff_v = max(val, tot)
+    ratio = float(order_rec.get("ratio_pct") or 0)
+
+    if mcap >= STANDALONE_LARGE_CAP_MIN_CR and (eff_v >= STANDALONE_LARGE_CAP_ORDER_MIN_CR or (eff_v == 0 and order_rec.get("client_name") != "-")):
+        score = 240 + min(80, int(eff_v // 50)) + (25 if mcap >= 100000 else (15 if mcap >= 50000 else 5))
+        return True, score
+    if mcap >= STANDALONE_MID_CAP_MIN_CR and eff_v >= STANDALONE_MID_CAP_ORDER_MIN_CR:
+        score = 180 + min(60, int(eff_v // 50)) + (15 if ratio >= 5.0 else 0)
+        return True, score
+    if mcap >= STANDALONE_SMALL_CAP_MIN_CR and (eff_v >= STANDALONE_SMALL_CAP_ORDER_MIN_CR or (eff_v >= 120.0 and ratio >= 15.0)):
+        score = 140 + min(50, int(eff_v // 60)) + (20 if ratio >= 15.0 else 0)
+        return True, score
+    return False, 0
+
+
+def sanitize_standalone_order_slug(raw_slug, order_rec, lang_code, now_ist, existing_month_slugs, other_lang_slug=""):
+    """Short, permanent, focused ASCII slug per language (NO date clutter, distinct HI vs EN)."""
+    co_clean = re.sub(r"\b(limited|ltd|private|pvt|india)\b", " ", str(order_rec.get("short_company_name") or order_rec.get("company_name") or ""), flags=re.I)
+    co_toks = [w for w in re.sub(r"[^a-z0-9]+", " ", co_clean.lower()).split() if len(w) >= 2][:2]
+    s_clean = re.sub(r"(?<=\d),(?=\d)", "", str(raw_slug or "").lower())
+    toks = re.sub(r"[^a-z0-9\s-]", " ", s_clean).replace("-", " ").split()
+    kept = list(co_toks)
+    seen = set(kept)
+    for w in toks:
+        if not w or w in seen or w in SA_SLUG_STOP_WORDS:
+            continue
+        if re.fullmatch(r"20\d{2}", w) or re.fullmatch(r"\d{1,2}(?:st|nd|rd|th)", w):
+            continue
+        if len(w) < 2 and not w.isdigit():
+            continue
+        seen.add(w)
+        kept.append(w)
+        if len(kept) >= 6:
+            break
+    val_cr = float(order_rec.get("order_value_cr") or 0)
+    if len(kept) <= len(co_toks):
+        if val_cr >= 1:
+            kept.extend([str(int(round(val_cr))), "crore" if lang_code == "hi" else "cr"])
+        kept.append("naya-order" if lang_code == "hi" else "order-win")
+    slug = re.sub(r"-{2,}", "-", "-".join(kept)).strip("-")[:54].rstrip("-")
+    if lang_code == "hi" and other_lang_slug and slug == other_lang_slug:
+        if "-cr-" in slug:
+            slug = slug.replace("-cr-", "-crore-", 1)
+        elif slug.endswith("-order-win"):
+            slug = slug[:-len("-order-win")] + "-naya-order"
+        elif slug.endswith("-order"):
+            slug = slug[:-len("-order")] + "-bada-order"
+        else:
+            slug = f"{slug[:44].rstrip('-')}-naya-order"
+    if slug in existing_month_slugs:
+        slug = f"{slug[:48].rstrip('-')}-{now_ist.strftime('%d')}"
+    return slug[:58].rstrip("-")
+
+
+def verify_standalone_order_numbers(draft, order_rec, doc_text):
+    """200/200 Python Numeric & JV Math Guard for standalone mega order articles."""
+    errs = []
+    art_blob = " ".join(
+        [str(draft.get("seo_title") or ""), str(draft.get("meta_description") or ""), str(draft.get("intro_paragraph") or "")]
+        + [str(x) for x in (draft.get("key_highlights") or [])]
+        + [f"{s.get('heading','')} {s.get('body','')}" for s in (draft.get("sections") or []) if isinstance(s, dict)]
+        + [str(x) for x in (draft.get("impact_points") or [])]
+        + [f"{f.get('q','')} {f.get('a','')}" for f in (draft.get("faqs") or []) if isinstance(f, dict)]
+    )
+    if order_rec.get("jv_share_undisclosed") and float(order_rec.get("total_project_value_cr") or 0) > 0 and float(order_rec.get("market_cap_cr") or 0) > 0:
+        fake_pct = round((float(order_rec["total_project_value_cr"]) / float(order_rec["market_cap_cr"])) * 100.0, 2)
+        if f"{fake_pct:.2f}%" in art_blob or f"{fake_pct:.1f}%" in art_blob:
+            errs.append(f"Do NOT cite {fake_pct:.2f}% Order/MCap ratio because JV company share % is not disclosed in the filing!")
+    src_blob = (str(doc_text or "") + " " + json.dumps(order_rec, ensure_ascii=False)).replace(",", "")
+    seen_nums = set()
+    for m in re.finditer(r"(?:₹|Rs\.?|INR)\s*([0-9,]+(?:\.[0-9]+)?)\s*(?:crores?|cr\.?|करोड़)", art_blob, flags=re.I):
+        raw_num = m.group(1).replace(",", "")
+        if raw_num in seen_nums:
+            continue
+        seen_nums.add(raw_num)
+        try:
+            v = float(raw_num)
+        except Exception:
+            continue
+        if v <= 0:
+            continue
+        cands = {raw_num, f"{v:.2f}".rstrip("0").rstrip("."), f"{v:.1f}".rstrip("0").rstrip("."), str(int(round(v))), str(int(v))}
+        for mult in (10.0, 100.0, 10000000.0):
+            mv = v * mult
+            if mv >= 10:
+                cands.add(str(int(round(mv))))
+                cands.add(f"{mv:.2f}".rstrip("0").rstrip("."))
+        if not any(re.search(rf"(?<!\d){re.escape(c)}(?!\d)", src_blob) for c in cands if len(c) >= 1):
+            errs.append(f"Unverified figure '₹{raw_num} Cr/करोड़' not found in official filing — correct immediately!")
+    return errs
+
+
+def validate_standalone_order_article(draft, lang_code, order_rec, doc_text):
+    errs = []
+    lname = LANG_UI[lang_code]["name"]
+    title = str(draft.get("seo_title") or "").strip()
+    meta = str(draft.get("meta_description") or "").strip()
+    intro = str(draft.get("intro_paragraph") or "").strip()
+    highlights = [str(x).strip() for x in (draft.get("key_highlights") or []) if str(x).strip()]
+    sections = [s for s in (draft.get("sections") or []) if isinstance(s, dict) and str(s.get("heading") or "").strip() and str(s.get("body") or "").strip()]
+    faqs = [f for f in (draft.get("faqs") or []) if isinstance(f, dict) and str(f.get("q") or "").strip() and str(f.get("a") or "").strip()]
+
+    max_t = 78 if lang_code == "en" else 94
+    if len(title) < 30 or len(title) > max_t:
+        errs.append(f"seo_title length ({len(title)}) must be 34-{max_t} chars.")
+    if len(meta) < 90 or len(meta) > 158:
+        errs.append(f"meta_description length ({len(meta)}) must be 96-152 chars.")
+    if len(intro) < 40:
+        errs.append("intro_paragraph is too short.")
+    if len(highlights) < 3:
+        errs.append("Include 3-4 crisp verified key_highlights.")
+    if len(sections) < 3 or len(sections) > 4:
+        errs.append("Write exactly 3-4 crisp, focused sub-sections (no bloat!).")
+    if sum(1 for s in sections if "?" in str(s.get("heading") or "")) < 2:
+        errs.append("At least 2 section headings must be natural human investor questions ending with '?'.")
+    total_words = len(intro.split()) + sum(len(str(s.get("body") or "").split()) for s in sections)
+    if total_words < 200:
+        errs.append(f"Article too thin ({total_words} words) — target crisp 330-450 words.")
+    elif total_words > 620:
+        errs.append(f"Article unnecessarily long ({total_words} words) — trim fluff to 340-460 words.")
+    if len(faqs) < 3:
+        errs.append("Include 3 specific company FAQs.")
+
+    blob = " ".join(
+        [title, meta, intro, str(draft.get("impact_box_title") or "")]
+        + highlights
+        + [f"{s.get('heading','')} {s.get('body','')}" for s in sections]
+        + [str(x) for x in (draft.get("impact_points") or [])]
+        + [f"{f.get('q','')} {f.get('a','')}" for f in faqs]
+    )
+    if blob.count("—") > 1:
+        errs.append("Keep at most 1 em-dash ('—').")
+    m_ai = STRICT_ZERO_AI_BOT_RE.search(blob)
+    if m_ai:
+        errs.append(f"Forbidden AI/Bot word '{m_ai.group(0)}' detected — remove completely!")
+    hits = [p for p in BANNED_AI_AND_SEBI_PHRASES if p in blob.lower()]
+    if hits:
+        errs.append(f"Banned AI/SEBI phrases found: {hits[:5]}")
+    if ARABIC_URDU_RE.search(blob) or UNSUPPORTED_SCRIPT_RE.search(blob):
+        errs.append(f"Foreign/unsupported script detected in {lname}.")
+    if lang_code == "hi":
+        mixed = MIXED_SCRIPT_WORD_RE.findall(blob)
+        if mixed:
+            errs.append(f"Mixed-script word(s): {mixed[:4]}.")
+        if re.search(r"\d\s+Cr\b", blob):
+            errs.append("Use 'करोड़' instead of English 'Cr' in Hindi text.")
+        if re.search(r"\b\d+\s*(?:months?|years?|days?)\b", blob, flags=re.I):
+            errs.append("Use 'महीने/साल/दिन' in Hindi text.")
+        hi_c = len(re.findall(f"[{SCRIPT_RANGES['hi']}]", blob))
+        lat_c = len(re.findall(r"[A-Za-z]", blob))
+        if hi_c < 300 or (hi_c / max(hi_c + lat_c, 1)) < 0.48:
+            errs.append("Hindi article has too much English — write naturally in Hindi!")
+    errs.extend(verify_standalone_order_numbers(draft, order_rec, doc_text)[:3])
+    return errs
+
+
+def generate_standalone_order_lang(order_rec, doc_text, lang_code, date_display, en_title_ref=""):
+    lname = LANG_UI[lang_code]["name"]
+    val_disp = format_order_value_for_lang(order_rec, lang_code)
+    tl_disp = localize_timeline(order_rec.get("execution_timeline"), lang_code)
+
+    if lang_code == "en":
+        style_guide = """
+ENGLISH EDITORIAL STYLE (Senior Mint / Economic Times Mumbai Desk Reporter):
+- Crisp, active-voice Indian business English. Lead sentence 1 straight with company name, exact ₹ order value, client, and core scope.
+- Strictly TIGHT & FOCUSED (~340-440 words across intro + 3 short sub-sections). ZERO bloat, ZERO repetition!
+- Use 3 sub-sections where at least 2 headings are natural human investor questions ending with '?' (e.g., "What work does the contract cover?", "How big is this order relative to market cap?", "What is the execution timeline?").
+- `url_slug`: Short, sharp 3-5 word English slug focused on company & order (NO date/year, e.g., `larsen-toubro-2500-cr-grid-order`).
+"""
+    else:
+        style_guide = f"""
+HINDI EDITORIAL STYLE (Independent Dainik Bhaskar / Moneycontrol Hindi Reporter — NOT a translation of English!):
+- Write a FRESH, natural conversational Hindi headline, opening hook, and flow tailored for Hindi Google & Discover readers!
+  (English headline was: "{en_title_ref}" — do NOT translate word-for-word; craft a genuinely distinct, punchy Hindi headline!)
+- Strictly TIGHT & FOCUSED (~330-430 words across intro + 3 short sub-sections). ZERO unnecessary stretching, ZERO textbook Sanskritized Hindi!
+- Use 3 sub-sections where at least 2 headings are natural everyday Hindi questions ending with '?' (e.g., "इस नए ऑर्डर में कंपनी को क्या काम करना है?", "मार्केट कैप के मुकाबले यह ऑर्डर कितना बड़ा है?", "प्रोजेक्ट कितने समय में पूरा होगा?").
+- Always write 'करोड़' (NEVER 'Cr') and 'महीने/साल/दिन' in Hindi prose; keep digits in 0-9 and official company names & acronyms (JV, EPC, LoA, O&M, NSE, BSE) clean in English.
+- `url_slug`: Short, sharp 3-5 word HINDI-SEARCH-FOCUSED Romanized ASCII slug (DIFFERENT from English slug, NO date/year, e.g., `larsen-toubro-2500-crore-naya-order`).
+"""
+
+    locked_order_json = {
+        "company_name": order_rec["company_name"],
+        "short_company_name": order_rec["short_company_name"],
+        "cap_category": order_rec["cap_category"],
+        "market_cap_cr": order_rec["market_cap_cr"],
+        "order_value_display": val_disp,
+        "order_value_cr": order_rec["order_value_cr"],
+        "total_project_value_cr": order_rec.get("total_project_value_cr") or order_rec["order_value_cr"],
+        "is_jv_or_consortium": bool(order_rec.get("is_jv_or_consortium")),
+        "company_share_pct": order_rec.get("company_share_pct"),
+        "jv_share_undisclosed": bool(order_rec.get("jv_share_undisclosed")),
+        "order_to_mcap_pct": order_rec.get("ratio_pct"),
+        "client_name": order_rec.get("client_name", "-"),
+        "execution_timeline": tl_disp,
+        "order_nature": order_rec.get("order_nature", "Domestic"),
+        "scope_summary": order_rec.get("scope_summary", ""),
+    }
+
+    prompt = f"""
+You are Sachin Patel, financial editor of Market Munafa, writing a dedicated, 100% HUMAN-WRITTEN corporate order-win report for {date_display} in {lname}.
+
+{style_guide}
+
+NON-NEGOTIABLE 200/200 ACCURACY & ZERO-AI RULES:
+1. ZERO AI / BOT WORDS: Never use AI, bot, automated, algorithm, delve, robust, pivotal, bolsters, underscores, moreover, furthermore, additionally, notably, in conclusion, looking ahead, in this article, इसके अलावा, गौरतलब है कि, निष्कर्ष के तौर पर, कुल मिलाकर, आइए जानते हैं.
+2. 100% EXACT VERIFIED NUMBERS: Use ONLY the exact ₹ values, JV share %, Market Cap, and timeline from VERIFIED ORDER FACTS and OFFICIAL FILING TEXT below.
+   - If `is_jv_or_consortium` is true and `jv_share_undisclosed` is true, state clearly that it is a JV total value without disclosed company % share — NEVER quote Order/MCap % on the full JV total!
+3. ZERO SEBI VIOLATIONS: Strictly NO buy/sell calls, NO target prices, NO stop-loss, NO stock price forecasts.
+4. Keep paragraphs short (2-3 crisp lines). Every sentence must deliver real verified facts from the PDF/XML/XBRL.
+
+VERIFIED ORDER FACTS (LOCKED BY PYTHON MATH):
+{json.dumps(locked_order_json, ensure_ascii=False, indent=2)}
+
+COMPLETE OFFICIAL EXCHANGE FILING (PDF/XML/XBRL):
+{doc_text[:9500]}
+
+Return ONLY valid JSON:
+{{
+  "seo_title": "Punchy human headline (36-72 chars EN / 38-88 chars HI)",
+  "url_slug": "short-3-to-5-word-focused-slug-no-date",
+  "meta_description": "Complete 102-148 char newsroom standfirst naming company, ₹ value, and client",
+  "intro_paragraph": "Crisp 2-3 sentence direct journalist lead",
+  "key_highlights": ["Verified 1-line highlight 1", "Verified 1-line highlight 2", "Verified 1-line highlight 3"],
+  "sections": [
+    {{"heading": "Natural human question heading ending with ?", "body": "Crisp 80-115 word factual explanation (2 short paragraphs separated by \\n\\n)"}},
+    {{"heading": "Natural human question heading ending with ?", "body": "Crisp 80-115 word factual explanation"}},
+    {{"heading": "Crisp sub-heading or question?", "body": "Crisp 75-105 word factual explanation"}}
+  ],
+  "impact_box_title": "Natural question heading in {lname}",
+  "impact_points": ["Strictly factual shareholder takeaway 1", "Strictly factual takeaway 2"],
+  "faqs": [
+    {{"q": "Real investor search question starting with company name?", "a": "Direct 1-2 sentence verified answer"}},
+    {{"q": "Second real investor question?", "a": "Direct 1-2 sentence verified answer"}},
+    {{"q": "Third real investor question?", "a": "Direct 1-2 sentence verified answer"}}
+  ]
+}}
+"""
+    draft = clean_human_text(
+        call_gemini_parsed_json(prompt, temperature=0.32, models=WRITE_MODELS, max_attempts=3, label=f"SA-ORD-{lang_code.upper()}"),
+        lang_hint=lang_code,
+    )
+    for rnd in range(1, MAX_FIX_ROUNDS + 1):
+        errs = validate_standalone_order_article(draft, lang_code, order_rec, doc_text)
+        if not errs:
+            return draft
+        print(f"   🔧 [SA-ORD-{lang_code.upper()}] Polish round {rnd}/{MAX_FIX_ROUNDS}: {errs[:2]}")
+        err_lines = "\n- ".join(errs)
+        fix_prompt = f"""
+Fix EVERY issue below in this {lname} order-win article JSON. Keep 200/200 numeric accuracy against VERIFIED ORDER FACTS, concise length (~340-440 words), natural question headings, and ZERO AI/bot words.
+
+ISSUES:
+- {err_lines}
+
+VERIFIED ORDER FACTS:
+{json.dumps(locked_order_json, ensure_ascii=False)}
+
+CURRENT JSON:
+{json.dumps(draft, ensure_ascii=False)}
+
+Return ONLY the fixed valid JSON.
+"""
+        try:
+            fixed = clean_human_text(
+                call_gemini_parsed_json(fix_prompt, temperature=0.18, models=WRITE_MODELS, max_attempts=2, label=f"SA-ORD-FIX-{lang_code.upper()}"),
+                lang_hint=lang_code,
+            )
+            if isinstance(fixed, dict) and fixed.get("sections"):
+                draft = fixed
+        except Exception:
+            break
+    return draft
+
+
+def build_standalone_order_html(lang_code, draft, order_rec, now_ist, daily_digest_url, related_posts, uid_short):
+    ui = LANG_UI[lang_code]
+    now_iso = now_ist.isoformat(timespec="seconds")
+    ist_disp = now_ist.strftime("%B %d, %Y, %I:%M %p IST")
+    title = str(draft["seo_title"]).strip()
+    desc = str(draft.get("meta_description") or title).strip()[:155]
+    intro = str(draft["intro_paragraph"]).strip()
+    highlights = [str(h).strip() for h in (draft.get("key_highlights") or []) if str(h).strip()][:4]
+    sections = [s for s in (draft.get("sections") or []) if isinstance(s, dict) and s.get("heading") and s.get("body")]
+    impact_title = str(draft.get("impact_box_title") or ("शेयरधारकों के लिए इसके क्या मायने हैं?" if lang_code == "hi" else "What Should Shareholders Track Next?")).strip()
+    impact_pts = [str(p).strip() for p in (draft.get("impact_points") or []) if str(p).strip()][:3]
+    faqs = [f for f in (draft.get("faqs") or []) if isinstance(f, dict) and f.get("q") and f.get("a")][:4]
+    hero_ph = "__MM_THUMB_URL__"
+
+    news_schema = json.dumps({
+        "@context": "https://schema.org",
+        "@type": "NewsArticle",
+        "headline": title[:110],
+        "description": desc[:160],
+        "articleSection": "Indian Stock Market",
+        "inLanguage": ui["in_lang"],
+        "isAccessibleForFree": True,
+        "about": [{"@type": "Organization", "name": order_rec["company_name"]}],
+        "mainEntityOfPage": {"@type": "WebPage", "@id": f"__MM_URL_{lang_code.upper()}__"},
+        "image": [
+            {"@type": "ImageObject", "url": hero_ph, "width": 1280, "height": 720, "representativeOfPage": True},
+            hero_ph,
+        ],
+        "datePublished": now_iso,
+        "dateModified": now_iso,
+        "author": {"@type": "Person", "name": AUTHOR_NAME, "url": f"{SITE_BASE_URL}/about"},
+        "publisher": {"@type": "Organization", "name": "Market Munafa", "url": SITE_BASE_URL, "logo": {"@type": "ImageObject", "url": SITE_LOGO_URL}},
+    }, ensure_ascii=False)
+
+    valid_faq_entities = [
+        {
+            "@type": "Question",
+            "name": re.sub(r"^(?:Q|प्र|પ્ર)\s*[:：]\s*", "", str(f["q"]).strip(), flags=re.I),
+            "acceptedAnswer": {"@type": "Answer", "text": str(f["a"]).strip()},
+        }
+        for f in faqs
+    ]
+    faq_schema_tag = (
+        f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": valid_faq_entities}, ensure_ascii=False)}</script>'
+        if valid_faq_entities else ""
+    )
+
+    locked_ents = [order_rec["company_name"], order_rec["short_company_name"], order_rec.get("client_name", "")]
+    gt_css, langbar_html, gt_script = build_mm_translator_css_and_bar(
+        article_dom_id=f"mm-sa-order-{uid_short}-{lang_code}",
+        lang_code=lang_code,
+        active_langs=ACTIVE_LANGS,
+        live_langs=ACTIVE_LANGS,
+        locked_entities=locked_ents,
+    )
+
+    val_disp = format_order_value_for_lang(order_rec, lang_code)
+    tl_disp = localize_timeline(order_rec.get("execution_timeline"), lang_code)
+    nat_disp = ui["international"] if "inter" in str(order_rec.get("order_nature", "")).lower() else ui["domestic"]
+    is_jv = bool(order_rec.get("is_jv_or_consortium"))
+    jv_undisc = bool(order_rec.get("jv_share_undisclosed"))
+    val_lbl = ui["lbl_jv_share"] if (is_jv and not jv_undisc and order_rec.get("company_share_pct")) else (ui["lbl_jv_total"] if is_jv else ui["lbl_value"])
+
+    snap_rows = [
+        (ui["th_company"], f"{order_rec['company_name']} ({order_rec.get('cap_category', 'Listed')})"),
+        (val_lbl, val_disp),
+    ]
+    if is_jv and not jv_undisc and float(order_rec.get("total_project_value_cr") or 0) > float(order_rec.get("order_value_cr") or 0):
+        snap_rows.append((ui["lbl_jv_total"], format_cr_localized(order_rec["total_project_value_cr"], lang_code)))
+    snap_rows.extend([
+        (ui["lbl_client"], order_rec.get("client_name", "-")),
+        (ui["lbl_timeline"], tl_disp),
+        (ui["lbl_nature"], nat_disp),
+    ])
+    if float(order_rec.get("market_cap_cr") or 0) > 0:
+        snap_rows.append((ui["lbl_mcap"], format_cr_localized(order_rec["market_cap_cr"], lang_code, decimals=0)))
+    if is_jv and jv_undisc:
+        snap_rows.append((ui["lbl_ratio"], ui["jv_share_pending"]))
+    elif order_rec.get("ratio_pct"):
+        snap_rows.append((ui["lbl_ratio"], f"{float(order_rec['ratio_pct']):.2f}%"))
+
+    tbl_rows_html = "".join(
+        f"<tr><td><strong>{html.escape(k)}</strong></td><td class='notranslate' translate='no'>{html.escape(v)}</td></tr>"
+        for k, v in snap_rows
+    )
+    hl_title = "ऑर्डर की बड़ी बातें एक नज़र में" if lang_code == "hi" else "Key Order Highlights"
+    tbl_title = "आधिकारिक फाइलिंग के सत्यापित आंकड़े" if lang_code == "hi" else "Verified Order Snapshot (NSE/BSE Filing)"
+    th_p = "विवरण" if lang_code == "hi" else "Parameter"
+    th_v = "सत्यापित जानकारी" if lang_code == "hi" else "Official Detail"
+    roundup_lbl = "आज के सभी कॉर्पोरेट ऑर्डर एक साथ पढ़ें" if lang_code == "hi" else "Read Today's All Corporate Order Wins Round-Up"
+
+    highlights_html = ""
+    if highlights:
+        hl_li = "".join(f"<li style='margin-bottom:7px;'>{html.escape(h)}</li>" for h in highlights)
+        highlights_html = f"""
+  <div class="mm-kp-box" style="background:#f8fafc; border:1px solid #e2e8f0; border-left:4px solid #15803d; border-radius:10px; padding:15px 18px; margin:18px 0 22px 0;">
+    <div style="font-size:16px; font-weight:800; color:#0f172a; margin-bottom:9px;">{html.escape(hl_title)}</div>
+    <ul style="margin:0; padding-left:20px; font-size:15px; color:#1e293b; line-height:1.72;">{hl_li}</ul>
+  </div>"""
+
+    sec_blocks = []
+    for s in sections:
+        paras = [p.strip() for p in re.split(r"\n\s*\n|\n", str(s["body"]).strip()) if p.strip()]
+        p_html = "".join(f'<p style="font-size:15.5px; color:#1e293b; line-height:1.82; margin:0 0 13px 0;">{html.escape(p)}</p>' for p in paras)
+        sec_blocks.append(f"""
+  <h2 style="color:#0f172a; font-size:20px; margin:24px 0 10px 0; border-left:4px solid #15803d; padding-left:11px; line-height:1.38;">{html.escape(str(s['heading']).strip())}</h2>
+  {p_html}""")
+    sections_html = "".join(sec_blocks)
+
+    impact_html = ""
+    if impact_pts:
+        imp_li = "".join(f"<li style='margin-bottom:7px;'>{html.escape(p)}</li>" for p in impact_pts)
+        impact_html = f"""
+  <div class="mm-kp-box" style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #15803d; border-radius:10px; padding:15px 18px; margin:22px 0;">
+    <div style="font-size:16px; font-weight:800; color:#0f172a; margin-bottom:8px;">{html.escape(impact_title)}</div>
+    <ul style="margin:0; padding-left:20px; font-size:14.8px; color:#1e293b; line-height:1.72;">{imp_li}</ul>
+  </div>"""
+
+    filing_link_html = ""
+    if order_rec.get("filing_url"):
+        filing_link_html = (
+            f' &nbsp;|&nbsp; <a href="{html.escape(order_rec["filing_url"], quote=True)}" target="_blank" rel="noopener noreferrer nofollow" '
+            f'style="color:#b91c1c; font-weight:700; text-decoration:none; white-space:nowrap;">&#128196; {html.escape(ui["lbl_filing"])} &rarr;</a>'
+        )
+    filing_box = f"""
+  <p style="font-size:13.5px; color:#475569; margin:18px 0 22px 0; padding:11px 14px; background:#f8fafc; border-radius:8px; border:1px solid #e2e8f0;" class="mm-kp-box">
+    <strong>{html.escape(ui['lbl_filing'])}:</strong> {html.escape(order_rec.get('source', 'NSE/BSE Filing'))}{filing_link_html}
+  </p>"""
+
+    faq_cards_list = []
+    for f in faqs:
+        q_clean = re.sub(r"^(?:Q|प्र|પ્ર)\s*[:：]\s*", "", str(f["q"]), flags=re.I).strip()
+        faq_cards_list.append(
+            f"<div class='mm-kp-box' style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:13px 15px; margin-bottom:10px;'>"
+            f"<h3 style='margin:0 0 6px 0; font-size:15.5px; font-weight:700; color:#0f172a;'>{html.escape(ui['q_prefix'])} {html.escape(q_clean)}</h3>"
+            f"<p style='margin:0; color:#334155; font-size:14.5px; line-height:1.7;'>{html.escape(str(f['a']))}</p></div>"
+        )
+    faq_cards = "".join(faq_cards_list)
+
+    rel_links = []
+    if daily_digest_url:
+        rel_links.append(f"<li style='margin-bottom:7px;'><a href='{html.escape(daily_digest_url, quote=True)}' style='color:#b91c1c; font-weight:700; text-decoration:none;'>{html.escape(roundup_lbl)}</a></li>")
+    for rp in (related_posts or [])[:2]:
+        rp_langs = rp.get("langs") if isinstance(rp.get("langs"), dict) else {}
+        rp_loc = rp_langs.get(lang_code) if isinstance(rp_langs.get(lang_code), dict) else {}
+        rp_u = str(rp_loc.get("url") or rp.get("url") or "").strip()
+        rp_t = str(rp_loc.get("title") or rp.get("title") or "").strip()
+        if rp_u.startswith("/"):
+            rp_u = f"{SITE_BASE_URL}{rp_u}"
+        if rp_u and rp_t and rp_u != daily_digest_url:
+            rel_links.append(f"<li style='margin-bottom:7px;'><a href='{html.escape(rp_u, quote=True)}' style='color:#b91c1c; font-weight:700; text-decoration:none;'>{html.escape(rp_t)}</a></li>")
+
+    esc_title = html.escape(title, quote=True)
+    return f"""
+<script type="application/ld+json">{news_schema}</script>
+{faq_schema_tag}
+<style>
+{gt_css}
+  body.dark-mode .mm-sa-art {{ color:#e2e8f0 !important; }}
+  body.dark-mode .mm-sa-art p, body.dark-mode .mm-sa-art li {{ color:#cbd5e1 !important; }}
+  body.dark-mode .mm-sa-art h2, body.dark-mode .mm-sa-art h3 {{ color:#f8fafc !important; }}
+  body.dark-mode .mm-sa-art .mm-kp-box, body.dark-mode .mm-sa-art .mm-disclaimer {{ background:#161d28 !important; border-color:#253041 !important; color:#cbd5e1 !important; }}
+  body.dark-mode .mm-sa-art .mm-kp-box div, body.dark-mode .mm-sa-art .mm-kp-box h3, body.dark-mode .mm-sa-art .mm-kp-box strong {{ color:#f8fafc !important; }}
+  body.dark-mode .mm-sa-art .mm-also-read {{ background:#1b151a !important; border-color:#4c1d24 !important; border-left-color:#ef4444 !important; }}
+  body.dark-mode .mm-sa-art .mm-also-read div {{ color:#f8fafc !important; }}
+  body.dark-mode .mm-sa-art .mm-also-read a, body.dark-mode .mm-sa-art .mm-kp-box a {{ color:#f87171 !important; }}
+</style>
+<article id="mm-sa-order-{uid_short}-{lang_code}" class="mm-sa-art" data-writing-style="{lang_code}-independent-order" style="font-family: {ui['font_css']}; line-height: 1.82; color: #1e293b;">
+  <figure style="text-align:center; margin:0 0 16px 0;">
+    <img src="{hero_ph}" alt="{esc_title}" title="{esc_title}" width="1280" height="720" loading="eager" fetchpriority="high" style="width:100%; max-width:820px; height:auto; border-radius:12px; box-shadow:0 4px 16px rgba(15,23,42,0.10);" />
+    <figcaption style="font-size:12.5px; color:#64748b; margin-top:6px;">{esc_title} | Market Munafa</figcaption>
+  </figure>
+  <p style="font-size:13px; color:#64748b; text-align:center; margin:0 0 14px 0;">
+    <a href="{SITE_BASE_URL}/about" style="color:#0f172a; font-weight:700; text-decoration:none;">{html.escape(AUTHOR_NAME)}</a> &nbsp;&bull;&nbsp; <time datetime="{now_iso}">{ist_disp}</time>
+  </p>
+  {langbar_html}
+  <p style="font-size:16.2px; color:#0f172a; line-height:1.82; margin-bottom:18px; font-weight:500;">{html.escape(intro)}</p>
+  {highlights_html}
+  <h2 style="color:#0f172a; font-size:19.5px; margin:20px 0 10px 0; border-left:4px solid #15803d; padding-left:10px;">{html.escape(tbl_title)}</h2>
+  <div class="mm-table-wrap">
+    <table>
+      <thead><tr><th>{html.escape(th_p)}</th><th>{html.escape(th_v)}</th></tr></thead>
+      <tbody>{tbl_rows_html}</tbody>
+    </table>
+  </div>
+  {sections_html}
+  {impact_html}
+  {filing_box}
+  {f'<div style="margin:26px 0 18px 0;"><h2 style="color:#0f172a; font-size:20px; margin:0 0 12px 0; border-left:4px solid #15803d; padding-left:10px;">{html.escape(ui["faq_title"])}</h2>{faq_cards}</div>' if faq_cards else ''}
+  <div class="mm-also-read" style="margin-top:24px; padding:16px 18px; background:#fffafa; border:1px solid #fecaca; border-left:4px solid #b91c1c; border-radius:8px;">
+    <div style="font-size:16px; font-weight:800; color:#0f172a; margin-bottom:10px;">{html.escape(ui['also_read'])}</div>
+    <ul style="margin:0; padding-left:20px; line-height:1.75;">
+      {"".join(rel_links)}
+      <li style="margin-bottom:6px;"><a href="{SITE_BASE_URL}/orders" style="color:#b91c1c; font-weight:700; text-decoration:none;">{html.escape(ui['tracker_link'])}</a></li>
+      <li style="margin-bottom:6px;"><a href="{SITE_BASE_URL}/results" style="color:#b91c1c; font-weight:700; text-decoration:none;">{html.escape(ui['results_link'])}</a></li>
+      <li><a href="{SITE_BASE_URL}/live-buying" style="color:#b91c1c; font-weight:700; text-decoration:none;">{html.escape(ui['live_link'])}</a></li>
+    </ul>
+  </div>
+  <hr style="margin:22px 0; border:0; border-top:1px solid #e2e8f0;" />
+  <div class="mm-disclaimer" style="background:#f8fafc; padding:13px 16px; border-radius:8px; border:1px solid #e2e8f0; font-size:13px; color:#475569;">
+    <strong>{html.escape(ui['disclaimer_lbl'])}:</strong> {html.escape(ui['disclaimer_txt'])}
+  </div>
+</article>
+{gt_script}
+"""
+
+
+def publish_standalone_mega_orders(all_today_orders, doc_cache_by_id, daily_state, history, now_ist, date_display, recent_posts):
+    """
+    Publishes dedicated permanent standalone EN + HI articles ONLY for today's TOP 3 BIGGEST / LARGE-CAP order wins!
+    All other verified orders stay neatly inside the SINGLE Daily All-in-One Order Digest post.
+    """
+    if not ENABLE_STANDALONE_ORDERS:
+        return 0
+    published_list = list(daily_state.get("standalone_published") or [])
+    already_today = len(published_list)
+    remaining_today = max(0, MAX_STANDALONE_ORDERS_PER_DAY - already_today)
+    if remaining_today <= 0:
+        print(f"ℹ️ Standalone mega order cap reached today ({already_today}/{MAX_STANDALONE_ORDERS_PER_DAY}).")
+        return 0
+
+    done_sa_uids = set(history.get("standalone_uids") or [])
+    done_companies_today = {re.sub(r"[^a-z0-9]+", "", str(x.get("company_name") or "").lower()) for x in published_list if isinstance(x, dict)}
+    ym_tag = f"/posts/{now_ist.year}/{now_ist.month:02d}/"
+    existing_month_slugs = set()
+    for rp in (recent_posts or []):
+        if not isinstance(rp, dict):
+            continue
+        for u_raw in [rp.get("url")] + [(v.get("url") if isinstance(v, dict) else "") for v in (rp.get("langs") or {}).values()]:
+            u = str(u_raw or "").strip()
+            if ym_tag in u:
+                sl = re.sub(r"\.html?$", "", u.rstrip("/").rsplit("/", 1)[-1], flags=re.I).lower()
+                if sl:
+                    existing_month_slugs.add(sl)
+
+    cands = []
+    for o in (all_today_orders or []):
+        oid = str(o.get("id") or "")
+        if not oid or oid in done_sa_uids:
+            continue
+        co_norm = re.sub(r"[^a-z0-9]+", "", str(o.get("company_name") or "").lower())
+        if co_norm in done_companies_today:
+            continue
+        worthy, qscore = is_mega_order_standalone_worthy(o)
+        if not worthy:
+            continue
+        cands.append((qscore, o))
+
+    if not cands:
+        print("ℹ️ No new Large-Cap / Mega Order wins pending for standalone articles right now.")
+        return 0
+
+    cands.sort(key=lambda x: (x[0], float(x[1].get("market_cap_cr") or 0), float(x[1].get("order_value_cr") or 0)), reverse=True)
+    to_publish, seen_cos = [], set()
+    for qscore, o in cands:
+        ck = re.sub(r"[^a-z0-9]+", "", str(o.get("company_name") or "").lower())
+        if ck in seen_cos:
+            continue
+        seen_cos.add(ck)
+        to_publish.append((qscore, o))
+        if len(to_publish) >= min(remaining_today, MAX_STANDALONE_ORDERS_PER_RUN):
+            break
+
+    published_now = 0
+    for qscore, order_rec in to_publish:
+        if not GEMINI_LIMITER.can_call(len(ACTIVE_LANGS)):
+            print("🛑 Insufficient Gemini quota left for standalone mega order article.")
+            break
+        oid = order_rec["id"]
+        doc_text = doc_cache_by_id.get(oid) or ""
+        if len(doc_text) < 120 and order_rec.get("filing_url"):
+            doc_text = extract_filing_document_text(order_rec["filing_url"])
+        if len(doc_text) < 120:
+            doc_text = str(order_rec.get("scope_summary") or "")
+
+        uid_short = hashlib.md5(oid.encode()).hexdigest()[:8]
+        print(f"\n🚀 Writing Standalone Mega Order Article [{order_rec['company_name']}] ({order_rec.get('cap_category')} | {order_rec.get('order_value_display')})...")
+
+        lang_payloads = {}
+        en_draft = None
+        en_slug_final = ""
+        hi_slug_final = ""
+        try:
+            ordered_lcs = ["en"] + [lc for lc in ACTIVE_LANGS if lc != "en"] if "en" in ACTIVE_LANGS else list(ACTIVE_LANGS)
+            for lc in ordered_lcs:
+                print(f"   📝 [SA-ORD-{lc.upper()}] Drafting independent 100% human {LANG_UI[lc]['name']} order report...")
+                draft = generate_standalone_order_lang(
+                    order_rec, doc_text, lc, date_display,
+                    en_title_ref=str((en_draft or {}).get("seo_title") or ""),
+                )
+                if lc == "en":
+                    en_draft = draft
+                    en_slug_final = sanitize_standalone_order_slug(
+                        draft.get("url_slug") or draft.get("seo_title") or "",
+                        order_rec, "en", now_ist, existing_month_slugs,
+                    )
+                    existing_month_slugs.add(en_slug_final)
+                    lc_slug = en_slug_final
+                else:
+                    lc_slug = sanitize_standalone_order_slug(
+                        draft.get("url_slug") or "",
+                        order_rec, lc, now_ist, existing_month_slugs, other_lang_slug=en_slug_final,
+                    )
+                    existing_month_slugs.add(lc_slug)
+                    if lc == "hi":
+                        hi_slug_final = lc_slug
+
+                lc_digest_url = f"{SITE_BASE_URL}/{'' if lc == 'en' else lc + '/'}posts/{now_ist.year}/{now_ist.month:02d}/{get_daily_order_slug_for_lang(lc, now_ist)}"
+                art_html = build_standalone_order_html(lc, draft, order_rec, now_ist, lc_digest_url, recent_posts, uid_short)
+                lang_payloads[lc] = {
+                    "title": draft["seo_title"],
+                    "slug": lc_slug,
+                    "body_html": art_html,
+                    "description": str(draft.get("meta_description") or draft["seo_title"])[:155],
+                }
+                time.sleep(1.0)
+        except Exception as exc:
+            print(f"   ⚠️ Standalone order generation failed for {order_rec['company_name']}: {exc}")
+            continue
+
+        co_disp = clean_short_company_name(order_rec["short_company_name"], max_len=24)
+        val_sub = f"Order Value: {order_rec['order_value_display']} | {order_rec.get('cap_category', 'Listed')}" if order_rec.get("order_value_display", "-") != "-" else f"Verified Order Win ({date_display})"
+        local_thumb = create_editorial_news_thumbnail(
+            company_name=co_disp,
+            headline=str((en_draft or {}).get("seo_title") or f"{co_disp} Order Win"),
+            badge_text=f"{str(order_rec.get('cap_category', 'STOCK')).upper()} | MEGA ORDER",
+            sub_info=val_sub,
+            slug_id=f"sa_ord_{uid_short}",
+            exchange="NSE/BSE",
+        )
+
+        pub_res = publish_multilingual_to_website(
+            lang_payloads=lang_payloads,
+            labels=["ORDER WINS", "MARKET NEWS"],
+            thumb_url="",
+            local_thumb_path=local_thumb,
+            custom_slug=en_slug_final,
+            auto_redirect=False,
+        )
+
+        # Point /orders/data.json tracker entry for this mega order to its dedicated standalone article!
+        order_rec["article_url"] = pub_res.get("url") or order_rec.get("article_url")
+        order_rec["standalone_url"] = pub_res.get("url") or ""
+        try:
+            update_order_tracker(order_rec)
+        except Exception:
+            pass
+
+        daily_state.setdefault("standalone_published", []).append({
+            "id": oid,
+            "company_name": order_rec["company_name"],
+            "en_slug": en_slug_final,
+            "hi_slug": hi_slug_final,
+            "en_url": pub_res.get("url", ""),
+            "hi_url": (pub_res.get("urls") or {}).get("hi", ""),
+        })
+        save_daily_digest_state(daily_state)
+
+        history.setdefault("standalone_uids", []).append(oid)
+        save_history(history)
+        published_now += 1
+        print(f"   🎉 Published Permanent Mega Order Post #{already_today + published_now}/{MAX_STANDALONE_ORDERS_PER_DAY}:")
+        for lc, u in (pub_res.get("urls") or {"en": pub_res.get("url")}).items():
+            print(f"      🔗 [{lc.upper()}] {u}")
+
+    return published_now
+
 # ================= MAIN DAILY DIGEST EXECUTION =================
 def main():
     now_ist = get_ist_now()
@@ -2750,6 +3441,7 @@ def main():
     print(f"🔎 Found {len(candidates)} new candidate order filings to verify.")
 
     new_orders_added = 0
+    doc_cache_by_id = {}
     for item in candidates:
         if new_orders_added >= MAX_NEW_ORDERS_PER_RUN:
             break
@@ -2867,6 +3559,7 @@ def main():
                 print(f"   ⚠️ Order Tracker sync warning: {ot_err}")
 
             # Insert at TOP so newest incoming orders always appear first (#1) above older orders
+            doc_cache_by_id[order_id] = doc_text
             daily_state["orders"].insert(new_orders_added, order_record)
             save_daily_digest_state(daily_state)
 
@@ -2887,56 +3580,45 @@ def main():
         print(f"\nℹ️ No verified business orders found yet for {date_display}.")
         return
 
-    # Dynamic SEO Slug based on today's Large Cap winner OR biggest order winner!
-    old_slug_today = str(daily_state.get("slug") or "").strip()
-    daily_slug = build_dynamic_order_digest_slug(all_today_orders, now_ist)
-    slug_changed = bool(old_slug_today and old_slug_today != daily_slug)
-    if slug_changed:
-        prev_slugs = list(daily_state.get("prev_slugs") or [])
-        if old_slug_today not in prev_slugs:
-            prev_slugs.append(old_slug_today)
-        daily_state["prev_slugs"] = prev_slugs[-6:]
-        daily_state["slug"] = daily_slug
-        print(f"🔄 Dynamic Order Slug updated -> /{daily_slug} (previous: /{old_slug_today})")
+    # LOCKED PERMANENT DAILY ORDER DIGEST URLs (NEVER change URL mid-day — zero redirect churn!)
+    daily_slug = str(daily_state.get("slug") or get_daily_digest_slug(now_ist)).strip() or get_daily_digest_slug(now_ist)
+    daily_hi_slug = str(daily_state.get("hi_slug") or get_daily_order_slug_for_lang("hi", now_ist)).strip()
 
     needs_publish = (
         new_orders_added > 0
-        or slug_changed
         or int(daily_state.get("layout_ver") or 1) < DIGEST_LAYOUT_VERSION
         or len(all_today_orders) != int(daily_state.get("last_published_count") or 0)
         or not all(lc in (daily_state.get("published_langs") or []) for lc in ACTIVE_LANGS)
     )
     if not needs_publish:
-        print(f"\n✅ Today's Daily Order Digest ({len(all_today_orders)} orders | /{daily_slug}) is already up-to-date in all 5 languages.")
+        print(f"\n✅ Today's Daily Order Digest ({len(all_today_orders)} orders | EN: /{daily_slug} | HI: /{daily_hi_slug}) is already up-to-date.")
+        sa_cnt = publish_standalone_mega_orders(all_today_orders, doc_cache_by_id, daily_state, history, now_ist, date_display, recent_posts)
+        if sa_cnt:
+            print(f"\n🚀 Total Standalone Mega Order Posts published this run: {sa_cnt}")
         return
-
-    # Sync latest anchor URL to Order Tracker if the dynamic slug changed
-    new_post_base_url = f"{SITE_BASE_URL}/posts/{now_ist.year}/{now_ist.month:02d}/{daily_slug}"
-    for _o in all_today_orders:
-        expected_anchor = f"{new_post_base_url}#{_o['id']}"
-        if _o.get("article_url") != expected_anchor:
-            _o["article_url"] = expected_anchor
-            try:
-                update_order_tracker(_o)
-            except Exception:
-                pass
 
     # Keep newest-arrived orders strictly at the TOP (chronological newest-first order)
     uid_short = hashlib.md5(today_str.encode()).hexdigest()[:8]
-    skip_slugs = set([daily_slug, get_daily_digest_slug(now_ist)] + list(daily_state.get("prev_slugs") or []))
+    skip_slugs = set([daily_slug, daily_hi_slug, get_daily_digest_slug(now_ist)] + list(daily_state.get("prev_slugs") or []))
     related_posts = [
         p for p in recent_posts
         if not any(sk and sk in str(p.get("url") or "") for sk in skip_slugs)
     ][:3]
 
-    print(f"\n✍️ Building 100% Human-Written Daily Digest for {len(all_today_orders)} orders (Slug: /{daily_slug}) across {len(ACTIVE_LANGS)} languages...")
+    print(f"\n✍️ Updating LOCKED Daily Order Digest ({len(all_today_orders)} orders | EN: /{daily_slug} | HI: /{daily_hi_slug})...")
     lang_payloads = {}
-    for lc in ACTIVE_LANGS:
+    en_digest_title_ref = ""
+    ordered_lcs = ["en"] + [lc for lc in ACTIVE_LANGS if lc != "en"] if "en" in ACTIVE_LANGS else list(ACTIVE_LANGS)
+    for lc in ordered_lcs:
         print(f"   📝 [{lc.upper()}] Writing crisp {LANG_UI[lc]['name']} daily order digest...")
-        draft = generate_daily_digest_lang(all_today_orders, lc, date_display)
+        draft = generate_daily_digest_lang(all_today_orders, lc, date_display, en_title_ref=en_digest_title_ref)
+        if lc == "en":
+            en_digest_title_ref = str(draft.get("seo_title") or "")
         art_html = build_daily_digest_html(lc, draft, all_today_orders, now_ist, related_posts, uid_short)
+        lc_slug = daily_slug if lc == "en" else (daily_hi_slug if lc == "hi" else daily_slug)
         lang_payloads[lc] = {
             "title": draft["seo_title"],
+            "slug": lc_slug,
             "body_html": art_html,
             "description": draft["meta_description"],
         }
@@ -2968,18 +3650,25 @@ def main():
         thumb_url="",
         local_thumb_path=local_thumb,
         custom_slug=daily_slug,
+        auto_redirect=False,
     )
 
     daily_state["slug"] = daily_slug
+    daily_state["hi_slug"] = daily_hi_slug
     daily_state["layout_ver"] = DIGEST_LAYOUT_VERSION
     daily_state["last_published_count"] = len(all_today_orders)
     daily_state["published_langs"] = list(ACTIVE_LANGS)
     daily_state["thumb_url"] = pub_res.get("thumbnail") or daily_state.get("thumb_url", "")
     save_daily_digest_state(daily_state)
 
-    print(f"\n🎉 Published SINGLE Daily Order Digest ({len(all_today_orders)} orders) in ALL 5 LANGUAGES:")
+    print(f"\n🎉 Published LOCKED Daily Order Digest ({len(all_today_orders)} orders) in ALL {len(ACTIVE_LANGS)} LANGUAGES:")
     for lc, u in (pub_res.get("urls") or {"en": pub_res.get("url")}).items():
         print(f"   🔗 [{lc.upper()}] {u}")
+
+    # Publish dedicated permanent standalone posts ONLY for today's TOP 3 BIGGEST / LARGE-CAP order wins!
+    sa_cnt = publish_standalone_mega_orders(all_today_orders, doc_cache_by_id, daily_state, history, now_ist, date_display, recent_posts)
+    if sa_cnt:
+        print(f"\n🚀 Total Standalone Mega Order Posts published this run: {sa_cnt}")
 
 
 if __name__ == "__main__":
