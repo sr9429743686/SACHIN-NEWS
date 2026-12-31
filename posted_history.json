@@ -1,20 +1,5 @@
 {
   "keys": [
-    "682bb5a878b65d1e36fe106ffbaa5e0d",
-    "2026-11-28|kec_international|ORDER",
-    "2026-11-28|kec_international|ORDER",
-    "67879b9b6671e5cff05df2de412b8b71",
-    "7aa1a19145e8b72cd76bd62df0b99931",
-    "2026-11-28|garden_reach_shipbuilders|REGULATORY",
-    "2026-11-28|garden_reach_shipbuilders|REGULATORY",
-    "3a5f92f3ebf80aa77d7e5de777a6d3e8",
-    "0bd54d87f29c6a960f810dab406edcc9",
-    "e429387148cff932a37cdd8ff6c1ea7f",
-    "2026-11-28|craftsman_automation|ORDER",
-    "2026-11-28|craftsman_automation|M_AND_A",
-    "a8c092952f67c9b1ed43120112840581",
-    "2026-11-28|garware_hi_tech|REGULATORY",
-    "2026-11-28|garware_hi_tech|REGULATORY",
     "825598e7baa62bbcc557832086c9347c",
     "2026-11-28|utkarsh_small_finance|REGULATORY",
     "2026-11-28|utkarsh_small_finance|IMPORTANT_UPDATE",
@@ -1499,7 +1484,22 @@
     "4db9e7b5e02f90b71ac415e015e553fc",
     "9567c67ec3da053f76a8dc5d1ea8069a",
     "1d609c398c991f4a633a470959cc59d1",
-    "560a60414a45b1a1385fee76508e15e8"
+    "560a60414a45b1a1385fee76508e15e8",
+    "f85e794111a8bf2f931db28ec77d5043",
+    "52ffc27772c112952187753276d0ec43",
+    "bb8a093d269e2f37ed54274d6947b6c5",
+    "aa81592cc1ab3557d7385d3936cb6321",
+    "08b766a882201054a929ddf31ada2ff7",
+    "ac3deb337b29401389121d4aa265a961",
+    "792a1c7f4e2dea0a071cd440b95d99a2",
+    "d4724b5d1d30d486136a1e23bee3b9c8",
+    "9d97e586ce9da6f33b423e27881a417b",
+    "3e4a738e3c2d1a43a903e5ca18e3d158",
+    "7dad0a35c2fa8d849ee1ef6e0d93997c",
+    "4cc83e77264061b8a4db303775d6a241",
+    "8820d474f02bbac2dda8bffb207daada",
+    "9adbae7f5f89e5860052c77b17fefb64",
+    "4a4e209b5f961ac67118212915c31615"
   ],
   "titles": [
     "Power Grid Corporation Faces NSE & BSE Fines Over Board Composition",
@@ -1672,6 +1672,7 @@
   ],
   "standalone_uids": [
     "ord_e601fc182f",
-    "ord_1d609c398c"
+    "ord_1d609c398c",
+    "ord_f85e794111"
   ]
 }
