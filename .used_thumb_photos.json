@@ -86,10 +86,10 @@
     "cf_ai:flux-1-schnell:72232b85",
     "cf_ai:flux-1-schnell:6505114a",
     "cf_ai:flux-1-schnell:0c04a7ef",
-    "cf_ai:flux-1-schnell:2c814d0b"
+    "cf_ai:flux-1-schnell:2c814d0b",
+    "cf_ai:flux-1-schnell:20c876bc"
   ],
   "used_queries": [
-    "business finance desk laptop chart",
     "stock trading analytics screen office",
     "corporate finance calculator report desk",
     "financial district glass skyscrapers skyline",
@@ -128,7 +128,8 @@
     "orders:positive:v2",
     "orders:positive:v0",
     "orders:positive:v1",
-    "orders:positive:v0"
+    "orders:positive:v0",
+    "orders:positive:v1"
   ],
   "used_scenes": [
     "orders:positive:v1",
@@ -151,7 +152,8 @@
     "orders:positive:v2",
     "orders:positive:v0",
     "orders:positive:v1",
-    "orders:positive:v0"
+    "orders:positive:v0",
+    "orders:positive:v1"
   ],
-  "updated_at": "2026-12-31T14:54:49+05:30"
+  "updated_at": "2026-12-31T15:26:48+05:30"
 }
