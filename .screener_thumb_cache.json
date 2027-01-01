@@ -38,5 +38,25 @@
     "cmp": "4,943",
     "pe": "114",
     "ts": 1798702674.699589
+  },
+  "kpil": {
+    "name": "Kalpataru Projects International Ltd",
+    "about": "Kalpataru Power Transmission Ltd is a global EPC player with diversified interest in power transmission and distribution, oil and gas pipeline, railways and biomass based power generation. [1]",
+    "sector_key": "crude_oil",
+    "industry_phrase": "Construction Civil Construction",
+    "mcap_cr": "21,722",
+    "cmp": "1,272",
+    "pe": "18.7",
+    "ts": 1798775678.111303
+  },
+  "ltts": {
+    "name": "L&T Technology Services Ltd",
+    "about": "Incorporated in 2012, L&T Technology Services is an engineering and technology services company, a subsidiary of Larsen & Toubro, providing design, development, testing, and maintenance services across products and processes. [1]",
+    "sector_key": "manufacturing_industrial",
+    "industry_phrase": "IT - Services IT Enabled Services",
+    "mcap_cr": "46,718",
+    "cmp": "4,403",
+    "pe": "33.5",
+    "ts": 1798775705.284759
   }
 }

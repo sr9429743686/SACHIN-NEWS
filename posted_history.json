@@ -1,10 +1,5 @@
 {
   "keys": [
-    "6c7a887c68f9549f7e40456ce9e62b80",
-    "6fc9cd9dbaf2bde55ccb1b58350a59d5",
-    "8448ba8162c63fcab6a9ed955a4254e5",
-    "27296c6402725716aa13b3db9d1eb991",
-    "19b6f3a7e933a23a141cfb860404cda7",
     "c0b9461c8fb1e26cedc99f8f517e7c43",
     "8c48687cea7ea40661296ca625c1a174",
     "bb01996efe73ea6eb2185ebf279b5d31",
@@ -1499,7 +1494,12 @@
     "76fe66bdeba36e8e3bc82877c9e2f363",
     "fc1e5b0afb94b31a954e299150ed8c20",
     "730c82d2efdf0b3de780c2c844819320",
-    "23b8ab821eb3f0123cdd5488076281a2"
+    "23b8ab821eb3f0123cdd5488076281a2",
+    "817f8a97b1d03ac941f19d54c4a11713",
+    "be92e2ea2c0fb703d5ae8167341cfe8d",
+    "e5a5c789927ea5039c9680fcfbb001b9",
+    "7b5a77c1783e848289b6bed82a9db17b",
+    "f25b70dd292e988b4b4e06e2b21544dc"
   ],
   "titles": [
     "Power Grid Corporation Faces NSE & BSE Fines Over Board Composition",
@@ -1673,6 +1673,8 @@
   "standalone_uids": [
     "ord_e601fc182f",
     "ord_1d609c398c",
-    "ord_f85e794111"
+    "ord_f85e794111",
+    "ord_817f8a97b1",
+    "ord_7b5a77c178"
   ]
 }
